@@ -290,8 +290,13 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 		immutable Chunk cos_collective = std.math.cos((rotor_input.blade_inputs.length > blade_idx && rotor_input.blade_inputs[blade_idx].pitch != double.infinity) ? rotor_input.blade_inputs[blade_idx].pitch : rotor_input.blade_pitches[blade_idx]);
 		immutable Chunk sin_collective = std.math.sin((rotor_input.blade_inputs.length > blade_idx && rotor_input.blade_inputs[blade_idx].pitch != double.infinity) ? rotor_input.blade_inputs[blade_idx].pitch : rotor_input.blade_pitches[blade_idx]);
 
-		immutable Chunk dC_N = blade_state.chunks[chunk_idx].dC_L[]*cos_collective[];
-		immutable Chunk dC_c = -blade_state.chunks[chunk_idx].dC_L[]*sin_collective[];
+		immutable Chunk cos_aoa_eff = cos(blade_state.chunks[chunk_idx].aoa_eff);
+		immutable Chunk sin_aoa_eff = sin(blade_state.chunks[chunk_idx].aoa_eff);
+
+		// immutable Chunk dC_N = blade_state.chunks[chunk_idx].dC_L[]*cos_collective[];
+		// immutable Chunk dC_c = -blade_state.chunks[chunk_idx].dC_L[]*sin_collective[];
+		immutable Chunk dC_N = blade_state.chunks[chunk_idx].dC_L[]*cos_aoa_eff[] - blade_state.chunks[chunk_idx].dC_D[]*sin_aoa_eff[];
+		immutable Chunk dC_c = blade_state.chunks[chunk_idx].dC_D[]*cos_aoa_eff[] + blade_state.chunks[chunk_idx].dC_L[]*sin_aoa_eff[];
 
 		immutable Chunk dC_T = (blade_state.chunks[chunk_idx].dC_L[]*cos_inflow[] - blade_state.chunks[chunk_idx].dC_D[]*sin_inflow[]);
 		immutable Chunk dC_Db = blade_state.chunks[chunk_idx].dC_L[]*sin_inflow[] + blade_state.chunks[chunk_idx].dC_D[]*cos_inflow[];
