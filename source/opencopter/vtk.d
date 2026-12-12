@@ -1091,6 +1091,83 @@ void write_wake_vtu(W)(string base_filename, size_t iteration, VtkWake vtk_wake,
 				vtk_wake.rotor_wakes[rotor_idx].writer.SetInputData(vtk_wake.rotor_wakes[rotor_idx].tip_grids[blade_idx]);
 				vtk_wake.rotor_wakes[rotor_idx].writer.Write;
 			}
+
+			// Inboard trailers, all of a blade's in one file. They are sized by
+			// update_wake after the base wake is built, so their grid is built
+			// here on every write.
+			foreach(blade_idx, inboard; rotor_wake.inboard_trailers) {
+				if(inboard.trailing_filaments.length == 0) continue;
+				import std.string : toStringz;
+
+				auto points = vtkPoints.New(VTK__DOUBLE);
+				auto grid = vtkUnstructuredGrid.New;
+
+				size_t total_points = 0;
+				size_t total_cells = 0;
+				foreach(trailer; inboard.trailing_filaments) {
+					total_points += trailer.chunks.length*chunk_size;
+					total_cells += trailer.chunks.length*chunk_size - 1;
+				}
+				points.Allocate(total_points);
+				grid.Allocate(total_cells);
+
+				auto new_array(string name, size_t tuples) {
+					auto array = vtkDoubleArray.New();
+					array.SetNumberOfComponents(1);
+					array.SetNumberOfTuples(tuples);
+					array.SetName(name.toStringz);
+					return array;
+				}
+				auto induced = new_array("induced", total_points);
+				auto circulation = new_array("circulation", total_cells);
+				auto core_size = new_array("core size", total_cells);
+				auto trailer_index = new_array("trailer", total_cells);
+
+				foreach(t_idx, trailer; inboard.trailing_filaments) {
+					vtkIdType previous_point_id;
+					double last_circulation = 0;
+					double last_core = 0;
+					bool first = true;
+					foreach(trailer_chunk; trailer.chunks) {
+						foreach(c_idx; 0..chunk_size) {
+							auto point_id = points.InsertNextPoint(trailer_chunk.x[c_idx], trailer_chunk.y[c_idx], trailer_chunk.z[c_idx]);
+							induced.SetTuple1(point_id, trailer_chunk.v_z[c_idx]);
+							// The segment to the next, older point carries this
+							// point's circulation and core, as for the tip vortex.
+							if(!first) {
+								vtkIdType[2] ids = [previous_point_id, point_id];
+								auto cell_id = grid.InsertNextCell(VTK__LINE, ids.length, ids.ptr);
+								circulation.SetTuple1(cell_id, last_circulation);
+								core_size.SetTuple1(cell_id, last_core);
+								trailer_index.SetTuple1(cell_id, cast(double)t_idx);
+							}
+							first = false;
+							last_circulation = trailer_chunk.gamma[c_idx];
+							last_core = trailer_chunk.r_c[c_idx];
+							previous_point_id = point_id;
+						}
+					}
+				}
+
+				grid.SetPoints(points);
+				grid.GetPointData.AddArray(induced);
+				auto cell_data = grid.GetCellData;
+				cell_data.AddArray(circulation);
+				cell_data.AddArray(core_size);
+				cell_data.AddArray(trailer_index);
+
+				auto filename = base_filename~"_inboard_"~rotor_idx.to!string~"_"~blade_idx.to!string~"_"~iteration.to!string~".vtu";
+				vtk_wake.rotor_wakes[rotor_idx].writer.SetFileName(filename.toStringz);
+				vtk_wake.rotor_wakes[rotor_idx].writer.SetInputData(grid);
+				vtk_wake.rotor_wakes[rotor_idx].writer.Write;
+
+				induced.Delete;
+				circulation.Delete;
+				core_size.Delete;
+				trailer_index.Delete;
+				points.Delete;
+				grid.Delete;
+			}
 		}
 	}
 }
