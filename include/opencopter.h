@@ -507,6 +507,88 @@ double oc_airfoil_get_Cd(const OC_AirfoilModel* af, double alpha, double mach);
 double oc_airfoil_lift_curve_slope(const OC_AirfoilModel* af);
 double oc_airfoil_zero_lift_aoa(const OC_AirfoilModel* af);
 
+/* Queries with the full section conditions. A NaN Reynolds number means
+ * "unknown": models that need one use their reference value. tip_relief_dmach
+ * is read only by the compressible drag-divergence model. */
+double oc_airfoil_get_Cl_at(const OC_AirfoilModel* af, double alpha, double mach, double reynolds, double tip_relief_dmach);
+double oc_airfoil_get_Cd_at(const OC_AirfoilModel* af, double alpha, double mach, double reynolds, double tip_relief_dmach);
+/* Linear lift-curve slope at a section Mach number (includes the
+ * Prandtl-Glauert factor for a compressible airfoil). Informational: the
+ * blade-element solution does not use it. */
+double oc_airfoil_lift_curve_slope_at(const OC_AirfoilModel* af, double mach);
+
+/* Message describing why the most recent airfoil constructor on this thread
+ * returned NULL ("" after a success). Valid until the next constructor call. */
+const char* oc_airfoil_last_error(void);
+
+/* --- libNeuralFoil ---------------------------------------------------------
+ * Coefficients from the NeuralFoil network as functions of angle of attack
+ * and Reynolds number. By default the network is precomputed onto an
+ * (alpha, log Re) table, extended past stall to +-180 deg with Viterna-Corrigan,
+ * and sampled bilinearly. NeuralFoil is incompressible: wrap it with
+ * oc_compressible_airfoil_create() for rotor work.
+ *
+ * Initialize options with oc_neuralfoil_options_default(), then change fields.
+ * NULL string fields select the defaults; NULL options means all defaults. */
+typedef struct OC_NeuralFoilOptions {
+    const char* model_size;   /* xxsmall..xxxlarge; NULL = "xlarge" */
+    const char* data_file;    /* NULL = <resource dir>/nn-<model_size>.npz */
+    const char* scale_file;   /* NULL = <resource dir>/scaled_input_distribution.npz */
+    double n_crit;            /* transition criterion (9) */
+    double xtr_upper;         /* forced transition x/c (1) */
+    double xtr_lower;
+    int cst_weights_per_side; /* CST fit order (8) */
+    double reference_reynolds;/* used when a query has no Reynolds number, and for
+                                 the lift-curve slope and zero-lift angle (1e6) */
+    int tabulate;             /* precompute the (alpha, Re) table (1) */
+    double table_alpha_min_deg;   /* raw network sweep (-20, 100, 0.1) */
+    double table_alpha_max_deg;
+    double table_alpha_step_deg;
+    double table_re_min;          /* log-spaced Reynolds axis (1e4, 2e7, 48) */
+    double table_re_max;
+    int table_n_re;
+    int table_viterna_post_stall; /* (1) */
+    double table_viterna_cd_max;  /* (2.01) */
+} OC_NeuralFoilOptions;
+
+/* 1 when this library was built with libNeuralFoil. */
+int oc_neuralfoil_available(void);
+void oc_neuralfoil_options_default(OC_NeuralFoilOptions* out_options);
+/* Coordinates in Selig order: trailing edge, upper surface, leading edge,
+ * lower surface, trailing edge. */
+OC_AirfoilModel* oc_neuralfoil_create(const double* x, const double* y, size_t n, const OC_NeuralFoilOptions* options);
+/* code: "0012", "NACA 2412", ... */
+OC_AirfoilModel* oc_neuralfoil_create_naca4(const char* code, const OC_NeuralFoilOptions* options);
+OC_AirfoilModel* oc_neuralfoil_create_from_selig_file(const char* filename, const OC_NeuralFoilOptions* options);
+
+/* --- Compressibility corrections (ported from VertiCAS) --------------------
+ * Wraps any airfoil model with
+ *  - a Prandtl-Glauert lift correction from reference_mach to the section Mach,
+ *    tapered out over stall_taper_deg past stall (NaN stall angles = detect), and
+ *  - a drag-divergence increment k_dd (M - dM_tip - M_dd)^3 above
+ *    M_dd = m_dd0 - k_alpha |alpha - alpha_0| (floored at m_dd_floor); off when
+ *    m_dd0 or k_dd is zero.
+ * Prandtl-Glauert is refused for a C81 deck, which already carries Mach.
+ * oc_compressibility_options_verticas() selects Prandtl-Glauert plus the drag
+ * constants VertiCAS calibrated (m_dd0 0.76, k_alpha 1.35, k_dd 30); pair it
+ * with oc_blade_airfoil_set_tip_relief(blade_af, 0.08, 1.0). */
+typedef struct OC_CompressibilityOptions {
+    int prandtl_glauert;
+    double reference_mach;
+    double stall_taper_deg;
+    double stall_pos_deg;
+    double stall_neg_deg;
+    double m_dd0;
+    double k_alpha;
+    double k_dd;
+    double m_dd_floor;
+} OC_CompressibilityOptions;
+
+void oc_compressibility_options_default(OC_CompressibilityOptions* out_options);
+void oc_compressibility_options_verticas(OC_CompressibilityOptions* out_options);
+/* The returned model keeps base alive; base may be destroyed independently. */
+OC_AirfoilModel* oc_compressible_airfoil_create(OC_AirfoilModel* base, const OC_CompressibilityOptions* options);
+
 // ========================================================================
 //  BladeAirfoil API
 // ========================================================================
@@ -523,6 +605,11 @@ void oc_blade_airfoil_fill_zero_lift_aoa(const OC_BladeAirfoil* blade_af, size_t
 void oc_blade_airfoil_fill_coefficients(const OC_BladeAirfoil* blade_af, size_t chunk_idx,
                                         const double* alphas, const double* machs,
                                         double* Cl_out, double* Cd_out, size_t len);
+/* Transonic tip relief for the compressible drag model: an effective-Mach
+ * decrement ramping from 0, `chords` local chords inboard of the tip, to
+ * `dmach` at the tip. dmach = 0 (the default) disables it. */
+void oc_blade_airfoil_set_tip_relief(OC_BladeAirfoil* blade_af, double dmach, double chords);
+void oc_blade_airfoil_get_tip_relief(const OC_BladeAirfoil* blade_af, double* dmach_out, double* chords_out);
 
 #ifdef __cplusplus
 }

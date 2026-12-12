@@ -39,6 +39,78 @@ alias IV = opencopter.wake.InducedVelocities;
 
 alias Inflow_D = opencopter.inflow.InflowT!(ArrayContainer.array);
 
+// --- NeuralFoil and compressibility helpers for Python -------------------
+// Flat keyword arguments rather than nested option structs, which pyd does
+// not wrap conveniently.
+
+private NeuralFoilOptions py_neuralfoil_options(string model_size, double reference_reynolds, bool tabulate,
+	double n_crit, double xtr_upper, double xtr_lower, double table_alpha_step_deg, int table_n_re)
+{
+	NeuralFoilOptions o;
+	o.model_size = model_size;
+	o.reference_reynolds = reference_reynolds;
+	o.tabulate = tabulate;
+	o.n_crit = n_crit;
+	o.xtr_upper = xtr_upper;
+	o.xtr_lower = xtr_lower;
+	o.table.alpha_step_deg = table_alpha_step_deg;
+	o.table.n_re = table_n_re;
+	return o;
+}
+
+NeuralFoil create_neuralfoil(double[] x, double[] y, string model_size = "xlarge", double reference_reynolds = 1.0e6,
+	bool tabulate = true, double n_crit = 9.0, double xtr_upper = 1.0, double xtr_lower = 1.0,
+	double table_alpha_step_deg = 0.1, int table_n_re = 48)
+{
+	return new NeuralFoil(x, y, py_neuralfoil_options(model_size, reference_reynolds, tabulate, n_crit, xtr_upper, xtr_lower, table_alpha_step_deg, table_n_re));
+}
+
+NeuralFoil create_neuralfoil_naca4(string code, string model_size = "xlarge", double reference_reynolds = 1.0e6,
+	bool tabulate = true, double n_crit = 9.0, double xtr_upper = 1.0, double xtr_lower = 1.0,
+	double table_alpha_step_deg = 0.1, int table_n_re = 48)
+{
+	return NeuralFoil.naca4(code, py_neuralfoil_options(model_size, reference_reynolds, tabulate, n_crit, xtr_upper, xtr_lower, table_alpha_step_deg, table_n_re));
+}
+
+NeuralFoil create_neuralfoil_from_selig_file(string filename, string model_size = "xlarge", double reference_reynolds = 1.0e6,
+	bool tabulate = true, double n_crit = 9.0, double xtr_upper = 1.0, double xtr_lower = 1.0,
+	double table_alpha_step_deg = 0.1, int table_n_re = 48)
+{
+	return NeuralFoil.from_selig_file(filename, py_neuralfoil_options(model_size, reference_reynolds, tabulate, n_crit, xtr_upper, xtr_lower, table_alpha_step_deg, table_n_re));
+}
+
+CompressibleAirfoil create_compressible_airfoil(AirfoilModel base, bool prandtl_glauert = true, double reference_mach = 0.0,
+	double m_dd0 = 0.0, double k_alpha = 0.0, double k_dd = 0.0, double m_dd_floor = 0.3, double stall_taper_deg = 5.0)
+{
+	PrandtlGlauertOptions pg;
+	pg.enabled = prandtl_glauert;
+	pg.reference_mach = reference_mach;
+	pg.stall_taper_deg = stall_taper_deg;
+	return new CompressibleAirfoil(base, pg, CompressibleDragModel(m_dd0, k_alpha, k_dd, m_dd_floor));
+}
+
+/// Prandtl-Glauert plus VertiCAS's calibrated drag divergence. Pair with
+/// set_tip_relief(blade_airfoil, 0.08, 1.0).
+CompressibleAirfoil create_compressible_airfoil_verticas(AirfoilModel base) {
+	return new CompressibleAirfoil(base, PrandtlGlauertOptions(), CompressibleDragModel.verticas_calibration);
+}
+
+void set_tip_relief(BladeAirfoil blade_airfoil, double dmach, double chords = 1.0) {
+	blade_airfoil.tip_relief = TipRelief(dmach, chords);
+}
+
+double airfoil_get_Cl_at(AirfoilModel af, double alpha, double mach, double reynolds, double tip_relief_dmach = 0.0) {
+	return af.get_Cl_at(alpha, FlowConditions(mach, reynolds, tip_relief_dmach));
+}
+
+double airfoil_get_Cd_at(AirfoilModel af, double alpha, double mach, double reynolds, double tip_relief_dmach = 0.0) {
+	return af.get_Cd_at(alpha, FlowConditions(mach, reynolds, tip_relief_dmach));
+}
+
+bool python_neuralfoil_available() {
+	return neuralfoil_available();
+}
+
 size_t chunk_size() {
 	static import opencopter.config;
 	return opencopter.config.chunk_size;
@@ -2014,6 +2086,16 @@ extern(C) void PydMain() {
 
 	def!(load_c81_file);
 
+	def!(python_neuralfoil_available, PyName!"neuralfoil_available");
+	def!(create_neuralfoil);
+	def!(create_neuralfoil_naca4);
+	def!(create_neuralfoil_from_selig_file);
+	def!(create_compressible_airfoil);
+	def!(create_compressible_airfoil_verticas);
+	def!(set_tip_relief);
+	def!(airfoil_get_Cl_at);
+	def!(airfoil_get_Cd_at);
+
 	def!(write_inflow_vtu);
 
 	def!(location_right_wing);
@@ -2058,6 +2140,27 @@ extern(C) void PydMain() {
 		Init!(double),
 		Def!(ThinAirfoil.get_Cl, double function(double, double)),
 		Def!(ThinAirfoil.get_Cd, double function(double, double))
+	);
+
+	wrap_class!(
+		NeuralFoil,
+		Init!(const(double[]), const(double[])),
+		Def!(NeuralFoil.get_Cl, double function(double, double)),
+		Def!(NeuralFoil.get_Cd, double function(double, double)),
+		Def!(NeuralFoil.lift_curve_slope, double function()),
+		Def!(NeuralFoil.zero_lift_aoa, double function()),
+		Def!(NeuralFoil.tabulated),
+		Def!(NeuralFoil.table_size)
+	);
+
+	wrap_class!(
+		CompressibleAirfoil,
+		Init!(AirfoilModel),
+		Def!(CompressibleAirfoil.get_Cl, double function(double, double)),
+		Def!(CompressibleAirfoil.get_Cd, double function(double, double)),
+		Def!(CompressibleAirfoil.lift_curve_slope, double function()),
+		Def!(CompressibleAirfoil.lift_curve_slope_at, double function(double)),
+		Def!(CompressibleAirfoil.zero_lift_aoa, double function())
 	);
 
 	wrap_class!(

@@ -33,7 +33,9 @@
 #include <string_view>
 #include <vector>
 #include <array>
+#include <cmath>
 #include <span>
+#include <utility>
 
 namespace opencopter {
 
@@ -43,6 +45,53 @@ namespace opencopter {
 
 struct Vec3 { double x, y, z; };
 struct Vec4 { double x, y, z, w; };
+
+/** @brief libNeuralFoil options. Defaults match the D library's.
+ *  Empty strings select the default weight files. */
+struct NeuralFoilOptions {
+    std::string model_size = "xlarge";   ///< xxsmall .. xxxlarge
+    std::string data_file;               ///< empty = <resource dir>/nn-<model_size>.npz
+    std::string scale_file;              ///< empty = <resource dir>/scaled_input_distribution.npz
+    double n_crit = 9.0;
+    double xtr_upper = 1.0;
+    double xtr_lower = 1.0;
+    int cst_weights_per_side = 8;
+    double reference_reynolds = 1.0e6;   ///< for queries without Re, and for the slope / zero-lift angle
+    bool tabulate = true;                ///< precompute the (alpha, Re) table
+    double table_alpha_min_deg = -20.0;
+    double table_alpha_max_deg = 100.0;
+    double table_alpha_step_deg = 0.10;
+    double table_re_min = 1.0e4;
+    double table_re_max = 2.0e7;
+    int table_n_re = 48;
+    bool table_viterna_post_stall = true;
+    double table_viterna_cd_max = 2.01;
+};
+
+/** @brief Compressibility-correction options (ported from VertiCAS).
+ *  The defaults apply Prandtl-Glauert from Mach 0 and no drag divergence. */
+struct CompressibilityOptions {
+    bool prandtl_glauert = true;
+    double reference_mach = 0.0;
+    double stall_taper_deg = 5.0;
+    double stall_pos_deg = NAN;          ///< NaN = detect from the wrapped model
+    double stall_neg_deg = NAN;
+    double m_dd0 = 0.0;                  ///< 0 disables the drag-divergence model
+    double k_alpha = 0.0;
+    double k_dd = 0.0;
+    double m_dd_floor = 0.3;
+
+    /** Prandtl-Glauert plus VertiCAS's calibrated drag divergence
+     *  (m_dd0 0.76, k_alpha 1.35, k_dd 30). Pair with
+     *  BladeAirfoil::set_tip_relief(0.08, 1.0). */
+    static CompressibilityOptions verticas() {
+        CompressibilityOptions o;
+        o.m_dd0 = 0.76;
+        o.k_alpha = 1.35;
+        o.k_dd = 30.0;
+        return o;
+    }
+};
 struct Mat3 { double data[9]; };
 struct Mat4 { double data[16]; };
 
@@ -229,6 +278,20 @@ public:
     static AirfoilModel aero_das_from_xfoil_polar(std::string_view filename, double tbyc);
     static AirfoilModel c81_from_file(std::string_view filename);
 
+    /** @brief True when the library was built with libNeuralFoil. */
+    static bool neuralfoil_available();
+    /** @brief NeuralFoil model from coordinates in Selig order (TE, upper, LE, lower, TE).
+     *  @throws std::runtime_error with the library's reason on failure. */
+    static AirfoilModel neuralfoil(const std::vector<double>& x, const std::vector<double>& y,
+                                   const NeuralFoilOptions& options = {});
+    /** @brief NeuralFoil model of a NACA 4-digit section ("0012", "NACA 2412"). */
+    static AirfoilModel neuralfoil_naca4(std::string_view code, const NeuralFoilOptions& options = {});
+    /** @brief NeuralFoil model from a Selig-format coordinate file. */
+    static AirfoilModel neuralfoil_from_selig_file(std::string_view filename, const NeuralFoilOptions& options = {});
+    /** @brief Wrap a model with compressibility corrections.
+     *  @note The new model keeps `base` alive; `base` may be destroyed first. */
+    static AirfoilModel compressible(const AirfoilModel& base, const CompressibilityOptions& options = {});
+
     ~AirfoilModel();
 
     AirfoilModel(const AirfoilModel&) = delete;
@@ -240,6 +303,14 @@ public:
     double get_Cd(double alpha, double mach) const;
     double lift_curve_slope() const;
     double zero_lift_aoa() const;
+
+    /** @brief Coefficients under full section conditions. A NaN Reynolds
+     *  number selects the model's reference value. */
+    double get_Cl_at(double alpha, double mach, double reynolds, double tip_relief_dmach = 0.0) const;
+    double get_Cd_at(double alpha, double mach, double reynolds, double tip_relief_dmach = 0.0) const;
+    /** @brief Linear lift-curve slope at a section Mach number (Prandtl-Glauert
+     *  included for a compressible model). Informational; the solver does not use it. */
+    double lift_curve_slope_at(double mach) const;
 
     operator bool() const { return ptr_ != nullptr; }
 };
@@ -291,6 +362,13 @@ public:
                            const std::vector<double>& machs,
                            std::vector<double>& Cl_out,
                            std::vector<double>& Cd_out) const;
+
+    /** @brief Transonic tip relief for the compressible drag model: an
+     *  effective-Mach decrement ramping from 0, `chords` local chords inboard of
+     *  the tip, to `dmach` at the tip. dmach = 0 (the default) disables it. */
+    void set_tip_relief(double dmach, double chords = 1.0);
+    /** @brief Current (dmach, chords). */
+    std::pair<double, double> tip_relief() const;
 
     operator bool() const { return ptr_ != nullptr; }
 };

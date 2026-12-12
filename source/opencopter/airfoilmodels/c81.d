@@ -167,6 +167,12 @@ class C81: AirfoilModel {
         return zla;
     }
 
+    // A C81 deck tabulates its coefficients against Mach, transonic lift-slope
+    // collapse included, so a Prandtl-Glauert factor must not be applied on top.
+    override bool embeds_compressibility() {
+        return true;
+    }
+
     override Chunk get_Cl(Chunk alpha_query, Chunk mach_query) {
         return CL.interpolation(alpha_query, mach_query);
     }

@@ -2,12 +2,41 @@ module opencopter.airfoilmodels;
 
 public import opencopter.airfoilmodels.aerodas;
 public import opencopter.airfoilmodels.c81;
+public import opencopter.airfoilmodels.compressibility;
+public import opencopter.airfoilmodels.neuralfoil;
 public import opencopter.airfoilmodels.thinaf;
 
 import opencopter.config;
 import opencopter.memory;
 
 import std.exception;
+
+/++
+ +	Section flow conditions besides the angle of attack, for one element.
+ +
+ +	A NaN Reynolds number means "unknown": models that depend on it fall back to
+ +	their own reference Reynolds number.
+ +/
+struct FlowConditions {
+	double mach = 0.0;
+	double reynolds = double.nan;
+	/// Effective-Mach decrement from transonic tip relief. Only the
+	/// compressible drag-divergence model reads it.
+	double tip_relief_dmach = 0.0;
+}
+
+/++
+ +	Chunked form of FlowConditions.
+ +/
+struct ChunkFlowConditions {
+	Chunk mach = 0.0;
+	Chunk reynolds = double.nan;
+	Chunk tip_relief_dmach = 0.0;
+
+	FlowConditions opIndex(size_t i) const {
+		return FlowConditions(mach[i], reynolds[i], tip_relief_dmach[i]);
+	}
+}
 
 class AirfoilModel {
     Chunk get_Cl(Chunk alpha_query, Chunk mach_query) { assert(0); }
@@ -16,6 +45,46 @@ class AirfoilModel {
     double get_Cd(double alpha_query, double mach_query) { assert(0); }
     double lift_curve_slope() { assert(0); }
     double zero_lift_aoa() { assert(0); }
+
+	// Queries with the full section conditions. The defaults forward to the
+	// (alpha, Mach) overloads, so models that ignore Reynolds number and tip
+	// relief need not override them. They carry distinct names so that a
+	// subclass overriding only the overloads above does not hide them.
+
+	Chunk get_Cl_at(Chunk alpha_query, ref const ChunkFlowConditions conditions) {
+		return get_Cl(alpha_query, conditions.mach);
+	}
+
+	Chunk get_Cd_at(Chunk alpha_query, ref const ChunkFlowConditions conditions) {
+		return get_Cd(alpha_query, conditions.mach);
+	}
+
+	double get_Cl_at(double alpha_query, FlowConditions conditions) {
+		return get_Cl(alpha_query, conditions.mach);
+	}
+
+	double get_Cd_at(double alpha_query, FlowConditions conditions) {
+		return get_Cd(alpha_query, conditions.mach);
+	}
+
+	/++
+	 +	The section's linear lift-curve slope at a given Mach number. The default
+	 +	is Mach-independent; CompressibleAirfoil includes the Prandtl-Glauert
+	 +	factor. Note that the blade-element solution does not use it: the
+	 +	Weissinger-L circulation carries its own 2 pi, and lift_curve_slope()
+	 +	converts the circulation back to an effective angle.
+	 +/
+	double lift_curve_slope_at(double mach) {
+		return lift_curve_slope();
+	}
+
+	/++
+	 +	True when the model's data already carries its Mach dependence (a C81
+	 +	deck), so a Prandtl-Glauert correction must not be layered on top.
+	 +/
+	bool embeds_compressibility() {
+		return false;
+	}
     //Chunk get_Cl(Chunk alpha_query, Chunk mach_query);
     //Chunk get_Cd(Chunk alpha_query, Chunk mach_query);
     //double get_Cl(double alpha_query, double mach_query);
@@ -153,6 +222,26 @@ class BladeAirfoil {
         return state;
     }
 
+    /++
+     +	Coefficients under the full section conditions (Mach, Reynolds number,
+     +	tip relief). For models that ignore Reynolds number and tip relief this
+     +	gives the same values as the (aoa, mach) overload.
+     +/
+    AirfoilState compute_coefficients(size_t chunk_idx, Chunk aoa, ref const ChunkFlowConditions conditions) {
+        AirfoilState state;
+        auto chunk_models = airfoil_models[chunk_idx];
+        if(chunk_models.length == 1) {
+            state.C_l[] = chunk_models[0].get_Cl_at(aoa, conditions)[];
+            state.C_d[] = chunk_models[0].get_Cd_at(aoa, conditions)[];
+        } else {
+            foreach(c_idx; 0..chunk_size) {
+                state.C_l[c_idx] = chunk_models[c_idx].get_Cl_at(aoa[c_idx], conditions[c_idx]);
+                state.C_d[c_idx] = chunk_models[c_idx].get_Cd_at(aoa[c_idx], conditions[c_idx]);
+            }
+        }
+        return state;
+    }
+
     Chunk lift_curve_slope(size_t chunk_idx) {
         Chunk Cl_alpha;
         auto chunk_models = airfoil_models[chunk_idx];
@@ -165,6 +254,29 @@ class BladeAirfoil {
         }
 
         return Cl_alpha;
+    }
+
+    /++
+     +	Transonic tip relief for the compressible drag model (VertiCAS design
+     +	note 17.13.16): an effective-Mach decrement that ramps linearly from zero,
+     +	`chords` local chords inboard of the tip, to `dmach` at the tip. Zero
+     +	dmach (the default) disables it.
+     +/
+    TipRelief tip_relief;
+
+    /++
+     +	Tip-relief Mach decrement for each element of a chunk.
+     +
+     +	Params:
+     +		r = Radial station over rotor radius.
+     +		chord = Local chord over rotor radius.
+     +/
+    Chunk tip_relief_dmach(Chunk r, Chunk chord) const {
+        Chunk dmach;
+        foreach(c_idx; 0..chunk_size) {
+            dmach[c_idx] = tip_relief.dmach_at(r[c_idx], chord[c_idx]);
+        }
+        return dmach;
     }
 
     Chunk zero_lift_aoa(size_t chunk_idx) {

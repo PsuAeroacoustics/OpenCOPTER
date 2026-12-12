@@ -1531,6 +1531,207 @@ extern(C) OC_AirfoilModel* oc_c81_from_file(const(char)* filename) {
     return null;
 }
 
+// --- Error reporting for airfoil constructors ---
+
+// Thread-local (module-level variables are TLS in D), NUL-terminated.
+private string airfoil_last_error = "\0";
+
+private void set_airfoil_error(string msg) {
+    airfoil_last_error = msg ~ "\0";
+}
+
+private void set_airfoil_error(Throwable ex) {
+    // Some throwables (errors from the runtime, mostly) carry no message;
+    // the type at least says what went wrong.
+    import std.conv : to;
+    set_airfoil_error(ex.msg.length > 0 ? ex.msg.idup : typeid(ex).name ~ " at " ~ ex.file ~ ":" ~ ex.line.to!string);
+}
+
+extern(C) const(char)* oc_airfoil_last_error() {
+    return airfoil_last_error.ptr;
+}
+
+// --- NeuralFoil ---
+
+// Mirrors OC_NeuralFoilOptions in opencopter.h; keep the two in step.
+extern(C) struct OC_NeuralFoilOptions {
+    const(char)* model_size;
+    const(char)* data_file;
+    const(char)* scale_file;
+    double n_crit;
+    double xtr_upper;
+    double xtr_lower;
+    int cst_weights_per_side;
+    double reference_reynolds;
+    int tabulate;
+    double table_alpha_min_deg;
+    double table_alpha_max_deg;
+    double table_alpha_step_deg;
+    double table_re_min;
+    double table_re_max;
+    int table_n_re;
+    int table_viterna_post_stall;
+    double table_viterna_cd_max;
+}
+
+extern(C) int oc_neuralfoil_available() {
+    return neuralfoil_available() ? 1 : 0;
+}
+
+extern(C) void oc_neuralfoil_options_default(OC_NeuralFoilOptions* out_options) {
+    if (out_options is null) return;
+    NeuralFoilOptions d;
+    *out_options = OC_NeuralFoilOptions.init;
+    out_options.model_size = null;
+    out_options.data_file = null;
+    out_options.scale_file = null;
+    out_options.n_crit = d.n_crit;
+    out_options.xtr_upper = d.xtr_upper;
+    out_options.xtr_lower = d.xtr_lower;
+    out_options.cst_weights_per_side = d.cst_weights_per_side;
+    out_options.reference_reynolds = d.reference_reynolds;
+    out_options.tabulate = d.tabulate ? 1 : 0;
+    out_options.table_alpha_min_deg = d.table.alpha_min_deg;
+    out_options.table_alpha_max_deg = d.table.alpha_max_deg;
+    out_options.table_alpha_step_deg = d.table.alpha_step_deg;
+    out_options.table_re_min = d.table.re_min;
+    out_options.table_re_max = d.table.re_max;
+    out_options.table_n_re = d.table.n_re;
+    out_options.table_viterna_post_stall = d.table.viterna_post_stall ? 1 : 0;
+    out_options.table_viterna_cd_max = d.table.viterna_cd_max;
+}
+
+private NeuralFoilOptions to_neuralfoil_options(const(OC_NeuralFoilOptions)* c) {
+    NeuralFoilOptions o;
+    if (c is null) return o;
+    if (c.model_size !is null) o.model_size = fromStringz(c.model_size).idup;
+    if (c.data_file !is null) o.data_file = fromStringz(c.data_file).idup;
+    if (c.scale_file !is null) o.scale_file = fromStringz(c.scale_file).idup;
+    o.n_crit = c.n_crit;
+    o.xtr_upper = c.xtr_upper;
+    o.xtr_lower = c.xtr_lower;
+    o.cst_weights_per_side = c.cst_weights_per_side;
+    o.reference_reynolds = c.reference_reynolds;
+    o.tabulate = c.tabulate != 0;
+    o.table.alpha_min_deg = c.table_alpha_min_deg;
+    o.table.alpha_max_deg = c.table_alpha_max_deg;
+    o.table.alpha_step_deg = c.table_alpha_step_deg;
+    o.table.re_min = c.table_re_min;
+    o.table.re_max = c.table_re_max;
+    o.table.n_re = c.table_n_re;
+    o.table.viterna_post_stall = c.table_viterna_post_stall != 0;
+    o.table.viterna_cd_max = c.table_viterna_cd_max;
+    return o;
+}
+
+private OC_AirfoilModel* root_airfoil(AirfoilModel af) {
+    GC.addRoot(cast(void*)af);
+    set_airfoil_error("");
+    return cast(OC_AirfoilModel*)af;
+}
+
+extern(C) OC_AirfoilModel* oc_neuralfoil_create(const(double)* x, const(double)* y, size_t n,
+                                                const(OC_NeuralFoilOptions)* options) {
+    if (x is null || y is null) {
+        set_airfoil_error("oc_neuralfoil_create: null coordinate array");
+        return null;
+    }
+    try {
+        return root_airfoil(new NeuralFoil(x[0..n], y[0..n], to_neuralfoil_options(options)));
+    } catch(Throwable ex) {
+        set_airfoil_error(ex);
+        return null;
+    }
+}
+
+extern(C) OC_AirfoilModel* oc_neuralfoil_create_naca4(const(char)* code, const(OC_NeuralFoilOptions)* options) {
+    if (code is null) {
+        set_airfoil_error("oc_neuralfoil_create_naca4: null NACA code");
+        return null;
+    }
+    try {
+        return root_airfoil(NeuralFoil.naca4(fromStringz(code).idup, to_neuralfoil_options(options)));
+    } catch(Throwable ex) {
+        set_airfoil_error(ex);
+        return null;
+    }
+}
+
+extern(C) OC_AirfoilModel* oc_neuralfoil_create_from_selig_file(const(char)* filename, const(OC_NeuralFoilOptions)* options) {
+    if (filename is null) {
+        set_airfoil_error("oc_neuralfoil_create_from_selig_file: null filename");
+        return null;
+    }
+    try {
+        return root_airfoil(NeuralFoil.from_selig_file(fromStringz(filename).idup, to_neuralfoil_options(options)));
+    } catch(Throwable ex) {
+        set_airfoil_error(ex);
+        return null;
+    }
+}
+
+// --- Compressibility corrections ---
+
+// Mirrors OC_CompressibilityOptions in opencopter.h; keep the two in step.
+extern(C) struct OC_CompressibilityOptions {
+    int prandtl_glauert;
+    double reference_mach;
+    double stall_taper_deg;
+    double stall_pos_deg;
+    double stall_neg_deg;
+    double m_dd0;
+    double k_alpha;
+    double k_dd;
+    double m_dd_floor;
+}
+
+extern(C) void oc_compressibility_options_default(OC_CompressibilityOptions* out_options) {
+    if (out_options is null) return;
+    PrandtlGlauertOptions pg;
+    CompressibleDragModel drag;
+    *out_options = OC_CompressibilityOptions(pg.enabled ? 1 : 0, pg.reference_mach, pg.stall_taper_deg,
+        pg.stall_pos_deg, pg.stall_neg_deg, drag.m_dd0, drag.k_alpha, drag.k_dd, drag.m_dd_floor);
+}
+
+extern(C) void oc_compressibility_options_verticas(OC_CompressibilityOptions* out_options) {
+    if (out_options is null) return;
+    oc_compressibility_options_default(out_options);
+    enum drag = CompressibleDragModel.verticas_calibration;
+    out_options.m_dd0 = drag.m_dd0;
+    out_options.k_alpha = drag.k_alpha;
+    out_options.k_dd = drag.k_dd;
+    out_options.m_dd_floor = drag.m_dd_floor;
+}
+
+extern(C) OC_AirfoilModel* oc_compressible_airfoil_create(OC_AirfoilModel* base, const(OC_CompressibilityOptions)* options) {
+    auto b = cast(AirfoilModel)base;
+    if (b is null) {
+        set_airfoil_error("oc_compressible_airfoil_create: null base model");
+        return null;
+    }
+    OC_CompressibilityOptions o;
+    if (options is null) {
+        oc_compressibility_options_default(&o);
+    } else {
+        o = *options;
+    }
+    try {
+        PrandtlGlauertOptions pg;
+        pg.enabled = o.prandtl_glauert != 0;
+        pg.reference_mach = o.reference_mach;
+        pg.stall_taper_deg = o.stall_taper_deg;
+        pg.stall_pos_deg = o.stall_pos_deg;
+        pg.stall_neg_deg = o.stall_neg_deg;
+        auto drag = CompressibleDragModel(o.m_dd0, o.k_alpha, o.k_dd, o.m_dd_floor);
+        // The wrapper references the base model, so the GC keeps it alive
+        // even if the caller destroys their handle to it.
+        return root_airfoil(new CompressibleAirfoil(b, pg, drag));
+    } catch(Throwable ex) {
+        set_airfoil_error(ex);
+        return null;
+    }
+}
+
 // --- AirfoilModel destroy ---
 
 extern(C) void oc_airfoil_model_destroy(OC_AirfoilModel* af) {
@@ -1563,6 +1764,26 @@ extern(C) double oc_airfoil_lift_curve_slope(OC_AirfoilModel* af) {
 extern(C) double oc_airfoil_zero_lift_aoa(OC_AirfoilModel* af) {
     auto a = cast(AirfoilModel)af;
     if (a !is null) return a.zero_lift_aoa();
+    return 0.0;
+}
+
+// --- AirfoilModel queries with full section conditions ---
+
+extern(C) double oc_airfoil_get_Cl_at(OC_AirfoilModel* af, double alpha, double mach, double reynolds, double tip_relief_dmach) {
+    auto a = cast(AirfoilModel)af;
+    if (a !is null) return a.get_Cl_at(alpha, FlowConditions(mach, reynolds, tip_relief_dmach));
+    return 0.0;
+}
+
+extern(C) double oc_airfoil_get_Cd_at(OC_AirfoilModel* af, double alpha, double mach, double reynolds, double tip_relief_dmach) {
+    auto a = cast(AirfoilModel)af;
+    if (a !is null) return a.get_Cd_at(alpha, FlowConditions(mach, reynolds, tip_relief_dmach));
+    return 0.0;
+}
+
+extern(C) double oc_airfoil_lift_curve_slope_at(OC_AirfoilModel* af, double mach) {
+    auto a = cast(AirfoilModel)af;
+    if (a !is null) return a.lift_curve_slope_at(mach);
     return 0.0;
 }
 
@@ -1730,4 +1951,16 @@ extern(C) void oc_blade_airfoil_fill_coefficients(OC_BladeAirfoil* blade_af, siz
             processed += chunk_len;
         }
     }
+}
+
+extern(C) void oc_blade_airfoil_set_tip_relief(OC_BladeAirfoil* blade_af, double dmach, double chords) {
+    auto b = cast(BladeAirfoil)blade_af;
+    if (b !is null) b.tip_relief = TipRelief(dmach, chords);
+}
+
+extern(C) void oc_blade_airfoil_get_tip_relief(OC_BladeAirfoil* blade_af, double* dmach_out, double* chords_out) {
+    auto b = cast(BladeAirfoil)blade_af;
+    if (b is null) return;
+    if (dmach_out !is null) *dmach_out = b.tip_relief.dmach;
+    if (chords_out !is null) *chords_out = b.tip_relief.chords;
 }

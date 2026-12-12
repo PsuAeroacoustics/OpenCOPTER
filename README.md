@@ -11,7 +11,10 @@ OpenCOPTER (COupled Potential Theory Extensions for Rotors) is a library for fas
 	1. [Build Types (`-b`)](#build-types--b)
 	2. [Configurations (`-c`)](#configurations--c)
 3. [Running the Examples](#running-the-examples)
-4. [OC Fly](#oc-fly)
+4. [Airfoil Models](#airfoil-models)
+	1. [libNeuralFoil](#libneuralfoil)
+	2. [Compressibility Corrections](#compressibility-corrections)
+5. [OC Fly](#oc-fly)
 	1. [Dependencies](#oc-fly-dependencies)
 	2. [Geometry File](#geometry-file)
 	3. [Parameters File](#parameters-file)
@@ -96,7 +99,7 @@ Unfortunately OpenCOPTER does not support Windows natively at this time. Work is
 
 ### Optional Dependencies
 
-- cmake 3.14 or greater
+- cmake 3.24 or greater (builds the C++ bindings and libNeuralFoil)
 - libvtk-9.1
 
 If building the library with vtk support, we currently explicitly link with libvtk-9.1 as this is what is offered in the Ubuntu 22.04 repositories. The libraries are unfortunately installed with an explicit `-9.1` suffix and no symlinks, which leaves us linking to a specific version. At the moment, the easiest way to install this version is through the git repository as the pre-built packages on the kitware site are for 9.2 at the time of this writing.
@@ -168,6 +171,69 @@ The HART-II validation can also be referenced as an example project. It has a nu
 
 ```
 	./hart_val -h
+```
+
+## Airfoil Models
+
+Each blade gets a `BladeAirfoil`, which assigns airfoil models to spanwise extents. The models are:
+
+| Model                 | Data                                                                   |
+|-----------------------|------------------------------------------------------------------------|
+| `ThinAirfoil`         | 2&pi; lift slope, no drag                                              |
+| `AeroDAS`             | A single polar (e.g. from XFOIL), extended post stall by the AERODAS model |
+| `C81`                 | A C81 deck tabulated against angle of attack and Mach number           |
+| `NeuralFoil`          | libNeuralFoil, from the airfoil's coordinates, against angle of attack and Reynolds number |
+| `CompressibleAirfoil` | Wraps any of the above with compressibility corrections                |
+
+The section Reynolds number passed to the models is computed from the local chord, the local velocity and the atmosphere's viscosity. If `kinematic_viscosity` is zero, as it is when an `OC_Atmosphere` is filled in by hand, it is taken as `dynamic_viscosity/density`.
+
+### libNeuralFoil
+
+[libNeuralFoil](https://github.com/ramcdona/libNeuralFoil) is a C++ implementation of Peter Sharpe's [NeuralFoil](https://github.com/peterdsharpe/NeuralFoil), a neural network trained on XFOIL results. It is the `dependencies/libNeuralFoil` submodule and is built automatically when the submodule is checked out. Configure with `-DOPENCOPTER_ENABLE_LIBNEURALFOIL=OFF` to leave it out, in which case creating a NeuralFoil model fails with an explanatory error.
+
+The implementation is a port of the NeuralFoil section model in VertiCAS and reproduces its polars exactly:
+
+- The coordinates (Selig order: trailing edge, upper surface, leading edge, lower surface, trailing edge) are normalized and fitted with Kulfan CST parameters by libNeuralFoil.
+- By default the network is precomputed once per airfoil onto an (&alpha;, log Re) table and sampled bilinearly. A direct inference costs about 0.2 ms, which is far too slow to call per element per time step. The table takes under a second to build and is shared by every model of the same airfoil.
+- Past each Reynolds number's stall points the network is extrapolating, so the table replaces it there with a Viterna-Corrigan extension to &plusmn;180&deg;, giving reverse-flow sections a physical polar.
+- The lift-curve slope and zero-lift angle used by the circulation solution are evaluated at `reference_reynolds` (default 10<sup>6</sup>).
+
+The weights are read from the submodule (`external/NeuralFoil/neuralfoil/nn_weights_and_biases`) by default; set `OPENCOPTER_NEURALFOIL_DIR`, or the `data_file` and `scale_file` options, to point elsewhere.
+
+NeuralFoil is incompressible. For rotors, wrap it in a `CompressibleAirfoil` as shown below.
+
+### Compressibility Corrections
+
+`CompressibleAirfoil` ports the compressibility corrections from VertiCAS:
+
+- **Prandtl-Glauert** scaling of lift by &beta;<sub>ref</sub>/&beta;, from the Mach number the data was produced at (`reference_mach`, 0 for XFOIL or NeuralFoil data) to the section Mach number. It is tapered out over 5&deg; past stall so that separated lift is not inflated. It is refused for a C81 deck, which already contains its Mach dependence.
+- **Drag divergence**: &Delta;c<sub>d</sub> = k<sub>dd</sub>(M &minus; &Delta;M<sub>tip</sub> &minus; M<sub>dd</sub>)<sup>3</sup> above M<sub>dd</sub> = m<sub>dd0</sub> &minus; k<sub>&alpha;</sub>|&alpha; &minus; &alpha;<sub>0</sub>|. The VertiCAS calibration (m<sub>dd0</sub> = 0.76, k<sub>&alpha;</sub> = 1.35, k<sub>dd</sub> = 30, from OVERFLOW-2 zero-lift H-34 profile power and the Carpenter M<sub>tip</sub> = 0.70 hover) is available as a preset. It is off by default.
+- **Tip relief**: &Delta;M<sub>tip</sub> ramps from zero, one chord inboard of the tip, to 0.08 at the tip in the VertiCAS calibration. It is set per blade with `set_tip_relief` and only affects the drag-divergence model.
+
+Compressibility enters through the sectional c<sub>l</sub> and c<sub>d</sub>. The Weissinger-L bound circulation, and therefore the wake, does not see it.
+
+Python:
+```python
+nf = create_neuralfoil_naca4("0012")                  # or create_neuralfoil(x, y), create_neuralfoil_from_selig_file(path)
+airfoil = create_compressible_airfoil_verticas(nf)    # Prandtl-Glauert + calibrated drag divergence
+blade_airfoil = BladeAirfoil([airfoil], [[0, 47]])
+set_tip_relief(blade_airfoil, 0.08, 1.0)
+```
+
+C++:
+```cpp
+auto nf = opencopter::AirfoilModel::neuralfoil_naca4("0012");
+auto airfoil = opencopter::AirfoilModel::compressible(nf, opencopter::CompressibilityOptions::verticas());
+```
+
+C:
+```c
+OC_AirfoilModel* nf = oc_neuralfoil_create_naca4("0012", NULL);   /* NULL: default options */
+if (!nf) fprintf(stderr, "%s\n", oc_airfoil_last_error());
+OC_CompressibilityOptions copt;
+oc_compressibility_options_verticas(&copt);
+OC_AirfoilModel* airfoil = oc_compressible_airfoil_create(nf, &copt);
+/* ... oc_blade_airfoil_create(...); oc_blade_airfoil_set_tip_relief(blade_af, 0.08, 1.0); */
 ```
 
 ## OC Fly
