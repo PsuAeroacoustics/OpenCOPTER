@@ -115,38 +115,47 @@
 				AR: 16.5,
 				theta_tw: -6.2,
 				r_c: 0.22,
-				// tip_relief: "rotor_calibrated",
+				// Pairs with the drag-divergence correction of the
+				// "rotor_calibrated" compressibility below.
+				tip_relief: "rotor_calibrated",
 				airfoils: [
 					{
+						// NeuralFoil on the measured HART-II section, with
+						// natural transition at n_crit 4. XFOIL's default of 9
+						// is for a quiet wind tunnel; a rotor blade flies
+						// through its own and the other blades' wakes, and
+						// n_crit 4 corresponds to about 0.55% turbulence
+						// (Mack: n_crit = -8.43 - 2.4 ln Tu). On the BL case it
+						// gives 17.5 kW against 18.3 kW measured; n_crit 9
+						// gives 15.6 kW, and tripping both surfaces (xtr: 0.05)
+						// gives 21.9 kW. NeuralFoil is incompressible;
+						// "rotor_calibrated" adds Prandtl-Glauert and drag
+						// divergence calibrated against rotor profile-power data.
+						type: "neuralfoil",
+						extent: [
+							0.22,
+							1.0
+						],
+						coordinates: "polars/HART2_NACA23012mod.dat",
+						n_crit: 4.0,
+						compressibility: "rotor_calibrated",
+
+						// The C81 deck behaves as fully turbulent: 22.1 kW on the
+						// BL case, 16.7 kW of it profile power.
+						// type: "C81",
+						// extent: [
+						// 	0.22,
+						// 	1.0
+						// ],
+						// filename: "polars/NACA23012.C81",
+
 						// type: "aerodas",
 						// extent: [
 						// 	0.22,
 						// 	1.0
 						// ],
 						// xfoil_polar: "polars/NACA23012mod_1000000_polar.dat",
-						// thickness: 0.12
 
-						// NeuralFoil on the measured HART-II section. NeuralFoil
-						// assumes free transition (xtr 1, n_crit 9) unless told
-						// otherwise; xtr: 0.05 trips both surfaces near the
-						// leading edge. "rotor_calibrated" adds Prandtl-Glauert
-						// and drag divergence calibrated against rotor
-						// profile-power data; pair it with
-						// tip_relief: "rotor_calibrated" on the blade.
-						// type: "neuralfoil",
-						// extent: [
-						// 	0.22,
-						// 	1.0
-						// ],
-						// coordinates: "polars/HART2_NACA23012mod.dat",
-						// compressibility: "rotor_calibrated",
-						// thickness: 0.12
-						type: "C81",
-						extent: [
-							0.22,
-							1.0
-						],
-						filename: "polars/NACA23012.C81",
 						thickness: 0.12
 					}
 				]

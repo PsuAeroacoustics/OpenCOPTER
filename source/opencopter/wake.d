@@ -1050,6 +1050,49 @@ unittest {
 	assert(isClose(one[0].r, 0.5*(0.22 + r[peak]), 1.0e-9));
 }
 
+/++
+ +	|dGamma|-weighted centroid of the circulation drop from element peak to
+ +	the tip, where the circulation is zero: the release radius of a tip
+ +	vortex carrying the peak circulation that keeps the first moment of the
+ +	outboard loading.
+ +/
+double outboard_release_radius(BG, BS)(auto ref BG blade, auto ref BS blade_state, const double[] r_elements, size_t peak) {
+	import std.math : abs;
+	immutable size_t ne = r_elements.length;
+	double gamma_at(size_t e) {
+		return e < ne ? blade_state.chunks[e/chunk_size].gamma[e%chunk_size] : 0.0;
+	}
+	double weight = 0, moment = 0;
+	foreach(e; peak..ne) {
+		immutable double r1 = e + 1 < ne ? r_elements[e + 1] : 1.0;
+		immutable double dg = abs(gamma_at(e + 1) - gamma_at(e));
+		weight += dg;
+		moment += dg*0.5*(r_elements[e] + r1);
+	}
+	return weight > 0 ? moment/weight : 1.0;
+}
+
+unittest {
+	import std.math : isClose;
+	// Circulation falling linearly from a peak at element 15 to zero at the
+	// tip: the drop is uniform, so the centroid is mid-way to the tip.
+	struct FakeChunk { double[chunk_size] gamma; }
+	struct FakeState { FakeChunk[] chunks; }
+	enum size_t ne = 4*chunk_size;
+	FakeState state;
+	state.chunks = new FakeChunk[ne/chunk_size];
+	auto r = new double[ne];
+	foreach(e; 0..ne) {
+		r[e] = 0.2 + 0.8*e/cast(double)ne;
+		state.chunks[e/chunk_size].gamma[e%chunk_size] = e <= 15 ? 1.0 : 1.0 - (r[e] - r[15])/(1.0 - r[15]);
+	}
+	immutable rel = outboard_release_radius(null, state, r, 15);
+	assert(isClose(rel, 0.5*(r[15] + 1.0), 1.0e-9));
+	// No circulation: release at the tip.
+	foreach(ref c; state.chunks) c.gamma[] = 0;
+	assert(outboard_release_radius(null, state, r, 15) == 1.0);
+}
+
 /// Global position of the blade state at radius r_query, linear between elements.
 double[3] blade_state_position_at(BG, BS)(auto ref BG blade, auto ref BS blade_state, const double[] r_elements, double r_query) {
 	size_t hi = 0;
@@ -1329,6 +1372,25 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 			current_tip_filament.chunks[0].r_c[0] = current_tip_filament.chunks[0].r_0[0];
 			current_tip_filament.chunks[0].x_e[0] = 0;
 			current_tip_filament.chunks[0].phi[0] = 0;
+
+			// With the near_wake model the tip vortex leaves from the
+			// |dGamma|-weighted centroid of the outboard circulation drop, from
+			// the peak to the tip, at the blade state's (possibly deformed)
+			// position, the rule the inboard trailers follow. Its first moment,
+			// and so the far-wake impulse, then matches the outboard loading;
+			// releasing the peak circulation at the tip overstates it. The
+			// legacy model keeps the release at the tip.
+			if(blade_geo.near_wake.model == BoundCirculationModel.near_wake) {
+				immutable size_t ne = num_chunks*chunk_size;
+				immutable size_t pk = min((num_chunks/3)*chunk_size + f_idx, ne - 1);
+				auto r_el = new double[ne];
+				foreach(e; 0..ne) r_el[e] = blade_geo.chunks[e/chunk_size].r[e%chunk_size];
+				immutable double r_tip_release = outboard_release_radius(blade_geo, blade_state, r_el, pk);
+				immutable double[3] pos = blade_state_position_at(blade_geo, blade_state, r_el, r_tip_release);
+				current_tip_filament.chunks[0].x[0] = pos[0];
+				current_tip_filament.chunks[0].y[0] = pos[1];
+				current_tip_filament.chunks[0].z[0] = pos[2];
+			}
 
 			// Trailers of the inboard vortex sheet: the trailed circulation
 			// between the root and the circulation peak, which returns the tip

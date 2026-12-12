@@ -203,7 +203,7 @@ The weights are read from the submodule (`external/NeuralFoil/neuralfoil/nn_weig
 
 NeuralFoil is incompressible. For rotors, wrap it in a `CompressibleAirfoil` as shown below.
 
-Transition matters more than compressibility for rotor power. With the default free transition (`xtr_upper = xtr_lower = 1`, `n_crit = 9`), the NeuralFoil drag of the HART-II section near zero lift is about 0.006, against 0.0104 in the C81 deck; tripping both surfaces at 5% chord brings it to 0.0106. On the HART-II baseline (BL) case, the free-transition profile power is more than a third below that of the C81 deck, and the tripped section's is within 2% of it. Choose `xtr` to match the transition the blades actually see.
+Transition matters more than compressibility for rotor power. With the default free transition (`xtr_upper = xtr_lower = 1`, `n_crit = 9`), the NeuralFoil drag of the HART-II section near zero lift is about 0.006, against 0.0104 in the C81 deck; tripping both surfaces at 5% chord brings it to 0.0106. On the HART-II baseline (BL) case, the free-transition profile power is more than a third below that of the C81 deck, and the tripped section's is within 2% of it. Choose `xtr` and `n_crit` to match the transition the blades actually see. XFOIL's default `n_crit` of 9 represents a quiet wind tunnel. A rotor blade flies through its own and the other blades' wakes; `n_crit = 4` corresponds to about 0.55% turbulence (Mack: n<sub>crit</sub> = &minus;8.43 &minus; 2.4 ln Tu) and suits rotors. On the HART-II BL case it gives 17.5 kW against 18.3 kW measured (see [Bound Circulation and Near Wake](#bound-circulation-and-near-wake)).
 
 ### Compressibility Corrections
 
@@ -245,7 +245,7 @@ Each blade's bound circulation comes from a Weissinger-L lifting-line solution. 
 
 - **Near wake.** The Weissinger-L trailers are cut off after the blade has turned through the near-wake angle (40&deg; by default, rounded to whole chunks of time steps). Beyond that, the blade's own free-wake trailers take over. Each part of the trailed wake therefore acts on the blade once, whatever the angle.
 - **Table coupling.** The circulation is solved with the airfoil table inside the iteration. The section lift is then the Kutta-Joukowski lift of the circulation, and the table's zero-lift angle, lift-curve slope, Mach and Reynolds dependence, stall and compressibility corrections all reach the circulation and the wake. The iteration typically converges to 10<sup>&minus;8</sup> in c<sub>l</sub> within a few steps.
-- **Trailed vorticity.** Each blade trails a tip vortex carrying the peak circulation, plus `num_trailers` &minus; 1 inboard trailers (one by default, at the root). The inboard trailers lump the inboard vortex sheet into equal radial bins between the root and the circulation peak. Each is released at its bin's |d&Gamma;|-weighted centroid from the blade state's position, so it follows blade deflections. Together they return the tip vortex's circulation, so the blade's trailed circulation sums to zero. Inboard trailers start with a core of `inboard_core_radius` average chords and are convected like the tip vortex.
+- **Trailed vorticity.** Each blade trails a tip vortex carrying the peak circulation, plus `num_trailers` &minus; 1 inboard trailers (one by default, at the root). The tip vortex lumps the outboard sheet, from the circulation peak to the tip, and leaves from that sheet's |d&Gamma;|-weighted centroid rather than from the tip. Releasing the peak circulation at the tip would overstate the far-wake impulse, by about 10% on HART-II, where the peak averages 0.66R. The inboard trailers lump the inboard sheet into equal radial bins between the root and the circulation peak, each released at its bin's centroid. All trailers leave from the blade state's positions, so they follow blade deflections. Together the inboard trailers return the tip vortex's circulation, so the blade's trailed circulation sums to zero. Inboard trailers start with a core of `inboard_core_radius` average chords and are convected like the tip vortex.
 
 The `legacy` model reproduces earlier results exactly. In it, the Weissinger-L trailers are semi-infinite and the free-wake tip vortex also acts on the blade, so the near wake is counted twice; a factor of one half on the Weissinger-L influence matrix compensated for this. The circulation is solved for a 2&pi; section from the geometric angle and converted to an effective angle with the airfoil's lift-curve slope, so the table's lift differs from the circulation's. Only the tip vortex is trailed.
 
@@ -254,12 +254,13 @@ On the HART-II baseline case (trimmed to the measured thrust and hub moments; 18
 | Airfoil data | Model | Power | &theta;<sub>0</sub> |
 |--------------|-------|-------|------|
 | C81 | `legacy` | 18.2 kW | 3.23&deg; |
-| C81 | `near_wake` | 22.6 kW | 3.55&deg; |
-| C81 | `near_wake`, tip vortex only (`num_trailers` 1) | 25.4 kW | 3.78&deg; |
-| NeuralFoil, free transition | `near_wake` | 16.1 kW | 3.80&deg; |
-| NeuralFoil, tripped at 5% chord, `rotor_calibrated` | `near_wake` | 22.4 kW | 3.38&deg; |
+| C81 | `near_wake` | 22.1 kW | 3.51&deg; |
+| C81 | `near_wake`, tip vortex only (`num_trailers` 1) | 24.6 kW | 3.71&deg; |
+| NeuralFoil, `n_crit` 9 (XFOIL default) | `near_wake` | 15.6 kW | 3.76&deg; |
+| NeuralFoil, `n_crit` 4, `rotor_calibrated` (the example's setting) | `near_wake` | 17.5 kW | 3.34&deg; |
+| NeuralFoil, tripped at 5% chord, `rotor_calibrated` | `near_wake` | 21.9 kW | 3.33&deg; |
 
-The legacy model's closer power comes from errors that cancel; its circulation is not consistent with its section loads. With `near_wake`, a near-wake angle of 24&deg;, 40&deg; or 80&deg; changes the power by under 0.3%, as does going from 2 to 5 trailers. The root vortex matters, though: without it the tip vortex's circulation is never returned, and the power rises by 13%.
+The legacy model's closer C81 power comes from errors that cancel. Its induced power is below the momentum-theory minimum for this thrust (an induced-power factor &kappa; of about 0.6). The near-wake model gives &kappa; &asymp; 1.2, a typical free-wake value, which leaves the C81 deck's fully turbulent profile power (16.7 kW of the 22.1) as the main source of the excess. With `near_wake`, a near-wake angle of 24&deg;, 40&deg; or 80&deg; changes the power by under 0.3%, as does going from 2 to 5 trailers. The root vortex matters, though: without it the tip vortex's circulation is never returned, and the power rises by 11%.
 
 Python:
 ```python
