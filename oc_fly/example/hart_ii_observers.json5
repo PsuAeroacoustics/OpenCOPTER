@@ -4,10 +4,15 @@
 		low_pass_cutoff: 40,
 		high_pass_cutoff: 6,
 		type: "plane",
+		// The DNW microphone traverse is level in the tunnel, 2.215 m below
+		// the hub, so the plane does not tilt with the rotor's angle of attack.
+		frame: "wind",
 		radii_relative: true,
 		// Rotor 0 is the rotor to be relative to
 		reference_rotor: 0,
-		nb: [13, 17, 1],
+		// 17 traverse stations 0.5 m apart in x, 13 microphones across in y,
+		// matching the measured grid.
+		nb: [17, 13, 1],
 		//"nb": [2, 2, 1],
 		min: [-2, -1.345, -1.1075],
 		max: [2, 1.345, -1.1075]

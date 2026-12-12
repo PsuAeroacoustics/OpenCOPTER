@@ -434,3 +434,16 @@ The ```flight_conditions``` field is an array of ```flight_condition``` objects 
 | ```V_inf``` | The reference free-stream velocity |
 
 If multiple ```flight_condition```s are specified, oc_fly will simulate each one.
+
+### HART-II Airloads and Noise
+
+`oc_fly/example/hart_ii` holds the HART-II measurements: M<sup>2</sup>c<sub>n</sub> at 87% radius (`CnM2_<case>_ca.tec`) and the BVI noise on the microphone traverse (`<case>-contour-meas.tec`) for the BL, MN and MV cases. Two scripts compare oc_fly runs against them, each taking any number of `LABEL=RUN_DIR` pairs:
+
+```
+	python3 oc_fly/example/hart_ii/compare_airloads.py legacy=runs/legacy near_wake=runs/near_wake --out cmp
+	python3 oc_fly/example/hart_ii/compare_acoustics.py legacy=runs/legacy near_wake=runs/near_wake --out cmp
+```
+
+`compare_airloads.py` needs `results: {spanwise_time_series: [0.87]}` in the parameters file, as in `hart_ii_params.json5`. It splits the loads, with a filter that has no phase lag, into 1&ndash;9/rev (trim and vibration) and 10&ndash;50/rev (blade-vortex interaction), and reports the error, the correlation and the BVI amplitudes and azimuth offsets on each side of the disk.
+
+`compare_acoustics.py` reads PSU-WOPWOP's results for the deck each run writes: run `wopwop3` on the run's `cases_*.nam`, or pass `--acoustics` to oc_fly. `hart_ii_observers.json5` places the observers on the measured microphone positions, 17 &times; 13 points on a plane 2.215 m below the hub, band-passed to 6&ndash;40 BPF, so that WOPWOP's OASPL is the measured BVISPL. The plane uses the observer option `frame: "wind"`: it moves with the aircraft but stays level in the wind axes, like the tunnel traverse. The default, `frame: "body"`, also rotates the observers with the aircraft's angle of attack. oc_fly's aircraft frame is the HART-II tunnel frame (x downstream, y on the advancing side, z up), so the grids compare point for point.

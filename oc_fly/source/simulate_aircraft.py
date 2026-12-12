@@ -485,6 +485,9 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 	span_element_theta = np.zeros((num_rotors, len(target_span_elements), int(convergence_rev_multiple*iter_per_rev)))
 	span_element_gamma = np.zeros((num_rotors, len(target_span_elements), int(convergence_rev_multiple*iter_per_rev)))
 	span_element_azimuth = np.zeros((num_rotors, int(convergence_rev_multiple*iter_per_rev)))
+	# Azimuth, in degrees, of the recorded blade when its loads were computed,
+	# in OpenCOPTER's convention (rotor input azimuth plus blade offset).
+	span_element_blade_azimuth = np.zeros((num_rotors, int(convergence_rev_multiple*iter_per_rev)))
 
 	wake_element_index = np.zeros((num_rotors, len(target_y_slices)), dtype=int)
 	piv_window_index = np.zeros((num_rotors, max(num_blades), len(piv_slices)), dtype=int)
@@ -1031,6 +1034,7 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 							span_element_theta[rotor_idx, t_idx, spanwise_element_iteration] = theta*(180.0/math.pi)
 							span_element_gamma[rotor_idx, t_idx, spanwise_element_iteration] = gamma
 							span_element_azimuth[rotor_idx, spanwise_element_iteration] = spanwise_element_iteration*d_psi[rotor_idx]
+							span_element_blade_azimuth[rotor_idx, spanwise_element_iteration] = vehicle.ac_state.rotor_states[rotor_idx].blade_states[blade_idx].azimuth*(180.0/math.pi)
 						#spanwise_element_iteration[rotor_idx] = spanwise_element_iteration[rotor_idx] + 1
 
 					interaction = [Interaction() for _ in range(max(num_blades))]
@@ -1486,6 +1490,7 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 		result_dictionary['span_element_theta'] = span_element_theta
 		result_dictionary['span_element_gamma'] = span_element_gamma
 		result_dictionary['span_element_azimuth'] = span_element_azimuth
+		result_dictionary['span_element_blade_azimuth'] = span_element_blade_azimuth
 
 	if track_piv_window:
 		result_dictionary['wake_element_piv'] = wake_element_piv

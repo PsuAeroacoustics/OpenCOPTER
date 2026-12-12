@@ -345,7 +345,16 @@ def generate_wopwop_namelist(atmo, dt, V_inf, iterations, aoa, t_min, t_max, nt,
 		else:
 			observer.highPassFrequency = observer_config["high_pass_cutoff"]
 
-	observer.cobs = wopwop_aircraft.cobs
+	# "body" (the default): the observers move and rotate with the aircraft,
+	# angle of attack included. "wind": they move with the aircraft but stay
+	# level in the wind axes, like a wind-tunnel microphone traverse.
+	observer_frame = observer_config.get("frame", "body")
+	if observer_frame == "body":
+		observer.cobs = wopwop_aircraft.cobs
+	elif observer_frame == "wind":
+		observer.cobs = [aircraft_cob, aircraft_frame_change]
+	else:
+		raise ValueError(f'Unrecognized observer frame: {observer_frame!r}; expected "body" or "wind"')
 
 	if ("attached_to_aircraft" in observer_config) and observer_config["attached_to_aircraft"]:
 		observer.cobs = []
