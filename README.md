@@ -210,15 +210,15 @@ Transition matters more than compressibility for rotor power. With the default f
 `CompressibleAirfoil` applies two compressibility corrections, plus tip relief for the second:
 
 - **Prandtl-Glauert** scaling of lift by &beta;<sub>ref</sub>/&beta;, from the Mach number the data was produced at (`reference_mach`, 0 for XFOIL or NeuralFoil data) to the section Mach number. It is tapered out over 5&deg; past stall so that separated lift is not inflated. It is refused for a C81 deck, which already contains its Mach dependence.
-- **Drag divergence**: &Delta;c<sub>d</sub> = k<sub>dd</sub>(M &minus; &Delta;M<sub>tip</sub> &minus; M<sub>dd</sub>)<sup>3</sup> above M<sub>dd</sub> = m<sub>dd0</sub> &minus; k<sub>&alpha;</sub>|&alpha; &minus; &alpha;<sub>0</sub>|. A calibration against rotor profile-power data (m<sub>dd0</sub> = 0.76, k<sub>&alpha;</sub> = 1.35, k<sub>dd</sub> = 30, from the zero-lift profile-power rise OVERFLOW-2 computed for the H-34 rotor and Carpenter's hover at M<sub>tip</sub> = 0.70) is available as the `rotor_calibrated` preset. It is off by default.
-- **Tip relief**: &Delta;M<sub>tip</sub> ramps from zero, one chord inboard of the tip, to 0.08 at the tip in the rotor calibration. It is set per blade with `set_tip_relief` and only affects the drag-divergence model.
+- **Drag divergence**: &Delta;c<sub>d</sub> = k<sub>dd</sub>(M &minus; &Delta;M<sub>tip</sub> &minus; M<sub>dd</sub>)<sup>3</sup> above M<sub>dd</sub> = m<sub>dd0</sub> &minus; k<sub>&alpha;</sub>|&alpha; &minus; &alpha;<sub>0</sub>|. The standard constants, m<sub>dd0</sub> = 0.76, k<sub>&alpha;</sub> = 1.35 and k<sub>dd</sub> = 30, are fitted to rotor profile-power data: the zero-lift profile-power rise OVERFLOW-2 computed for the H-34 rotor, and Carpenter's hover at M<sub>tip</sub> = 0.70. The `prandtl_glauert_drag_divergence` preset uses them. Drag divergence is off by default.
+- **Tip relief**: &Delta;M<sub>tip</sub> ramps from zero, one chord inboard of the tip, to 0.08 at the tip in the standard relief. It is set per blade with `set_tip_relief` and only affects the drag-divergence model.
 
 Compressibility enters through the sectional c<sub>l</sub> and c<sub>d</sub>. With the default near-wake circulation model (see [Bound Circulation and Near Wake](#bound-circulation-and-near-wake)) the table, corrections included, is inside the circulation solve, so the bound circulation and the wake see it too; with the legacy model they do not.
 
 Python:
 ```python
 nf = create_neuralfoil_naca4("0012")                  # or create_neuralfoil(x, y), create_neuralfoil_from_selig_file(path)
-airfoil = create_compressible_airfoil_rotor_calibrated(nf)    # Prandtl-Glauert + calibrated drag divergence
+airfoil = create_compressible_airfoil_prandtl_glauert_drag_divergence(nf)    # standard drag-divergence constants
 blade_airfoil = BladeAirfoil([airfoil], [[0, 47]])
 set_tip_relief(blade_airfoil, 0.08, 1.0)
 ```
@@ -226,7 +226,7 @@ set_tip_relief(blade_airfoil, 0.08, 1.0)
 C++:
 ```cpp
 auto nf = opencopter::AirfoilModel::neuralfoil_naca4("0012");
-auto airfoil = opencopter::AirfoilModel::compressible(nf, opencopter::CompressibilityOptions::rotor_calibrated());
+auto airfoil = opencopter::AirfoilModel::compressible(nf, opencopter::CompressibilityOptions::prandtl_glauert_drag_divergence());
 ```
 
 C:
@@ -234,7 +234,7 @@ C:
 OC_AirfoilModel* nf = oc_neuralfoil_create_naca4("0012", NULL);   /* NULL: default options */
 if (!nf) fprintf(stderr, "%s\n", oc_airfoil_last_error());
 OC_CompressibilityOptions copt;
-oc_compressibility_options_rotor_calibrated(&copt);
+oc_compressibility_options_prandtl_glauert_drag_divergence(&copt);
 OC_AirfoilModel* airfoil = oc_compressible_airfoil_create(nf, &copt);
 /* ... oc_blade_airfoil_create(...); oc_blade_airfoil_set_tip_relief(blade_af, 0.08, 1.0); */
 ```
@@ -257,8 +257,8 @@ On the HART-II baseline case (trimmed to the measured thrust and hub moments; 18
 | C81 | `near_wake` | 22.1 kW | 3.51&deg; |
 | C81 | `near_wake`, tip vortex only (`num_trailers` 1) | 24.6 kW | 3.71&deg; |
 | NeuralFoil, `n_crit` 9 (XFOIL default) | `near_wake` | 15.6 kW | 3.76&deg; |
-| NeuralFoil, `n_crit` 4, `rotor_calibrated` (the example's setting) | `near_wake` | 17.5 kW | 3.34&deg; |
-| NeuralFoil, tripped at 5% chord, `rotor_calibrated` | `near_wake` | 21.9 kW | 3.33&deg; |
+| NeuralFoil, `n_crit` 4, Prandtl-Glauert + drag divergence (the example's setting) | `near_wake` | 17.5 kW | 3.34&deg; |
+| NeuralFoil, tripped at 5% chord, Prandtl-Glauert + drag divergence | `near_wake` | 21.9 kW | 3.33&deg; |
 
 The legacy model's closer C81 power comes from errors that cancel. Its induced power is below the momentum-theory minimum for this thrust (an induced-power factor &kappa; of about 0.6). The near-wake model gives &kappa; &asymp; 1.2, a typical free-wake value, which leaves the C81 deck's fully turbulent profile power (16.7 kW of the 22.1) as the main source of the excess. With `near_wake`, a near-wake angle of 24&deg;, 40&deg; or 80&deg; changes the power by under 0.3%, as does going from 2 to 5 trailers. The root vortex matters, though: without it the tip vortex's circulation is never returned, and the power rises by 11%.
 
@@ -347,7 +347,7 @@ Each ```Blade``` object has the following fields:
 | ```AR``` | aspect ratio of the blade |
 | ```theta_tw``` | Linear twist slope of the blade |
 | ```airfoils``` | Array of ```Airfoil``` objects, each covering a spanwise extent of the blade |
-| ```tip_relief``` | Optional. Transonic tip relief for the drag-divergence correction: ```"rotor_calibrated"``` (0.08 over one chord), or ```{"dmach": 0.08, "chords": 1.0}``` |
+| ```tip_relief``` | Optional. Transonic tip relief for the drag-divergence correction: ```true``` for the standard relief (a Mach decrement of 0.08 at the tip, over one chord), or ```{"dmach": 0.08, "chords": 1.0}``` |
 | ```near_wake``` | Optional. Bound-circulation model (see [Bound Circulation and Near Wake](#bound-circulation-and-near-wake)): ```{"model": "near_wake", "angle_deg": 40, "num_trailers": 2, "inboard_core_radius": 1.5}```, every key optional, or ```{"model": "legacy"}``` |
 
 Each ```Airfoil``` object has an ```extent``` (```[r_start, r_end]```, non-dimensional radius), a ```thickness```, a ```type``` and the fields that type needs:
@@ -362,9 +362,9 @@ File names are taken relative to the geometry file's directory, except C81 decks
 
 Any airfoil can also have a ```compressibility``` field (see [Compressibility Corrections](#compressibility-corrections)):
 ```JSON
-"compressibility": "rotor_calibrated"
+"compressibility": "prandtl_glauert_drag_divergence"
 ```
-for Prandtl-Glauert plus the rotor-calibrated drag divergence, or
+for Prandtl-Glauert lift scaling plus drag divergence with the standard constants, or
 ```JSON
 "compressibility": {
 	"prandtl_glauert": true,
@@ -373,15 +373,15 @@ for Prandtl-Glauert plus the rotor-calibrated drag divergence, or
 	"drag_divergence": {"m_dd0": 0.76, "k_alpha": 1.35, "k_dd": 30.0, "m_dd_floor": 0.3}
 }
 ```
-where ```drag_divergence``` may also be ```"rotor_calibrated"``` or ```false``` (the default). Prandtl-Glauert defaults to on, except for C81 decks, which already carry their Mach dependence and refuse it. Drag divergence can still be added to a C81 deck, but a deck measured or computed across Mach numbers already contains its drag rise, and adding it again double counts it; it is meant for decks tabulated at low Mach only. For example, NeuralFoil on the HART-II section with the rotor-calibrated corrections:
+where ```drag_divergence``` may also be ```true``` (the standard constants) or ```false``` (the default). Prandtl-Glauert defaults to on, except for C81 decks, which already carry their Mach dependence and refuse it. Drag divergence can still be added to a C81 deck, but a deck measured or computed across Mach numbers already contains its drag rise, and adding it again double counts it; it is meant for decks tabulated at low Mach only. For example, NeuralFoil on the HART-II section with both corrections and tip relief:
 ```JSON
-"tip_relief": "rotor_calibrated",
+"tip_relief": true,
 "airfoils": [
 	{
 		"type": "neuralfoil",
 		"extent": [0.22, 1.0],
 		"coordinates": "polars/HART2_NACA23012mod.dat",
-		"compressibility": "rotor_calibrated",
+		"compressibility": "prandtl_glauert_drag_divergence",
 		"thickness": 0.12
 	}
 ]

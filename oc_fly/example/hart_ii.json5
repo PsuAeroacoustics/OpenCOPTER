@@ -115,9 +115,9 @@
 				AR: 16.5,
 				theta_tw: -6.2,
 				r_c: 0.22,
-				// Pairs with the drag-divergence correction of the
-				// "rotor_calibrated" compressibility below.
-				tip_relief: "rotor_calibrated",
+				// Transonic tip relief for the drag-divergence correction
+				// below: a Mach decrement of 0.08 at the tip, over one chord.
+				tip_relief: true,
 				airfoils: [
 					{
 						// NeuralFoil on the measured HART-II section, with
@@ -128,9 +128,9 @@
 						// (Mack: n_crit = -8.43 - 2.4 ln Tu). On the BL case it
 						// gives 17.5 kW against 18.3 kW measured; n_crit 9
 						// gives 15.6 kW, and tripping both surfaces (xtr: 0.05)
-						// gives 21.9 kW. NeuralFoil is incompressible;
-						// "rotor_calibrated" adds Prandtl-Glauert and drag
-						// divergence calibrated against rotor profile-power data.
+						// gives 21.9 kW. NeuralFoil is incompressible, so
+						// Prandtl-Glauert lift scaling and a drag-divergence
+						// increment are added.
 						type: "neuralfoil",
 						extent: [
 							0.22,
@@ -138,7 +138,7 @@
 						],
 						coordinates: "polars/HART2_NACA23012mod.dat",
 						n_crit: 4.0,
-						compressibility: "rotor_calibrated",
+						compressibility: "prandtl_glauert_drag_divergence",
 
 						// The C81 deck behaves as fully turbulent: 22.1 kW on the
 						// BL case, 16.7 kW of it profile power.

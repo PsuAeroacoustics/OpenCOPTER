@@ -95,7 +95,7 @@ struct CompressibilityOptions {
     /** Prandtl-Glauert plus drag divergence calibrated against rotor
      *  profile-power data (m_dd0 0.76, k_alpha 1.35, k_dd 30). Pair with
      *  BladeAirfoil::set_tip_relief(0.08, 1.0). */
-    static CompressibilityOptions rotor_calibrated() {
+    static CompressibilityOptions prandtl_glauert_drag_divergence() {
         CompressibilityOptions o;
         o.m_dd0 = 0.76;
         o.k_alpha = 1.35;

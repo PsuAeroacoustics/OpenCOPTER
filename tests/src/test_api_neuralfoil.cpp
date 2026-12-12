@@ -2,7 +2,7 @@
 /*  test_api_neuralfoil.cpp                                            */
 /*                                                                    */
 /*  Tests for the libNeuralFoil and compressibility airfoil API:       */
-/*    - option defaults and the rotor-calibrated preset                */
+/*    - option defaults and the Prandtl-Glauert + drag-divergence preset */
 /*    - NeuralFoil creation from a NACA code and from coordinates      */
 /*    - error reporting through oc_airfoil_last_error                  */
 /*    - Prandtl-Glauert and drag-divergence wrapping                   */
@@ -131,7 +131,7 @@ TEST(Compressibility, OptionPresets) {
     EXPECT_DOUBLE_EQ(d.m_dd0, 0.0);
 
     OC_CompressibilityOptions v;
-    oc_compressibility_options_rotor_calibrated(&v);
+    oc_compressibility_options_prandtl_glauert_drag_divergence(&v);
     EXPECT_EQ(v.prandtl_glauert, 1);
     EXPECT_DOUBLE_EQ(v.m_dd0, 0.76);
     EXPECT_DOUBLE_EQ(v.k_alpha, 1.35);
@@ -143,7 +143,7 @@ TEST(Compressibility, WrapThinAirfoil) {
     OC_AirfoilModel* thin = oc_thin_airfoil_create(0.0);
     ASSERT_NE(thin, nullptr);
     OC_CompressibilityOptions v;
-    oc_compressibility_options_rotor_calibrated(&v);
+    oc_compressibility_options_prandtl_glauert_drag_divergence(&v);
     OC_AirfoilModel* af = oc_compressible_airfoil_create(thin, &v);
     ASSERT_NE(af, nullptr) << oc_airfoil_last_error();
     // The wrapper keeps the base alive after its handle is destroyed.
@@ -199,7 +199,7 @@ TEST(BladeAirfoil, TipRelief) {
 TEST(CppNeuralFoil, WrapperRoundTrip) {
     using namespace opencopter;
     auto thin = AirfoilModel::thin_airfoil(0.0);
-    auto pg = AirfoilModel::compressible(thin, CompressibilityOptions::rotor_calibrated());
+    auto pg = AirfoilModel::compressible(thin, CompressibilityOptions::prandtl_glauert_drag_divergence());
     EXPECT_NEAR(pg.get_Cl(0.05, 0.6), 2.0 * PI * 0.05 / 0.8, 1e-12);
     EXPECT_NEAR(pg.get_Cd_at(0.0, 0.86, NAN), 0.03, 1e-12);
     EXPECT_THROW(AirfoilModel::compressible(pg), std::runtime_error);

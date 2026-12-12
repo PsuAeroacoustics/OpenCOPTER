@@ -606,7 +606,7 @@ OC_AirfoilModel* oc_neuralfoil_create_from_selig_file(const char* filename, cons
  *    M_dd = m_dd0 - k_alpha |alpha - alpha_0| (floored at m_dd_floor); off when
  *    m_dd0 or k_dd is zero.
  * Prandtl-Glauert is refused for a C81 deck, which already carries Mach.
- * oc_compressibility_options_rotor_calibrated() selects Prandtl-Glauert plus
+ * oc_compressibility_options_prandtl_glauert_drag_divergence() selects Prandtl-Glauert plus
  * drag constants calibrated against rotor profile-power data (m_dd0 0.76,
  * k_alpha 1.35, k_dd 30); pair it with
  * oc_blade_airfoil_set_tip_relief(blade_af, 0.08, 1.0). */
@@ -623,7 +623,7 @@ typedef struct OC_CompressibilityOptions {
 } OC_CompressibilityOptions;
 
 void oc_compressibility_options_default(OC_CompressibilityOptions* out_options);
-void oc_compressibility_options_rotor_calibrated(OC_CompressibilityOptions* out_options);
+void oc_compressibility_options_prandtl_glauert_drag_divergence(OC_CompressibilityOptions* out_options);
 /* The returned model keeps base alive; base may be destroyed independently. */
 OC_AirfoilModel* oc_compressible_airfoil_create(OC_AirfoilModel* base, const OC_CompressibilityOptions* options);
 

@@ -69,12 +69,12 @@ struct PrandtlGlauertOptions {
 /++
  +	Compressible drag-divergence model, layered on an incompressible polar.
  +
- +	The rotor calibration fits the constants to rotor profile-power data rather
+ +	The standard constants are fitted to rotor profile-power data rather
  +	than a textbook: m_dd0 = 0.76, k_dd = 30 and a tip-relief decrement of
  +	0.08 from the zero-lift profile-power rise OVERFLOW-2 computed for the H-34
  +	rotor (NASA/CR-2008-215370, appendix 11.13), and k_alpha = 1.35 from
  +	Carpenter's lifting hover at a tip Mach number of 0.70. Those constants are
- +	`CompressibleDragModel.rotor_calibration`. The default-constructed model is
+ +	`CompressibleDragModel.standard`. The default-constructed model is
  +	inactive.
  +/
 struct CompressibleDragModel {
@@ -88,8 +88,8 @@ struct CompressibleDragModel {
 	double m_dd_floor = 0.3;
 
 	/// Constants calibrated against rotor profile-power data. Pair them with
-	/// TipRelief.rotor_calibration on the blade.
-	enum CompressibleDragModel rotor_calibration = CompressibleDragModel(0.76, 1.35, 30.0, 0.3);
+	/// TipRelief.standard on the blade.
+	enum CompressibleDragModel standard = CompressibleDragModel(0.76, 1.35, 30.0, 0.3);
 
 	/// True when the model is configured to act.
 	bool active() const @nogc nothrow pure @safe {
@@ -128,8 +128,8 @@ struct TipRelief {
 	/// Extent of the ramp in local chords.
 	double chords = 1.0;
 
-	/// The tip relief calibrated with CompressibleDragModel.rotor_calibration.
-	enum TipRelief rotor_calibration = TipRelief(0.08, 1.0);
+	/// The tip relief calibrated with CompressibleDragModel.standard.
+	enum TipRelief standard = TipRelief(0.08, 1.0);
 
 	/++
 	 +	Params:
@@ -340,7 +340,7 @@ unittest {
 	assert(!off.active());
 	assert(off.delta_cd(0.95, 0.0, 0.0, 0.0) == 0.0);
 
-	auto m = CompressibleDragModel.rotor_calibration;
+	auto m = CompressibleDragModel.standard;
 	assert(m.active());
 	assert(m.delta_cd(0.70, 0.0, 0.0, 0.0) == 0.0);
 	assert(isClose(m.delta_cd(0.86, 0.0, 0.0, 0.0), 30.0*0.1^^3));
@@ -358,7 +358,7 @@ unittest {
 
 unittest {
 	// Tip relief: full at the tip, linear over one chord, zero inboard.
-	auto tr = TipRelief.rotor_calibration;
+	auto tr = TipRelief.standard;
 	immutable chord = 0.05;
 	assert(isClose(tr.dmach_at(1.0, chord), 0.08));
 	assert(isClose(tr.dmach_at(1.0 - 0.5*chord, chord), 0.04));
@@ -396,19 +396,19 @@ unittest {
 	assert(isClose(from_06.get_Cl(alpha, 0.6), thin.get_Cl(alpha, 0.6)));
 	assert(isClose(from_06.get_Cl(alpha, 0.0), thin.get_Cl(alpha, 0.0)*0.8));
 
-	auto with_drag = new CompressibleAirfoil(thin, off, CompressibleDragModel.rotor_calibration);
+	auto with_drag = new CompressibleAirfoil(thin, off, CompressibleDragModel.standard);
 	assert(isClose(with_drag.get_Cd_at(0.0, FlowConditions(0.86)), 30.0*0.1^^3));
 	assert(isClose(with_drag.get_Cd_at(0.0, FlowConditions(0.86, double.nan, 0.08)), 30.0*0.02^^3));
 	// Reverse flow: at 178 degrees the drag incidence is the reflected 2 degrees.
 	immutable rev = PI - 2.0*PI/180.0;
 	assert(isClose(with_drag.get_Cd_at(rev, FlowConditions(0.80)),
-		CompressibleDragModel.rotor_calibration.delta_cd(0.80, 2.0*PI/180.0, 0.0, 0.0)));
+		CompressibleDragModel.standard.delta_cd(0.80, 2.0*PI/180.0, 0.0, 0.0)));
 
 	// Chunk and scalar paths agree.
 	Chunk a = alpha;
 	ChunkFlowConditions c;
 	c.mach[] = 0.88;
-	auto both = new CompressibleAirfoil(thin, PrandtlGlauertOptions(), CompressibleDragModel.rotor_calibration);
+	auto both = new CompressibleAirfoil(thin, PrandtlGlauertOptions(), CompressibleDragModel.standard);
 	immutable cl_chunk = both.get_Cl_at(a, c);
 	immutable cd_chunk = both.get_Cd_at(a, c);
 	assert(isClose(cl_chunk[0], both.get_Cl(alpha, 0.88)));
@@ -425,6 +425,6 @@ unittest {
 	PrandtlGlauertOptions off;
 	off.enabled = false;
 	// Drag divergence alone may be layered on a corrected model.
-	auto drag_only = new CompressibleAirfoil(pg, off, CompressibleDragModel.rotor_calibration);
+	auto drag_only = new CompressibleAirfoil(pg, off, CompressibleDragModel.standard);
 	assert(isClose(drag_only.get_Cl(0.05, 0.6), pg.get_Cl(0.05, 0.6)));
 }
