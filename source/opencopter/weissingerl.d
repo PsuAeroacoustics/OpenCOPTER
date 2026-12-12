@@ -18,14 +18,31 @@ import std.range;
 
 // Nitya: CIRCULATION MODEL
 
-private auto P(double xi_y, double xi_eta, double y, double eta, double local_aspect) {
+/++
+ +	Trailed-vortex kernel of the Weissinger-L downwash. The constant -2 pairs
+ +	with the singular part of the kernel, which the "first" term of the
+ +	influence matrix integrates analytically, so P is the trailer's downwash
+ +	less that of a two-dimensional section.
+ +
+ +	trailer_length is the length of the trailer behind the bound vortex, in
+ +	chords of the collocation section. The default, infinity, gives the usual
+ +	semi-infinite trailer, num/den - 1. A finite trailer ending trailer_length
+ +	behind the bound vortex adds the downwash of its far end,
+ +	(L - num)/sqrt((L - num)^2 + A^2 (y - eta)^2) - 1, and a zero-length
+ +	trailer leaves the two-dimensional section.
+ +/
+private auto P(double xi_y, double xi_eta, double y, double eta, double local_aspect, double trailer_length = double.infinity) {
 	immutable global_divisor = 1.0/(y - eta);
 	immutable numerator = xi_y - xi_eta + 0.5;
 	immutable denominator = sqrt(
 		(xi_y - xi_eta + 0.5)^^2.0
 		+ local_aspect*local_aspect*(y - eta)^^2.0
 	);
-	immutable arg = numerator/denominator - 1;
+	double arg = numerator/denominator - 1;
+	if(trailer_length < double.infinity) {
+		immutable remaining = trailer_length - numerator;
+		arg += remaining/sqrt(remaining*remaining + local_aspect*local_aspect*(y - eta)^^2.0) - 1.0;
+	}
 
 	if(abs(arg) < 1.0e-14) {
 		return 0;
@@ -59,15 +76,76 @@ private double f_n(size_t m, double psi_n, double psi_v) {
 struct WeissingerL(ArrayContainer AC) {
 
 	private Chunk[][] influence_inv;
+	/// The same inverse, row-major and unchunked, for solve().
+	private double[][] influence_inv_dense;
 	private size_t elements;
+	private double radius;
+	private double direction;
 
-	this(size_t _elements, ref BladeGeometryT!AC blade, double radius, double direction) {
+	/// Dimensional bound circulation from the last near_wake solve, root to tip.
+	double[] solved_gamma;
+	/// Largest |cl_table - cl_KJ| and iterations of the last near_wake solve.
+	double last_residual = 0;
+	/// ditto
+	size_t last_iterations = 0;
+	/// Scratch for the near_wake solve.
+	double[] scratch_rhs, scratch_g;
+
+	/// The model the matrix was built for.
+	BoundCirculationModel model;
+	/// Near-wake trailer length, as rotation in radians, the matrix was built for (near_wake model).
+	double near_wake_angle;
+
+	this(size_t _elements, ref BladeGeometryT!AC blade, double _radius, double _direction) {
 		import std.stdio : writeln;
 		
 		elements = _elements;
+		radius = _radius;
+		direction = _direction;
 		writeln("elements going in WL model: ", elements);
+		writeln("num_chunks going in WL model: ", elements/chunk_size);
+
+		solved_gamma = new double[elements];
+		solved_gamma[] = 0;
+		scratch_rhs = new double[elements];
+		scratch_g = new double[elements];
+
+		build(blade, blade.near_wake.model, blade.near_wake.angle);
+	}
+
+	/++
+	 +	Rebuild the influence matrix when the model or the near-wake angle
+	 +	differs from the ones it was built for. The free wake can only hand
+	 +	over at whole chunks of time steps, so the blade-element solve calls
+	 +	this with the angle it actually uses, which keeps the near wake
+	 +	counted exactly once.
+	 +/
+	void ensure(BG)(auto ref BG blade, BoundCirculationModel _model, double angle) {
+		if(_model != model || (_model == BoundCirculationModel.near_wake && abs(angle - near_wake_angle) > 1.0e-12)) {
+			static if(is(BG : BladeGeometryT!AC*)) {
+				build(*blade, _model, angle);
+			} else {
+				build(blade, _model, angle);
+			}
+		}
+	}
+
+	/// out = A^-1 rhs, where A is the influence matrix.
+	void solve(const double[] rhs, double[] result) const {
+		assert(rhs.length == elements && result.length == elements);
+		foreach(row; 0..elements) {
+			double acc = 0;
+			foreach(col; 0..elements) acc += influence_inv_dense[row][col]*rhs[col];
+			result[row] = acc;
+		}
+	}
+
+	private void build(ref BladeGeometryT!AC blade, BoundCirculationModel _model, double angle) {
+		model = _model;
+		near_wake_angle = angle;
+		immutable bool legacy = model == BoundCirculationModel.legacy;
+
 		immutable chunks = elements/chunk_size;
-		writeln("num_chunks going in WL model: ", chunks);
 		immutable integration_elements = elements;
 
 		auto influence = allocate_dense(elements, elements);
@@ -167,11 +245,20 @@ struct WeissingerL(ArrayContainer AC) {
 
 				immutable local_aspect = blade.blade_length/(2.0*true_chord);
 
+				// Near-wake trailer length from station eta, in chords of this
+				// collocation section: the arc the station sweeps in
+				// near_wake_angle of rotation. Semi-infinite for legacy.
+				double trailer_length(double eta) {
+					if(legacy) return double.infinity;
+					immutable r_eta = blade.r_c*radius + 0.5*(eta + 1.0)*blade.blade_length;
+					return r_eta*near_wake_angle/true_chord;
+				}
+
 				// P and R depend on the collocation point and station, not on n.
-				immutable P0_v = P(xi_y, -direction*blade.chunks[0].xi[0], y, -1.0, local_aspect);
-				immutable Pend_v = P(xi_y, -direction*blade.chunks[$-1].xi[$-1], y, 1.0, local_aspect);
+				immutable P0_v = P(xi_y, -direction*blade.chunks[0].xi[0], y, -1.0, local_aspect, trailer_length(-1.0));
+				immutable Pend_v = P(xi_y, -direction*blade.chunks[$-1].xi[$-1], y, 1.0, local_aspect, trailer_length(1.0));
 				foreach(mu_idx; 0..num_mu) {
-					Ps[mu_idx] = P(xi_y, xi_etas[mu_idx], y, eta_mus[mu_idx], local_aspect);
+					Ps[mu_idx] = P(xi_y, xi_etas[mu_idx], y, eta_mus[mu_idx], local_aspect, trailer_length(eta_mus[mu_idx]));
 					Rs[mu_idx] = R(xi_y, xi_etas[mu_idx], xi_p_etas[mu_idx], y, eta_mus[mu_idx], local_aspect);
 				}
 
@@ -194,10 +281,12 @@ struct WeissingerL(ArrayContainer AC) {
 						immutable Rsum = iota(num_mu).map!(i => Rs[i]*f_n_mu[n][i]*sin_psi_mus[i]).sum;
 						immutable third = 1.0/(4.0*(M + 1.0))*local_aspect*local_aspect*Rsum;
 
-						// The 0.5 is to compensate for the fact that we are
-						// actually integrating over half the length as the
-						// original formulation.
-						influence[v][n] = 0.5*(first - second + third);
+						// The bracket is the downwash angle per unit
+						// circulation normalised by (blade_length/2)*U, so a
+						// long blade tends to the 2 pi section. The legacy
+						// model's 0.5 doubles the circulation; it is kept only
+						// to reproduce earlier results.
+						influence[v][n] = (legacy ? 0.5 : 1.0)*(first - second + third);
 					}
 				}
 			}
@@ -206,6 +295,10 @@ struct WeissingerL(ArrayContainer AC) {
 		invert_checked(_influence_inv, influence, "Weissinger-L influence matrix");
 
 		influence_inv = allocate_dense_chunk_aliased(elements, elements);
+		influence_inv_dense = new double[][](elements, elements);
+		foreach(r; 0..elements) {
+			influence_inv_dense[r][] = _influence_inv[r][0..elements];
+		}
 
 		foreach(r; 0..elements) {
 			foreach(ch; 0..chunks) {
@@ -233,4 +326,55 @@ struct WeissingerL(ArrayContainer AC) {
 		}
 		return gamma;
 	}
+}
+
+version(unittest) {
+	// Mid-span and near-tip cl/(2 pi alpha) of a straight blade at a uniform
+	// angle, for a given aspect ratio blade_length/chord and model.
+	private double[2] wl_uniform_alpha(double aspect_ratio, BoundCirculationModel model, double angle) {
+		import std.math : PI;
+		enum size_t N = 48;
+		immutable double R = 2.0, r_c = 0.22;
+		immutable double c = R*(1.0 - r_c)/aspect_ratio/R;
+		auto blade = BladeGeometryT!(ArrayContainer.none)(N, 0.0, c, null, r_c);
+		blade.blade_length = R*(1.0 - r_c);
+		blade.near_wake.model = model;
+		blade.near_wake.angle = angle;
+		foreach(ref ch; blade.chunks) { ch.chord[] = c; ch.xi[] = 0; ch.xi_p[] = 0; ch.twist[] = 0; }
+		auto wl = WeissingerL!(ArrayContainer.none)(N, blade, R, 1.0);
+		immutable alpha = 0.05;
+		auto rhs = new double[N];
+		auto g = new double[N];
+		rhs[] = alpha;
+		wl.solve(rhs, g);
+		immutable scale = blade.blade_length/(c*R)/(2.0*PI*alpha);
+		return [g[N/2]*scale, g[N - 3]*scale];
+	}
+}
+
+unittest {
+	import std.math : PI, isClose;
+
+	// The legacy model reproduces the original matrix, twice the lifting-line value.
+	immutable legacy = wl_uniform_alpha(12.87, BoundCirculationModel.legacy, double.infinity);
+	assert(isClose(legacy[0], 1.8075, 1.0e-3), "legacy mid-span");
+
+	// With semi-infinite trailers the near_wake matrix is the textbook
+	// Weissinger-L: below the 2D value, tending to it as the blade gets long.
+	immutable ar13 = wl_uniform_alpha(12.87, BoundCirculationModel.near_wake, double.infinity);
+	// (48 elements resolve the bound vortex for aspect ratios up to about 15.)
+	immutable ar6 = wl_uniform_alpha(6.0, BoundCirculationModel.near_wake, double.infinity);
+	assert(isClose(ar13[0], 0.9037, 1.0e-3), "near_wake mid-span, AR 12.9");
+	assert(ar6[0] < ar13[0] && ar13[0] < 1.0, "approaches 2D from below as the blade gets longer");
+	assert(ar13[1] < ar13[0], "lift falls off toward the tip");
+
+	// Shorter trailers induce less, so lift rises toward the 2D value.
+	immutable nw40 = wl_uniform_alpha(12.87, BoundCirculationModel.near_wake, 40.0*PI/180.0);
+	immutable nw0 = wl_uniform_alpha(12.87, BoundCirculationModel.near_wake, 1.0e-9);
+	assert(nw40[0] > ar13[0] && nw40[1] > ar13[1], "a truncated near wake induces less");
+	// A vanishing near wake recovers the 2D section away from the ends. The
+	// Multhopp sine series always takes the circulation to zero at the blade
+	// ends, so the tip stays loaded only as much as its trailers allow.
+	assert(isClose(nw0[0], 1.0, 2.0e-2), "no near wake is two-dimensional at mid-span");
+	assert(isClose(nw40[1], ar13[1], 5.0e-2), "the tip is set by the trailers nearest the blade");
 }

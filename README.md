@@ -14,7 +14,8 @@ OpenCOPTER (COupled Potential Theory Extensions for Rotors) is a library for fas
 4. [Airfoil Models](#airfoil-models)
 	1. [libNeuralFoil](#libneuralfoil)
 	2. [Compressibility Corrections](#compressibility-corrections)
-5. [OC Fly](#oc-fly)
+5. [Bound Circulation and Near Wake](#bound-circulation-and-near-wake)
+6. [OC Fly](#oc-fly)
 	1. [Dependencies](#oc-fly-dependencies)
 	2. [Geometry File](#geometry-file)
 	3. [Parameters File](#parameters-file)
@@ -196,7 +197,7 @@ The model works as follows:
 - The coordinates (Selig order: trailing edge, upper surface, leading edge, lower surface, trailing edge) are normalized and fitted with Kulfan CST parameters by libNeuralFoil.
 - By default the network is precomputed once per airfoil onto an (&alpha;, log Re) table and sampled bilinearly. A direct inference costs about 0.2 ms, which is far too slow to call per element per time step. The table takes under a second to build and is shared by every model of the same airfoil.
 - Past each Reynolds number's stall points the network is extrapolating, so the table replaces it there with a Viterna-Corrigan extension to &plusmn;180&deg;, giving reverse-flow sections a physical polar.
-- The lift-curve slope and zero-lift angle used by the circulation solution are evaluated at `reference_reynolds` (default 10<sup>6</sup>).
+- The zero-lift angle used by the circulation solution, and with the legacy circulation model its lift-curve slope, are evaluated at `reference_reynolds` (default 10<sup>6</sup>).
 
 The weights are read from the submodule (`external/NeuralFoil/neuralfoil/nn_weights_and_biases`) by default; set `OPENCOPTER_NEURALFOIL_DIR`, or the `data_file` and `scale_file` options, to point elsewhere.
 
@@ -212,7 +213,7 @@ Transition matters more than compressibility for rotor power. With the default f
 - **Drag divergence**: &Delta;c<sub>d</sub> = k<sub>dd</sub>(M &minus; &Delta;M<sub>tip</sub> &minus; M<sub>dd</sub>)<sup>3</sup> above M<sub>dd</sub> = m<sub>dd0</sub> &minus; k<sub>&alpha;</sub>|&alpha; &minus; &alpha;<sub>0</sub>|. A calibration against rotor profile-power data (m<sub>dd0</sub> = 0.76, k<sub>&alpha;</sub> = 1.35, k<sub>dd</sub> = 30, from the zero-lift profile-power rise OVERFLOW-2 computed for the H-34 rotor and Carpenter's hover at M<sub>tip</sub> = 0.70) is available as the `rotor_calibrated` preset. It is off by default.
 - **Tip relief**: &Delta;M<sub>tip</sub> ramps from zero, one chord inboard of the tip, to 0.08 at the tip in the rotor calibration. It is set per blade with `set_tip_relief` and only affects the drag-divergence model.
 
-Compressibility enters through the sectional c<sub>l</sub> and c<sub>d</sub>. The Weissinger-L bound circulation, and therefore the wake, does not see it.
+Compressibility enters through the sectional c<sub>l</sub> and c<sub>d</sub>. With the default near-wake circulation model (see [Bound Circulation and Near Wake](#bound-circulation-and-near-wake)) the table, corrections included, is inside the circulation solve, so the bound circulation and the wake see it too; with the legacy model they do not.
 
 Python:
 ```python
@@ -236,6 +237,48 @@ OC_CompressibilityOptions copt;
 oc_compressibility_options_rotor_calibrated(&copt);
 OC_AirfoilModel* airfoil = oc_compressible_airfoil_create(nf, &copt);
 /* ... oc_blade_airfoil_create(...); oc_blade_airfoil_set_tip_relief(blade_af, 0.08, 1.0); */
+```
+
+## Bound Circulation and Near Wake
+
+Each blade's bound circulation comes from a Weissinger-L lifting-line solution. The default `near_wake` model couples it to the airfoil table and to the free wake:
+
+- **Near wake.** The Weissinger-L trailers are cut off after the blade has turned through the near-wake angle (40&deg; by default, rounded to whole chunks of time steps). Beyond that, the blade's own free-wake trailers take over. Each part of the trailed wake therefore acts on the blade once, whatever the angle.
+- **Table coupling.** The circulation is solved with the airfoil table inside the iteration. The section lift is then the Kutta-Joukowski lift of the circulation, and the table's zero-lift angle, lift-curve slope, Mach and Reynolds dependence, stall and compressibility corrections all reach the circulation and the wake. The iteration typically converges to 10<sup>&minus;8</sup> in c<sub>l</sub> within a few steps.
+- **Trailed vorticity.** Each blade trails a tip vortex carrying the peak circulation, plus `num_trailers` &minus; 1 inboard trailers (one by default, at the root). The inboard trailers lump the inboard vortex sheet into equal radial bins between the root and the circulation peak. Each is released at its bin's |d&Gamma;|-weighted centroid from the blade state's position, so it follows blade deflections. Together they return the tip vortex's circulation, so the blade's trailed circulation sums to zero. Inboard trailers start with a core of `inboard_core_radius` average chords and are convected like the tip vortex.
+
+The `legacy` model reproduces earlier results exactly. In it, the Weissinger-L trailers are semi-infinite and the free-wake tip vortex also acts on the blade, so the near wake is counted twice; a factor of one half on the Weissinger-L influence matrix compensated for this. The circulation is solved for a 2&pi; section from the geometric angle and converted to an effective angle with the airfoil's lift-curve slope, so the table's lift differs from the circulation's. Only the tip vortex is trailed.
+
+On the HART-II baseline case (trimmed to the measured thrust and hub moments; 18.3 kW measured):
+
+| Airfoil data | Model | Power | &theta;<sub>0</sub> |
+|--------------|-------|-------|------|
+| C81 | `legacy` | 18.2 kW | 3.23&deg; |
+| C81 | `near_wake` | 22.6 kW | 3.55&deg; |
+| C81 | `near_wake`, tip vortex only (`num_trailers` 1) | 25.4 kW | 3.78&deg; |
+| NeuralFoil, free transition | `near_wake` | 16.1 kW | 3.80&deg; |
+| NeuralFoil, tripped at 5% chord, `rotor_calibrated` | `near_wake` | 22.4 kW | 3.38&deg; |
+
+The legacy model's closer power comes from errors that cancel; its circulation is not consistent with its section loads. With `near_wake`, a near-wake angle of 24&deg;, 40&deg; or 80&deg; changes the power by under 0.3%, as does going from 2 to 5 trailers. The root vortex matters, though: without it the tip vortex's circulation is never returned, and the power rises by 13%.
+
+Python:
+```python
+blade.set_near_wake("near_wake", 40*math.pi/180, 2)   # model, angle (rad), num_trailers, inboard_core_radius, tolerance, max_iterations
+blade.set_near_wake("legacy")
+```
+
+C++:
+```cpp
+opencopter::NearWakeSettings nw;
+nw.model = opencopter::NearWakeSettings::Model::legacy;
+blade.set_near_wake(nw);
+```
+
+C:
+```c
+OC_NearWakeSettings nw = oc_near_wake_settings_default();
+nw.num_trailers = 3;
+oc_blade_geometry_set_near_wake(blade, &nw);   /* 0 on success */
 ```
 
 ## OC Fly
@@ -304,6 +347,7 @@ Each ```Blade``` object has the following fields:
 | ```theta_tw``` | Linear twist slope of the blade |
 | ```airfoils``` | Array of ```Airfoil``` objects, each covering a spanwise extent of the blade |
 | ```tip_relief``` | Optional. Transonic tip relief for the drag-divergence correction: ```"rotor_calibrated"``` (0.08 over one chord), or ```{"dmach": 0.08, "chords": 1.0}``` |
+| ```near_wake``` | Optional. Bound-circulation model (see [Bound Circulation and Near Wake](#bound-circulation-and-near-wake)): ```{"model": "near_wake", "angle_deg": 40, "num_trailers": 2, "inboard_core_radius": 1.5}```, every key optional, or ```{"model": "legacy"}``` |
 
 Each ```Airfoil``` object has an ```extent``` (```[r_start, r_end]```, non-dimensional radius), a ```thickness```, a ```type``` and the fields that type needs:
 | Type | Fields |
@@ -341,7 +385,7 @@ where ```drag_divergence``` may also be ```"rotor_calibrated"``` or ```false``` 
 	}
 ]
 ```
-For blades built from OpenVSP, the same ```airfoils``` and ```tip_relief``` fields go in each entry of the aircraft's ```airfoil_definition``` array.
+For blades built from OpenVSP, the same ```airfoils```, ```tip_relief``` and ```near_wake``` fields go in each entry of the aircraft's ```airfoil_definition``` array.
 
 ### Parameters File
 The parameters file contains two top-level fields: the first field defines the computational parameters, and the second field defines the flight condition for all vehicles to be simulated at. The parameter file has the following layout:

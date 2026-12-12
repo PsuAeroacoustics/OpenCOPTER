@@ -159,6 +159,32 @@ def apply_tip_relief(blade_airfoil, settings):
 		raise ValueError(f"Unrecognized tip_relief setting: {settings!r}")
 	set_tip_relief(blade_airfoil, float(settings['dmach']), float(settings.get('chords', 1.0)))
 
+def apply_near_wake(blade, settings):
+	"""Set a blade's bound-circulation and trailed-wake model from its "near_wake" object.
+
+	Keys, all optional: model ("near_wake", the default, or "legacy"),
+	angle_deg (near-wake length in degrees of rotation, default 40),
+	num_trailers (tip vortex plus inboard trailers; 0 or absent for the model
+	default: 1 legacy, 2 near_wake), inboard_core_radius (inboard trailer core
+	in average chords, default 1.5), tolerance and max_iterations.
+	"""
+	if settings is None:
+		return
+	if not isinstance(settings, dict):
+		raise ValueError(f"near_wake must be an object, not {settings!r}")
+	known = {'model', 'angle_deg', 'num_trailers', 'inboard_core_radius', 'tolerance', 'max_iterations'}
+	unknown = set(settings) - known
+	if unknown:
+		raise ValueError(f"Unrecognized near_wake keys: {sorted(unknown)}")
+	blade.set_near_wake(
+		str(settings.get('model', 'near_wake')),
+		float(settings.get('angle_deg', 40.0))*math.pi/180.0,
+		int(settings.get('num_trailers', 0)),
+		float(settings.get('inboard_core_radius', 1.5)),
+		float(settings.get('tolerance', 1.0e-8)),
+		int(settings.get('max_iterations', 50))
+	)
+
 def build_blade(blade_object, requested_elements, geom_directory, R, frame):
 	airfoil_descs = blade_object['airfoils']
 	r_c = 0
@@ -287,6 +313,7 @@ def build_blade(blade_object, requested_elements, geom_directory, R, frame):
 	blade.average_chord = R*np.sum(c)/len(c)
 	blade.blade_length = R*(1.0 - r_c)
 	blade.frame = frame
+	apply_near_wake(blade, blade_object.get('near_wake'))
 
 	# if omega < 0:
 	#     # neg_twist = -twist

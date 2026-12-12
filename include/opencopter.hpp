@@ -68,6 +68,17 @@ struct NeuralFoilOptions {
     double table_viterna_cd_max = 2.01;
 };
 
+/** @brief Bound-circulation and trailed-wake model of a blade (see OC_NearWakeSettings). */
+struct NearWakeSettings {
+    enum class Model : int { legacy = 0, near_wake = 1 };  // OC_BOUND_CIRCULATION_*
+    Model model = Model::near_wake;
+    double angle = 40.0*3.14159265358979323846/180.0;   ///< near-wake length, rad of rotation
+    size_t num_trailers = 0;          ///< tip + inboard trailers; 0 = model default
+    double inboard_core_radius = 1.5; ///< inboard trailer core, average chords
+    double tolerance = 1.0e-8;
+    size_t max_iterations = 50;
+};
+
 /** @brief Compressibility-correction options.
  *  The defaults apply Prandtl-Glauert from Mach 0 and no drag divergence. */
 struct CompressibilityOptions {
@@ -431,6 +442,10 @@ public:
 
     void set_azimuth_offset(double offset);
     double azimuth_offset() const;
+
+    /// Bound-circulation and trailed-wake model; throws std::invalid_argument for invalid settings.
+    void set_near_wake(const NearWakeSettings& settings);
+    NearWakeSettings near_wake() const;
 
     operator bool() const { return ptr_ != nullptr; }
 };

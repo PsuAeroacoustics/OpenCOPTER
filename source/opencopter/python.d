@@ -4,6 +4,7 @@ static import opencopter.aircraft;
 import opencopter.aircraft : get_wing_state_array, get_wing_state_matrix, WingPartGeometryChunk, WingPartCtrlPointChunk, WingPartStateChunk, WingPartCtrlPointStateChunk;
 
 import opencopter.airfoilmodels;
+import opencopter.aircraft.geometry : BoundCirculationModel;
 import opencopter.atmosphere;
 import opencopter.io;
 import opencopter.math;
@@ -340,6 +341,19 @@ alias PyWingPartState = opencopter.aircraft.WingPartStateT!(ArrayContainer.array
 alias PyWingInputState = opencopter.aircraft.WingInputStateT!(ArrayContainer.array);
 
 alias DWingPartGeometry = opencopter.aircraft.WingPartGeometryT!(ArrayContainer.none);
+
+string get_near_wake_model(ref PyBladeGeometry bg) {
+	import std.conv : to;
+	return bg.near_wake.model.to!string;
+}
+
+double get_near_wake_angle(ref PyBladeGeometry bg) {
+	return bg.near_wake.angle;
+}
+
+size_t get_num_trailers(ref PyBladeGeometry bg) {
+	return bg.near_wake.trailers();
+}
 
 void set_twist(ref PyBladeGeometry bg, double[] data) {
 	bg.set_geometry_array!"twist"(data);
@@ -1260,6 +1274,10 @@ extern(C) void PydMain() {
 		:param n_sections: The desired number of spanwise vortex nodes.
 		:return: The list of radial stations. The length of this list may be different than (span_elements x chord_elements)
 	});
+
+	def!(get_near_wake_model, Docstring!q{The bound-circulation model of a :class:`BladeGeometry`, "near_wake" or "legacy".});
+	def!(get_near_wake_angle, Docstring!q{The near-wake length of a :class:`BladeGeometry`, in radians of rotation.});
+	def!(get_num_trailers, Docstring!q{Trailed vortices per blade, after applying the model default.});
 
 	def!(set_twist, Docstring!q{
 		Set the spanwise twist distribution of a :class:`BladeGeometry` from a linear array.
@@ -2481,6 +2499,22 @@ extern(C) void PydMain() {
 			The azimuthal offset for this blade. This is added to the :class:`RotorInputState` azimuth.
 		}),
 		Member!("average_chord", Docstring!q{The dimensional average chord of the blade}),
+		Def!(PyBladeGeometry.set_near_wake, void function(string, double, size_t, double, double, size_t), Docstring!q{
+			Set the bound-circulation and trailed-wake model of a :class:`BladeGeometry`.
+			Set it before creating the aircraft state; changing it later rebuilds the
+			circulation model on the next step.
+
+			:param model: "near_wake" (default): Weissinger-L circulation with trailers truncated
+				after `angle` of rotation, where the own free-wake trailers of the blade take over, and
+				with the airfoil table inside the solve, so section lift equals the Kutta-Joukowski
+				lift of the circulation. "legacy": the original model, for reproducing earlier results.
+			:param angle: Near-wake length in radians of rotation, rounded to whole chunks of time steps.
+			:param num_trailers: Trailed vortices per blade: the tip vortex plus num_trailers - 1
+				inboard trailers. 0 is the model default (1 for legacy, 2 for near_wake).
+			:param inboard_core_radius: Initial core radius of the inboard trailers, in average chords.
+			:param tolerance: Convergence tolerance of the section lift coefficient.
+			:param max_iterations: Iteration limit of the near-wake solve.
+		}),
 		Member!("blade_length", Docstring!q{The dimensional actual length of the blade not accounting for root cutout}),
 		Member!"frame"
 	);

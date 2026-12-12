@@ -370,6 +370,13 @@ extern (C++) struct BladeStateChunk {
 	Chunk y_old;
 	Chunk z_old;
 
+	/++
+	 +	Departure of the section's table lift coefficient from the linear
+	 +	thin-airfoil lift 2 pi (aoa_eff - alpha_0), from the last near_wake
+	 +	circulation solve. Starts the next solve.
+	 +/
+	Chunk cl_offset;
+
 }
 
 template is_blade_state(A) {
@@ -411,6 +418,7 @@ extern (C++) struct BladeStateT(ArrayContainer AC) {
 			chunk.dC_Mz[] = 0;
 			chunk.dC_My[] = 0;
 			chunk.r_c[] = 0;
+			chunk.cl_offset[] = 0;
 		}
 	}
 
@@ -432,6 +440,7 @@ extern (C++) struct BladeStateT(ArrayContainer AC) {
 			chunk.dC_Mz[] = 0;
 			chunk.dC_My[] = 0;
 			chunk.r_c[] = 0;
+			chunk.cl_offset[] = 0;
 		}
 	}
 

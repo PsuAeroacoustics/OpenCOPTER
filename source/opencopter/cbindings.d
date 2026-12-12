@@ -973,6 +973,42 @@ extern(C) OC_RotorGeometry* oc_aircraft_get_rotor(OC_Aircraft* ac, size_t rotor_
     return null;
 }
 
+extern(C) struct OC_NearWakeSettings {
+    int model;
+    double angle;
+    size_t num_trailers;
+    double inboard_core_radius;
+    double tolerance;
+    size_t max_iterations;
+}
+
+private OC_NearWakeSettings to_oc_near_wake(const NearWakeSettings s) {
+    return OC_NearWakeSettings(cast(int)s.model, s.angle, s.num_trailers, s.inboard_core_radius, s.tolerance, s.max_iterations);
+}
+
+extern(C) OC_NearWakeSettings oc_near_wake_settings_default() {
+    return to_oc_near_wake(NearWakeSettings());
+}
+
+extern(C) OC_NearWakeSettings oc_blade_geometry_get_near_wake(const OC_BladeGeometry* geom) {
+    auto g = cast(const(BladeGeometry)*)geom;
+    return g is null ? oc_near_wake_settings_default() : to_oc_near_wake(g.near_wake);
+}
+
+extern(C) int oc_blade_geometry_set_near_wake(OC_BladeGeometry* geom, const OC_NearWakeSettings* settings) {
+    auto g = cast(BladeGeometry*)geom;
+    if (g is null || settings is null) return -1;
+    if (settings.model != BoundCirculationModel.legacy && settings.model != BoundCirculationModel.near_wake) return -1;
+    if (!(settings.angle >= 0.0) || !(settings.inboard_core_radius > 0.0) || !(settings.tolerance > 0.0) || settings.max_iterations == 0) return -1;
+    g.near_wake.model = cast(BoundCirculationModel)settings.model;
+    g.near_wake.angle = settings.angle;
+    g.near_wake.num_trailers = settings.num_trailers;
+    g.near_wake.inboard_core_radius = settings.inboard_core_radius;
+    g.near_wake.tolerance = settings.tolerance;
+    g.near_wake.max_iterations = settings.max_iterations;
+    return 0;
+}
+
 /**
  * Set blade_length on a BladeGeometry.
  */

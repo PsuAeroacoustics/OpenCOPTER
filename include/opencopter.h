@@ -254,6 +254,43 @@ void oc_blade_geometry_set_blade_length(OC_BladeGeometry* geom, double length);
 /** Set azimuth_offset on a BladeGeometry */
 void oc_blade_geometry_set_azimuth_offset(OC_BladeGeometry* geom, double offset);
 
+/** Bound-circulation models (see OC_NearWakeSettings). */
+#define OC_BOUND_CIRCULATION_LEGACY    0
+#define OC_BOUND_CIRCULATION_NEAR_WAKE 1
+
+/**
+ * Bound-circulation and trailed-wake model of a blade.
+ *
+ * model: OC_BOUND_CIRCULATION_NEAR_WAKE (default) solves the Weissinger-L
+ *   circulation with trailers truncated after `angle` radians of rotation,
+ *   where the blade's own free-wake trailers take over, and with the airfoil
+ *   table inside the solve, so section lift equals the Kutta-Joukowski lift of
+ *   the circulation. OC_BOUND_CIRCULATION_LEGACY reproduces the original model.
+ * angle: near-wake length in radians of rotation (default 40 deg); rounded
+ *   to whole chunks of time steps.
+ * num_trailers: trailed vortices per blade, the tip vortex plus
+ *   num_trailers - 1 inboard trailers; 0 is the model default (1 legacy,
+ *   2 near wake).
+ * inboard_core_radius: initial core radius of inboard trailers, in average chords.
+ * tolerance, max_iterations: convergence of the near-wake solve.
+ */
+typedef struct OC_NearWakeSettings {
+    int model;
+    double angle;
+    size_t num_trailers;
+    double inboard_core_radius;
+    double tolerance;
+    size_t max_iterations;
+} OC_NearWakeSettings;
+
+/** Default near-wake settings. */
+OC_NearWakeSettings oc_near_wake_settings_default(void);
+/** Near-wake settings of a BladeGeometry. */
+OC_NearWakeSettings oc_blade_geometry_get_near_wake(const OC_BladeGeometry* geom);
+/** Set the near-wake settings of a BladeGeometry. Returns 0, or -1 (and
+ *  changes nothing) for a null argument or an invalid setting. */
+int oc_blade_geometry_set_near_wake(OC_BladeGeometry* geom, const OC_NearWakeSettings* settings);
+
 /** Get azimuth_offset from a BladeGeometry */
 double oc_blade_geometry_get_azimuth_offset(const OC_BladeGeometry* geom);
 

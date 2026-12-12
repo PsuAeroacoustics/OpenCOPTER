@@ -8,8 +8,9 @@ import opencopter.liftmodels;
 import opencopter.math;
 import opencopter.memory;
 import opencopter.trim;
-import opencopter.wake : WakeHistoryT, WakeT, is_wake, update_wake, compute_wake_induced_velocities, InducedVelocities;
+import opencopter.wake : WakeHistoryT, WakeT, is_wake, update_wake, compute_wake_induced_velocities, InducedVelocities, near_wake_skip_chunks;
 import opencopter.bwi;
+import opencopter.config : chunk_size;
 
 import numd.linearalgebra.matrix;
 
@@ -27,7 +28,7 @@ struct DynamicInflowWake(RS) {
 	RS[] rotor_states;
 }
 
-InducedVelocities compute_wake_induced_velocities(W, AS)(auto ref W wake, immutable Chunk x, immutable Chunk y, immutable Chunk z, auto ref AS ac_state, size_t rotor_idx, size_t blade_idx, size_t blade_chunk_idx = 0, bool single_rotor = false, bool shed_only = false, bool tip_only = false, bool trackBWIevents = false)
+InducedVelocities compute_wake_induced_velocities(W, AS)(auto ref W wake, immutable Chunk x, immutable Chunk y, immutable Chunk z, auto ref AS ac_state, size_t rotor_idx, size_t blade_idx, size_t blade_chunk_idx = 0, bool single_rotor = false, bool shed_only = false, bool tip_only = false, bool trackBWIevents = false, size_t own_trailer_skip_chunks = 0)
 	if(isInstanceOf!(DynamicInflowWake, W))
 {
 	import std.stdio : writeln;
@@ -74,6 +75,95 @@ InducedVelocities compute_wake_induced_velocities(W, AS)(auto ref W wake, immuta
 
 	return ret;
 }
+/++
+ +	Bound circulation and effective angle of attack of every section of a
+ +	blade with the near_wake model.
+ +
+ +	With the circulation normalised as G = Gamma/((b/2) Omega R), b the blade
+ +	length, and u the section speed over Omega R, the Weissinger-L condition
+ +	with near-wake trailers is
+ +
+ +		A G = u (alpha - alpha_0 + delta/(2 pi)),
+ +
+ +	where alpha is the section angle from the blade-element kinematics, which
+ +	already includes the free wake beyond the near wake. The section lift of
+ +	the circulation is cl_KJ = (b/c) G/u, and the effective angle is the one
+ +	at which a 2 pi section with offset delta gives it,
+ +	alpha_eff = alpha_0 + (cl_KJ - delta)/(2 pi). delta is iterated to
+ +	cl_table(alpha_eff) - 2 pi (alpha_eff - alpha_0), so at convergence the
+ +	table lift equals the Kutta-Joukowski lift: camber, the Mach and Reynolds
+ +	dependence of the slope and stall all reach the circulation and the wake.
+ +	The previous step's delta starts the iteration.
+ +
+ +	Writes aoa_eff and cl_offset in blade_state, and the dimensional
+ +	circulation to circulation_model.solved_gamma.
+ +/
+void solve_near_wake_circulation(BG, BS, RG, RIS)(auto ref BG blade, auto ref BS blade_state, auto ref RG rotor, auto ref RIS rotor_input, double near_wake_angle, scope ChunkFlowConditions delegate(size_t) conditions_of) {
+	static import std.math;
+	import std.math : PI, abs, sqrt, fmax;
+
+	auto wl = blade_state.circulation_model;
+	wl.ensure(blade, BoundCirculationModel.near_wake, near_wake_angle);
+
+	immutable double omega = rotor_input.angular_velocity;
+	immutable double two_pi = 2.0*PI;
+	immutable double gamma_scale = std.math.sgn(omega)*0.5*blade.blade_length*rotor.radius*abs(omega);
+	immutable size_t num_chunks = blade.chunks.length;
+	auto rhs = wl.scratch_rhs;
+	auto g = wl.scratch_g;
+
+	double relaxation = 1.0;
+	double last_residual = double.infinity;
+	size_t iteration = 0;
+	double residual = 0;
+	for(; iteration < blade.near_wake.max_iterations; iteration++) {
+		foreach(chunk_idx; 0..num_chunks) {
+			immutable Chunk u_p = blade_state.chunks[chunk_idx].u_p[];
+			immutable Chunk u_t = blade_state.chunks[chunk_idx].u_t[];
+			immutable Chunk alpha_0 = blade.airfoil.zero_lift_aoa(chunk_idx);
+			foreach(k; 0..chunk_size) {
+				immutable double u = sqrt(u_t[k]*u_t[k] + u_p[k]*u_p[k]);
+				rhs[chunk_idx*chunk_size + k] = u*(blade_state.chunks[chunk_idx].aoa[k] - alpha_0[k] + blade_state.chunks[chunk_idx].cl_offset[k]/two_pi);
+			}
+		}
+
+		wl.solve(rhs, g);
+
+		residual = 0;
+		foreach(chunk_idx; 0..num_chunks) {
+			immutable Chunk u_p = blade_state.chunks[chunk_idx].u_p[];
+			immutable Chunk u_t = blade_state.chunks[chunk_idx].u_t[];
+			immutable Chunk alpha_0 = blade.airfoil.zero_lift_aoa(chunk_idx);
+			Chunk cl_kj;
+			Chunk aoa_eff;
+			foreach(k; 0..chunk_size) {
+				immutable size_t i = chunk_idx*chunk_size + k;
+				immutable double u = fmax(sqrt(u_t[k]*u_t[k] + u_p[k]*u_p[k]), 1.0e-8);
+				cl_kj[k] = blade.blade_length/(blade.chunks[chunk_idx].chord[k]*rotor.radius)*g[i]/u;
+				aoa_eff[k] = alpha_0[k] + (cl_kj[k] - blade_state.chunks[chunk_idx].cl_offset[k])/two_pi;
+				wl.solved_gamma[i] = gamma_scale*g[i];
+			}
+			blade_state.chunks[chunk_idx].aoa_eff[] = aoa_eff[];
+
+			immutable ChunkFlowConditions conditions = conditions_of(chunk_idx);
+			auto coefficients = blade.airfoil.compute_coefficients(chunk_idx, aoa_eff, conditions);
+			foreach(k; 0..chunk_size) {
+				residual = fmax(residual, abs(coefficients.C_l[k] - cl_kj[k]));
+				immutable double target = coefficients.C_l[k] - two_pi*(aoa_eff[k] - alpha_0[k]);
+				blade_state.chunks[chunk_idx].cl_offset[k] += relaxation*(target - blade_state.chunks[chunk_idx].cl_offset[k]);
+			}
+		}
+
+		if(residual <= blade.near_wake.tolerance) break;
+		// Past stall the table slope turns negative and the plain iteration
+		// can overshoot; damp it whenever the residual grows.
+		if(residual > last_residual) relaxation = fmax(0.1, 0.5*relaxation);
+		last_residual = residual;
+	}
+	wl.last_residual = residual;
+	wl.last_iterations = iteration < blade.near_wake.max_iterations ? iteration + 1 : iteration;
+}
+
 //extern (C++) void compute_blade_properties(BG, BS, RG, RIS, RS, AS, I, W)(auto ref BG blade, auto ref BS blade_state, auto ref RG rotor, auto ref RIS rotor_input, auto ref RS rotor_state, auto ref AS ac_state, I inflow, auto ref W wake, double time, double dt, size_t rotor_idx, size_t blade_idx, immutable Atmosphere atmo, bool trackBWIevents, bool converged)
 void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, auto ref BS blade_state, auto ref RG rotor, auto ref RIS rotor_input, auto ref RS rotor_state, auto ref AS ac_state, auto ref W wake, double dt, size_t rotor_idx, size_t blade_idx, immutable Atmosphere atmo, size_t iteration, bool trackBWIevents, bool converged)
 	if(is_blade_geometry!BG && is_blade_state!BS && is_rotor_geometry!RG && is_rotor_input_state!RIS && is_rotor_state!RS && is_aircraft_state!AS && is_wake!W)
@@ -91,6 +181,11 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 
 	debug writeln("rotor state frame name: ", rotor_state.inflow_model.frame.name);
 
+	// With the near_wake model the blade's own trailers act on it only beyond
+	// the near wake, which its Weissinger-L circulation represents.
+	immutable size_t own_trailer_skip = blade.near_wake.model == BoundCirculationModel.near_wake
+		? near_wake_skip_chunks(blade.near_wake.angle, rotor_input.angular_velocity, dt) : 0;
+
 	// Inflow is measured in the aerodynamic frame, the blade frame without
 	// feathering, because theta is measured from the hub plane. See
 	// aerodynamic_frame.
@@ -104,7 +199,7 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 		immutable Chunk cos_azimuth = cos(effective_azimuth);
 		immutable Chunk sin_azimuth = sin(effective_azimuth);
 		//writeln("\t Chunk idx = ", chunk_idx);
-		auto wake_velocities = wake.compute_wake_induced_velocities(blade_state.chunks[chunk_idx].x, blade_state.chunks[chunk_idx].y, blade_state.chunks[chunk_idx].z, ac_state, rotor_idx, blade_idx, chunk_idx, false, false, true, trackBWIevents);
+		auto wake_velocities = wake.compute_wake_induced_velocities(blade_state.chunks[chunk_idx].x, blade_state.chunks[chunk_idx].y, blade_state.chunks[chunk_idx].z, ac_state, rotor_idx, blade_idx, chunk_idx, false, false, true, trackBWIevents, own_trailer_skip);
 		//writeln("wake_velocities calculated");
 		auto shed_wake_velocities = wake.compute_wake_induced_velocities(blade_state.chunks[chunk_idx].x, blade_state.chunks[chunk_idx].y, blade_state.chunks[chunk_idx].z, ac_state, rotor_idx, blade_idx, 0, false, true, false, false);
 		//writeln("shed wake velocities calculated");
@@ -217,6 +312,37 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 		? atmo.kinematic_viscosity
 		: ((atmo.density > 0.0 && atmo.dynamic_viscosity > 0.0) ? atmo.dynamic_viscosity/atmo.density : 0.0);
 
+	// Section conditions for the airfoil model. chord and r are normalized
+	// by the rotor radius.
+	ChunkFlowConditions section_conditions_of(size_t chunk_idx) {
+		immutable Chunk u_p = blade_state.chunks[chunk_idx].u_p[];
+		immutable Chunk u_t = blade_state.chunks[chunk_idx].u_t[];
+		Chunk u_squared = u_t[]*u_t[] + u_p[]*u_p[];
+		immutable Chunk u_inf = sqrt(u_squared);
+		immutable Chunk dimensional_u_inf = u_inf[] * rotor.radius * abs(rotor_input.angular_velocity);
+
+		ChunkFlowConditions conditions;
+		conditions.mach[] = dimensional_u_inf[]/atmo.speed_of_sound;
+		if(kinematic_viscosity > 0.0) {
+			conditions.reynolds[] = dimensional_u_inf[]*blade.chunks[chunk_idx].chord[]*(rotor.radius/kinematic_viscosity);
+		} else {
+			// No viscosity given: Reynolds-dependent models use their reference value.
+			conditions.reynolds[] = double.nan;
+		}
+		conditions.tip_relief_dmach = blade.airfoil.tip_relief_dmach(blade.chunks[chunk_idx].r, blade.chunks[chunk_idx].chord);
+		return conditions;
+	}
+
+	immutable bool near_wake_model = blade.near_wake.model == BoundCirculationModel.near_wake;
+	if(near_wake_model) {
+		// The Weissinger-L trailers end where the blade's own free-wake
+		// trailers start acting on it, a whole number of wake chunks behind it.
+		solve_near_wake_circulation(blade, blade_state, rotor, rotor_input, own_trailer_skip*chunk_size*abs(rotor_input.angular_velocity)*dt, &section_conditions_of);
+	} else {
+		// The settings may have changed since the blade state was built.
+		blade_state.circulation_model.ensure(blade, BoundCirculationModel.legacy, double.infinity);
+	}
+
 	foreach(chunk_idx; 0..blade.chunks.length) {
 		immutable Chunk u_p = blade_state.chunks[chunk_idx].u_p[];
 		immutable Chunk u_t = blade_state.chunks[chunk_idx].u_t[];
@@ -224,46 +350,34 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 		immutable Chunk u_squared = (u_t[]*u_t[] + u_p[]*u_p[]);
 		immutable Chunk u_inf = sqrt(u_squared);
 		immutable Chunk dimensional_u_inf = u_inf[] * rotor.radius * abs(rotor_input.angular_velocity);
-		immutable Chunk M_inf = dimensional_u_inf[]/atmo.speed_of_sound;
 
-		// Section conditions for the airfoil model. chord and r are normalized
-		// by the rotor radius.
-		ChunkFlowConditions section_conditions;
-		section_conditions.mach[] = M_inf[];
-		if(kinematic_viscosity > 0.0) {
-			section_conditions.reynolds[] = dimensional_u_inf[]*blade.chunks[chunk_idx].chord[]*(rotor.radius/kinematic_viscosity);
+		ChunkFlowConditions section_conditions = section_conditions_of(chunk_idx);
+
+		Chunk gamma;
+		if(near_wake_model) {
+			// Circulation and effective angle from the near-wake solve above.
+			gamma[] = blade_state.circulation_model.solved_gamma[chunk_idx*chunk_size..(chunk_idx + 1)*chunk_size];
 		} else {
-			// No viscosity given: Reynolds-dependent models use their reference value.
-			section_conditions.reynolds[] = double.nan;
+			// Legacy model. The Mach-independent slope converts the bound
+			// circulation, which the Weissinger-L matrix finds for a 2 pi
+			// section, back to an effective angle; the table's own slope and
+			// zero-lift angle never reach the circulation.
+			immutable Chunk C_l_alpha = blade.airfoil.lift_curve_slope(chunk_idx);
+
+			gamma = blade_state.circulation_model.compute_bound_circulation_band(blade_state, chunk_idx, rotor_input.angular_velocity, C_l_alpha, blade.airfoil.zero_lift_aoa(chunk_idx));
+
+			debug writeln("gamma_hat: ", gamma);
+
+			// Denormalize gamma
+			gamma[] *= 0.5 * blade.blade_length * dimensional_u_inf[];
+
+			debug writeln("gamma: ", gamma);
+
+			blade_state.chunks[chunk_idx].aoa_eff[] = 2.0*std.math.sgn(rotor_input.angular_velocity)*gamma[];
+
+			blade_state.chunks[chunk_idx].aoa_eff[] /= (u_inf[]*C_l_alpha[]*blade.chunks[chunk_idx].chord[]*std.math.abs(rotor_input.angular_velocity)*rotor.radius*rotor.radius);
+			blade_state.chunks[chunk_idx].aoa_eff[] += blade.airfoil.zero_lift_aoa(chunk_idx)[];
 		}
-		section_conditions.tip_relief_dmach = blade.airfoil.tip_relief_dmach(blade.chunks[chunk_idx].r, blade.chunks[chunk_idx].chord);
-
-		// Deliberately the Mach-independent slope. The Weissinger-L circulation
-		// does not use it (its 2 pi is in the influence matrix), so it only
-		// converts the bound circulation back to an effective angle. Passing a
-		// Prandtl-Glauert-scaled slope here would shrink that angle by beta and
-		// cancel the 1/beta the airfoil model applies to cl, while inflating the
-		// inferred inflow angle and with it the induced torque. Compressibility
-		// therefore enters the sectional loads through the airfoil's cl and cd;
-		// the circulation, and so the wake, does not see it.
-		immutable Chunk C_l_alpha = blade.airfoil.lift_curve_slope(chunk_idx);
-
-		//writeln("blade sec u_squared = ", u_squared);
-		auto gamma = blade_state.circulation_model.compute_bound_circulation_band(blade_state, chunk_idx, rotor_input.angular_velocity, C_l_alpha, blade.airfoil.zero_lift_aoa(chunk_idx));
-
-		debug writeln("gamma_hat: ", gamma);
-
-		//writeln("balde gamma = ", gamma);
-		// Denormalize gamma
-		gamma[] *= 0.5 * blade.blade_length * dimensional_u_inf[];
-		// Nitya: Blade circulation dimensionalized here!!
-
-		debug writeln("gamma: ", gamma);
-
-		blade_state.chunks[chunk_idx].aoa_eff[] = 2.0*std.math.sgn(rotor_input.angular_velocity)*gamma[];
-
-		blade_state.chunks[chunk_idx].aoa_eff[] /= (u_inf[]*C_l_alpha[]*blade.chunks[chunk_idx].chord[]*std.math.abs(rotor_input.angular_velocity)*rotor.radius*rotor.radius);
-		blade_state.chunks[chunk_idx].aoa_eff[] += blade.airfoil.zero_lift_aoa(chunk_idx)[];
 
 		debug writeln("aoa_eff: ", blade_state.chunks[chunk_idx].aoa_eff);
 		debug writeln("aoa_0: ", blade.airfoil.zero_lift_aoa(chunk_idx)[]);

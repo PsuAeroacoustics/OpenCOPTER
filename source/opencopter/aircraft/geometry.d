@@ -618,6 +618,63 @@ template is_blade_geometry_chunk(A) {
 	}();
 }
 
+/++
+ +	How a blade's bound circulation is found from its section angles of attack.
+ +/
+enum BoundCirculationModel : int {
+	/++
+	 +	The original model: the Weissinger-L circulation of a 2 pi, uncambered
+	 +	section with semi-infinite trailers, scaled by 0.5, converted back to an
+	 +	effective angle with the airfoil's Mach-independent slope. Kept to
+	 +	reproduce earlier results. Its circulation is about twice the lifting-line
+	 +	value and its trailers duplicate the blade's own near wake in the free
+	 +	wake; the two errors partly cancel.
+	 +/
+	legacy = 0,
+	/++
+	 +	Weissinger-L for the near wake only: trailers truncated after
+	 +	NearWakeSettings.angle of rotation, where the free-wake trailers of the
+	 +	blade take over. The circulation is solved with the local onset speed and
+	 +	the airfoil table inside the solve, so the section lift equals the
+	 +	Kutta-Joukowski lift of the circulation shed into the wake.
+	 +/
+	near_wake = 1
+}
+
+/++
+ +	Settings of the bound-circulation and trailed-wake model of a blade.
+ +/
+extern (C++) struct NearWakeSettings {
+	/// The bound-circulation model.
+	BoundCirculationModel model = BoundCirculationModel.near_wake;
+	/++
+	 +	Age, as rotor rotation in radians, at which the near-wake trailers of
+	 +	the Weissinger-L model end and the blade's own free-wake trailers begin
+	 +	to act on it. The free wake is released in whole chunks of time steps,
+	 +	so the angle actually used is rounded to a multiple of chunk_size steps.
+	 +/
+	double angle = 40.0*PI/180.0;
+	/++
+	 +	Trailed vortices released by each blade: the tip vortex plus
+	 +	num_trailers - 1 trailers representing the inboard vortex sheet. 0 picks
+	 +	the model default: 1 for legacy (tip vortex only), 2 for near_wake (tip
+	 +	and root vortex, so the trailed circulation sums to zero).
+	 +/
+	size_t num_trailers = 0;
+	/// Initial core radius of the inboard trailers, in average chords.
+	double inboard_core_radius = 1.5;
+	/// Convergence tolerance of the section lift coefficient in the near_wake solve.
+	double tolerance = 1.0e-8;
+	/// Iteration limit of the near_wake solve.
+	size_t max_iterations = 50;
+
+	/// The number of trailers per blade after applying the model default.
+	size_t trailers() const {
+		if(num_trailers > 0) return num_trailers;
+		return model == BoundCirculationModel.legacy ? 1 : 2;
+	}
+}
+
 extern (C++) struct BladeGeometryChunk {
 	/++
 	 +   Twist distribution
@@ -699,6 +756,24 @@ extern (C++) struct BladeGeometryT(ArrayContainer AC) {
 
 	double r_c;
 
+	/// How the bound circulation, its near wake and the trailed wake are modelled.
+	NearWakeSettings near_wake;
+
+	/++
+	 +	Set near_wake, checking the settings. model is "near_wake" or
+	 +	"legacy"; the other parameters are the NearWakeSettings fields.
+	 +/
+	extern(D) void set_near_wake(string model = "near_wake", double angle = 40.0*PI/180.0, size_t num_trailers = 0, double inboard_core_radius = 1.5, double tolerance = 1.0e-8, size_t max_iterations = 50) {
+		enforce(model == "near_wake" || model == "legacy", "set_near_wake: model must be \"near_wake\" or \"legacy\", not \""~model~"\"");
+		enforce(angle >= 0.0 && inboard_core_radius > 0.0 && tolerance > 0.0 && max_iterations > 0, "set_near_wake: invalid settings");
+		near_wake.model = model.to!BoundCirculationModel;
+		near_wake.angle = angle;
+		near_wake.num_trailers = num_trailers;
+		near_wake.inboard_core_radius = inboard_core_radius;
+		near_wake.tolerance = tolerance;
+		near_wake.max_iterations = max_iterations;
+	}
+
 	this(size_t num_elements, double azimuth_offset, double average_chord, BladeAirfoil airfoil, double r_c) {
 		immutable actual_num_elements = num_elements%chunk_size == 0 ? num_elements : num_elements + (chunk_size - num_elements%chunk_size);
 
@@ -720,6 +795,7 @@ extern (C++) struct BladeGeometryT(ArrayContainer AC) {
 		this.blade_length = blade.blade_length;
 		this.frame = blade.frame;
 		this.r_c = blade.r_c;
+		this.near_wake = blade.near_wake;
 	}
 
 	this(typeof(this)* blade) {
@@ -730,6 +806,7 @@ extern (C++) struct BladeGeometryT(ArrayContainer AC) {
 		this.blade_length = blade.blade_length;
 		this.frame = blade.frame;
 		this.r_c = blade.r_c;
+		this.near_wake = blade.near_wake;
 	}
 
 	ref typeof(this) opAssign(typeof(this) blade) {
@@ -740,6 +817,7 @@ extern (C++) struct BladeGeometryT(ArrayContainer AC) {
 		this.blade_length = blade.blade_length;
 		this.frame = blade.frame;
 		this.r_c = blade.r_c;
+		this.near_wake = blade.near_wake;
 		return this;
 	}
 
@@ -751,6 +829,7 @@ extern (C++) struct BladeGeometryT(ArrayContainer AC) {
 		this.blade_length = blade.blade_length;
 		this.frame = blade.frame;
 		this.r_c = blade.r_c;
+		this.near_wake = blade.near_wake;
 		return this;
 	}
 
@@ -762,6 +841,7 @@ extern (C++) struct BladeGeometryT(ArrayContainer AC) {
 		this.blade_length = blade.blade_length;
 		this.frame = blade.frame;
 		this.r_c = blade.r_c;
+		this.near_wake = blade.near_wake;
 		return this;
 	}
 }
