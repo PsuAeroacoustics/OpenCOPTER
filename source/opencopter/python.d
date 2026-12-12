@@ -2110,7 +2110,16 @@ extern(C) void PydMain() {
 	def!(create_neuralfoil_from_selig_file);
 	def!(create_compressible_airfoil);
 	def!(create_compressible_airfoil_prandtl_glauert_drag_divergence);
-	def!(set_tip_relief);
+	def!(set_tip_relief, Docstring!q{
+		Set the transonic tip relief of a :class:`BladeAirfoil`: an effective-Mach decrement for drag,
+		ramping from zero, `chords` local chords inboard of the tip, to `dmach` at the tip. Drag is
+		evaluated at the relieved Mach, by the drag-divergence correction and by a C81 deck alike; lift
+		is looked up at the true Mach, and forces still scale with the true dynamic pressure.
+
+		:param blade_airfoil: :class:`BladeAirfoil` to configure.
+		:param dmach: Mach decrement at the tip; 0 disables relief. The standard value is 0.08.
+		:param chords: Extent of the ramp, in local chords.
+	});
 	def!(airfoil_get_Cl_at);
 	def!(airfoil_get_Cd_at);
 

@@ -20,8 +20,9 @@ import std.exception;
 struct FlowConditions {
 	double mach = 0.0;
 	double reynolds = double.nan;
-	/// Effective-Mach decrement from transonic tip relief. Only the
-	/// compressible drag-divergence model reads it.
+	/// Effective-Mach decrement from transonic tip relief. It acts on drag
+	/// only: the compressible drag-divergence model and a C81 deck's drag
+	/// lookup read it.
 	double tip_relief_dmach = 0.0;
 }
 
@@ -257,9 +258,10 @@ class BladeAirfoil {
     }
 
     /++
-     +	Transonic tip relief for the compressible drag model: an effective-Mach decrement that ramps linearly from zero,
-     +	`chords` local chords inboard of the tip, to `dmach` at the tip. Zero
-     +	dmach (the default) disables it.
+     +	Transonic tip relief: an effective-Mach decrement for drag that ramps
+     +	linearly from zero, `chords` local chords inboard of the tip, to `dmach`
+     +	at the tip. The drag-divergence correction and a C81 deck's drag lookup
+     +	use it; lift is unaffected. Zero dmach (the default) disables it.
      +/
     TipRelief tip_relief;
 

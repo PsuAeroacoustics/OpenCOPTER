@@ -643,9 +643,11 @@ void oc_blade_airfoil_fill_zero_lift_aoa(const OC_BladeAirfoil* blade_af, size_t
 void oc_blade_airfoil_fill_coefficients(const OC_BladeAirfoil* blade_af, size_t chunk_idx,
                                         const double* alphas, const double* machs,
                                         double* Cl_out, double* Cd_out, size_t len);
-/* Transonic tip relief for the compressible drag model: an effective-Mach
- * decrement ramping from 0, `chords` local chords inboard of the tip, to
- * `dmach` at the tip. dmach = 0 (the default) disables it. */
+/* Transonic tip relief: an effective-Mach decrement for drag, ramping from 0,
+ * `chords` local chords inboard of the tip, to `dmach` at the tip. It delays
+ * the drag rise of the drag-divergence correction and of a C81 deck, whose
+ * drag is looked up at the relieved Mach; lift is unaffected. dmach = 0 (the
+ * default) disables it. */
 void oc_blade_airfoil_set_tip_relief(OC_BladeAirfoil* blade_af, double dmach, double chords);
 void oc_blade_airfoil_get_tip_relief(const OC_BladeAirfoil* blade_af, double* dmach_out, double* chords_out);
 

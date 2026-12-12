@@ -211,7 +211,7 @@ Transition matters more than compressibility for rotor power. With the default f
 
 - **Prandtl-Glauert** scaling of lift by &beta;<sub>ref</sub>/&beta;, from the Mach number the data was produced at (`reference_mach`, 0 for XFOIL or NeuralFoil data) to the section Mach number. It is tapered out over 5&deg; past stall so that separated lift is not inflated. It is refused for a C81 deck, which already contains its Mach dependence.
 - **Drag divergence**: &Delta;c<sub>d</sub> = k<sub>dd</sub>(M &minus; &Delta;M<sub>tip</sub> &minus; M<sub>dd</sub>)<sup>3</sup> above M<sub>dd</sub> = m<sub>dd0</sub> &minus; k<sub>&alpha;</sub>|&alpha; &minus; &alpha;<sub>0</sub>|. The standard constants, m<sub>dd0</sub> = 0.76, k<sub>&alpha;</sub> = 1.35 and k<sub>dd</sub> = 30, are fitted to rotor profile-power data: the zero-lift profile-power rise OVERFLOW-2 computed for the H-34 rotor, and Carpenter's hover at M<sub>tip</sub> = 0.70. The `prandtl_glauert_drag_divergence` preset uses them. Drag divergence is off by default.
-- **Tip relief**: &Delta;M<sub>tip</sub> ramps from zero, one chord inboard of the tip, to 0.08 at the tip in the standard relief. It is set per blade with `set_tip_relief` and only affects the drag-divergence model.
+- **Tip relief**: &Delta;M<sub>tip</sub> ramps from zero, one chord inboard of the tip, to 0.08 at the tip in the standard relief. It is set per blade with `set_tip_relief` and acts on drag only. It delays the drag-divergence correction, and a C81 deck, whose drag rise is in its tables, looks its drag up at the relieved Mach M &minus; &Delta;M<sub>tip</sub>. Lift is looked up at the true Mach.
 
 Compressibility enters through the sectional c<sub>l</sub> and c<sub>d</sub>. With the default near-wake circulation model (see [Bound Circulation and Near Wake](#bound-circulation-and-near-wake)) the table, corrections included, is inside the circulation solve, so the bound circulation and the wake see it too; with the legacy model they do not.
 
@@ -347,7 +347,7 @@ Each ```Blade``` object has the following fields:
 | ```AR``` | aspect ratio of the blade |
 | ```theta_tw``` | Linear twist slope of the blade |
 | ```airfoils``` | Array of ```Airfoil``` objects, each covering a spanwise extent of the blade |
-| ```tip_relief``` | Optional. Transonic tip relief for the drag-divergence correction: ```true``` for the standard relief (a Mach decrement of 0.08 at the tip, over one chord), or ```{"dmach": 0.08, "chords": 1.0}``` |
+| ```tip_relief``` | Optional. Transonic tip relief for drag, used by the drag-divergence correction and by C81 drag lookups: ```true``` for the standard relief (a Mach decrement of 0.08 at the tip, over one chord), or ```{"dmach": 0.08, "chords": 1.0}``` |
 | ```near_wake``` | Optional. Bound-circulation model (see [Bound Circulation and Near Wake](#bound-circulation-and-near-wake)): ```{"model": "near_wake", "angle_deg": 40, "num_trailers": 2, "inboard_core_radius": 1.5}```, every key optional, or ```{"model": "legacy"}``` |
 
 Each ```Airfoil``` object has an ```extent``` (```[r_start, r_end]```, non-dimensional radius), a ```thickness```, a ```type``` and the fields that type needs:

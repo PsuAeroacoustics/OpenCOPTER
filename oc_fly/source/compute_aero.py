@@ -149,8 +149,10 @@ def create_airfoil(airfoil_desc, geom_directory):
 def apply_tip_relief(blade_airfoil, settings):
 	"""Set a blade's transonic tip relief: true for the standard relief (a Mach decrement of 0.08 at the tip, over one chord), an object with dmach and optionally chords, or None/false for none.
 
-	Tip relief lowers the Mach number the drag-divergence correction sees near
-	the tip, so it only acts on airfoils with drag divergence enabled.
+	Tip relief lowers the Mach number drag is evaluated at near the tip: the
+	drag-divergence correction sees the relieved Mach, and a C81 deck looks its
+	drag up at it. Lift is unaffected, and airfoils with no Mach-dependent drag
+	are unchanged.
 	"""
 	if settings is None or settings is False:
 		return

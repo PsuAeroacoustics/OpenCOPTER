@@ -189,6 +189,30 @@ class C81: AirfoilModel {
         return CD.interpolation(alpha_query, mach_query);
     }
 
+    /++
+     +  Mach number for the drag lookup with transonic tip relief: the deck's
+     +  drag rise is delayed near the tip by looking the drag up at
+     +  M - dmach, the same effective Mach the drag-divergence model sees.
+     +  Lift is looked up at the true Mach. The relief never takes the lookup
+     +  below the deck's first Mach breakpoint, where the table would
+     +  extrapolate.
+     +/
+    private double relieved_mach(double mach, double tip_relief_dmach) {
+        if(!(tip_relief_dmach > 0.0)) return mach;
+        import std.algorithm : max, min;
+        return max(mach - tip_relief_dmach, min(mach, CD.mach[0]));
+    }
+
+    override double get_Cd_at(double alpha_query, FlowConditions conditions) {
+        return get_Cd(alpha_query, relieved_mach(conditions.mach, conditions.tip_relief_dmach));
+    }
+
+    override Chunk get_Cd_at(Chunk alpha_query, ref const ChunkFlowConditions conditions) {
+        Chunk mach;
+        foreach(i; 0..chunk_size) mach[i] = relieved_mach(conditions.mach[i], conditions.tip_relief_dmach[i]);
+        return get_Cd(alpha_query, mach);
+    }
+
     Chunk get_Cm(Chunk alpha_query, Chunk mach_query) {
         return CM.interpolation(alpha_query, mach_query);
     }
@@ -335,4 +359,30 @@ unittest {
 	// Past the last Mach breakpoint the lookup extrapolates from the last
 	// interval, as it does before the first one.
 	assert(findindx([0.0, 0.3, 0.5, 0.7], 0.8) == 2);
+}
+
+unittest {
+	import std.math : isClose, PI;
+	// A deck whose drag rises with Mach: tip relief looks the drag up at the
+	// relieved Mach, leaves lift alone and stops at the first breakpoint.
+	double[] aoa = [-10.0, 10.0];
+	double[] mach = [0.3, 0.7, 0.9];
+	double[][] cl = [[-1.0, -1.0, -1.0], [1.0, 1.0, 1.0]];
+	double[][] cd = [[0.01, 0.02, 0.10], [0.01, 0.02, 0.10]];
+	auto deck = new C81("test", aoa, mach, cl, aoa, mach, cd, aoa, mach, cl);
+
+	immutable alpha = 2.0*PI/180.0;
+	assert(isClose(deck.get_Cd_at(alpha, FlowConditions(0.85, double.nan, 0.0)), 0.08));
+	assert(isClose(deck.get_Cd_at(alpha, FlowConditions(0.85, double.nan, 0.08)), deck.get_Cd(alpha, 0.77)));
+	assert(isClose(deck.get_Cl_at(alpha, FlowConditions(0.85, double.nan, 0.08)), deck.get_Cl(alpha, 0.85)));
+	// Relief stops at the first breakpoint, and never raises the Mach.
+	assert(isClose(deck.get_Cd_at(alpha, FlowConditions(0.32, double.nan, 0.08)), deck.get_Cd(alpha, 0.30)));
+	assert(isClose(deck.get_Cd_at(alpha, FlowConditions(0.20, double.nan, 0.08)), deck.get_Cd(alpha, 0.20)));
+
+	ChunkFlowConditions conditions;
+	conditions.mach[] = 0.85;
+	conditions.tip_relief_dmach[] = 0.08;
+	Chunk alphas = alpha;
+	immutable chunk_cd = deck.get_Cd_at(alphas, conditions);
+	assert(isClose(chunk_cd[0], deck.get_Cd(alpha, 0.77)));
 }

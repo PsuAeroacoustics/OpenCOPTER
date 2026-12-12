@@ -374,9 +374,11 @@ public:
                            std::vector<double>& Cl_out,
                            std::vector<double>& Cd_out) const;
 
-    /** @brief Transonic tip relief for the compressible drag model: an
-     *  effective-Mach decrement ramping from 0, `chords` local chords inboard of
-     *  the tip, to `dmach` at the tip. dmach = 0 (the default) disables it. */
+    /** @brief Transonic tip relief: an effective-Mach decrement for drag,
+     *  ramping from 0, `chords` local chords inboard of the tip, to `dmach` at
+     *  the tip. It delays the drag rise of the drag-divergence correction and of
+     *  a C81 deck (drag looked up at the relieved Mach); lift is unaffected.
+     *  dmach = 0 (the default) disables it. */
     void set_tip_relief(double dmach, double chords = 1.0);
     /** @brief Current (dmach, chords). */
     std::pair<double, double> tip_relief() const;

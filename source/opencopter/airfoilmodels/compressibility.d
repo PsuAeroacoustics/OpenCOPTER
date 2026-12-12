@@ -119,8 +119,9 @@ struct CompressibleDragModel {
 /++
  +	Transonic tip relief: a rotating tip's three-dimensional flow delays drag
  +	divergence relative to 2D section data. Modelled as an effective-Mach
- +	decrement for the drag model only, ramping linearly from zero, `chords`
- +	local chords inboard of the tip, to `dmach` at the tip.
+ +	decrement for drag only, ramping linearly from zero, `chords` local chords
+ +	inboard of the tip, to `dmach` at the tip. The drag-divergence model and a
+ +	C81 deck's drag lookup both use it.
  +/
 struct TipRelief {
 	/// Mach decrement at the tip; zero disables relief.
