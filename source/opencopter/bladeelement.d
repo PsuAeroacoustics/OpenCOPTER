@@ -90,6 +90,11 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 	debug writeln("dynamic_viscosity: ", atmo.dynamic_viscosity);
 
 	debug writeln("rotor state frame name: ", rotor_state.inflow_model.frame.name);
+
+	// Inflow is measured in the aerodynamic frame, the blade frame without
+	// feathering, because theta is measured from the hub plane. See
+	// aerodynamic_frame.
+	immutable AerodynamicFrame aero_frame = aerodynamic_frame(blade.frame.global_matrix, blade.frame.inverse_global_matrix, rotor.frame.global_matrix);
 	
 	//writeln("blade_idx = ", blade_idx);
 	foreach(chunk_idx; 0..blade.chunks.length) {
@@ -156,8 +161,8 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 		writeln("\tv_y = ", shed_wake_velocities.v_x[]);
 		writeln("\tv_z = ", shed_wake_velocities.v_x[]);*/
 
-		immutable total_vel_vec = blade.frame.inverse_global_matrix * (wake_global_vel + ac_state.freestream);  // back corrected!!
-		immutable shed_vel_vec = blade.frame.inverse_global_matrix * shed_wake_global_vel; // back corrected!!
+		immutable total_vel_vec = aero_frame.to_local * (wake_global_vel + ac_state.freestream);  // back corrected!!
+		immutable shed_vel_vec = aero_frame.to_local * shed_wake_global_vel; // back corrected!!
 
 		blade_state.chunks[chunk_idx].blade_local_vel = total_vel_vec;
 
@@ -178,7 +183,7 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 
 		immutable Chunk mu_sin_azimuth = -rotor_state.advance_ratio*sin_azimuth[];
 
-		immutable wing_inflow_on_blade = blade.frame.inverse_global_matrix * wing_global_infow;
+		immutable wing_inflow_on_blade = aero_frame.to_local * wing_global_infow;
 		immutable Chunk ut_blade_due_to_wake = (total_vel_vec[1][] + shed_vel_vec[1][])/(rotor.radius*abs(rotor_input.angular_velocity));
 		immutable Chunk ut_blade_due_to_wing = wing_inflow_on_blade[1][]/(rotor.radius*abs(rotor_input.angular_velocity));
 
@@ -451,13 +456,20 @@ void compute_rotor_properties(RG, RS, RIS, AS, WIS, WG, W)(auto ref RG rotor, au
 		// }
 
 		// if(iteration == 0) {
+			// The blade loads are components along the aerodynamic frame's
+			// axes (see aerodynamic_frame), so they are taken to the hub
+			// through it rather than through the blade frame: a rotation of
+			// the blade frame about its span, which theta already accounts
+			// for, would otherwise tilt the thrust moment into the torque.
+			immutable AerodynamicFrame aero_frame = aerodynamic_frame(rotor.blades[blade_idx].frame.global_matrix, rotor.blades[blade_idx].frame.inverse_global_matrix, rotor.frame.global_matrix);
+
 			auto blade_frame_forces = Vec4(0, 0, rotor_state.blade_states[blade_idx].C_T, 0);
 			auto blade_frame_moments = Vec4(0.0, rotor_state.blade_states[blade_idx].C_My, rotor_state.blade_states[blade_idx].C_Mz, 0.0);
 			
-			auto global_frame_forces = rotor.blades[blade_idx].frame.global_matrix*blade_frame_forces; //back corrected!!
+			auto global_frame_forces = aero_frame.to_global*blade_frame_forces; //back corrected!!
 			auto rotor_frame_forces = rotor.frame.parent.inverse_global_matrix*global_frame_forces; //back corrected!!
 
-			auto global_frame_moments = rotor.blades[blade_idx].frame.global_matrix*blade_frame_moments; //corrected!!
+			auto global_frame_moments = aero_frame.to_global*blade_frame_moments; //corrected!!
 			auto rotor_frame_moments = rotor.frame.parent.inverse_global_matrix*global_frame_moments; //corrected!!
 
 			C_T += rotor_frame_forces[2];

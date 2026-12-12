@@ -1253,6 +1253,11 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 		import core.stdc.string : memcpy;
 		foreach(b_idx, ref blade_state; rotor_state.blade_states) {
 
+			// dC_T is normal to the span in the blade's aerodynamic frame
+			// (see aerodynamic_frame), not in a blade frame that may also be
+			// rotated about the span.
+			immutable AerodynamicFrame aero_frame = aerodynamic_frame(rotor.blades[b_idx].frame.global_matrix, rotor.blades[b_idx].frame.inverse_global_matrix, rotor.frame.global_matrix);
+
 			foreach(c_idx, ref chunk; rotor.blades[b_idx].chunks) {
 				auto blade_frame_forces = Vector!(4, Chunk)(0);
 				blade_frame_forces[2][] = blade_state.chunks[c_idx].dC_T[];
@@ -1260,7 +1265,7 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 
 				//writeln("blade_state.chunks[c_idx].dT[]: ", blade_state.chunks[c_idx].dT[]);
 
-				auto global_frame_forces = rotor.blades[b_idx].frame.global_matrix*blade_frame_forces;
+				auto global_frame_forces = aero_frame.to_global*blade_frame_forces;
 				//auto rotor_frame_forces = rotor.frame.parent.global_matrix.inverse.get()*global_frame_forces;
 				//auto rotor_frame_forces = rotor.frame.parent.inverse_global_matrix*global_frame_forces;
 				auto rotor_frame_forces = local_frame.parent.inverse_global_matrix*global_frame_forces;
