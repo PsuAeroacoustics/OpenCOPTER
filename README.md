@@ -202,6 +202,8 @@ The weights are read from the submodule (`external/NeuralFoil/neuralfoil/nn_weig
 
 NeuralFoil is incompressible. For rotors, wrap it in a `CompressibleAirfoil` as shown below.
 
+Transition matters more than compressibility for rotor power. With the default free transition (`xtr_upper = xtr_lower = 1`, `n_crit = 9`), the NeuralFoil drag of the HART-II section near zero lift is about 0.006, against 0.0104 in the C81 deck; tripping both surfaces at 5% chord brings it to 0.0106. Trimmed to the HART-II baseline (BL) case, the default gives 14.5 kW (14.3 kW with the VertiCAS corrections) and the tripped section with the VertiCAS corrections 22.5 kW, against 22.0 kW with the C81 deck and the 18.3 kW measured.
+
 ### Compressibility Corrections
 
 `CompressibleAirfoil` ports the compressibility corrections from VertiCAS:
@@ -300,6 +302,46 @@ Each ```Blade``` object has the following fields:
 |-------|-------------|
 | ```AR``` | aspect ratio of the blade |
 | ```theta_tw``` | Linear twist slope of the blade |
+| ```airfoils``` | Array of ```Airfoil``` objects, each covering a spanwise extent of the blade |
+| ```tip_relief``` | Optional. Transonic tip relief for the drag-divergence correction: ```"verticas"``` (0.08 over one chord), or ```{"dmach": 0.08, "chords": 1.0}``` |
+
+Each ```Airfoil``` object has an ```extent``` (```[r_start, r_end]```, non-dimensional radius), a ```thickness```, a ```type``` and the fields that type needs:
+| Type | Fields |
+|------|--------|
+| ```"C81"``` | ```filename```: the C81 deck |
+| ```"aerodas"``` | ```xfoil_polar```: an XFOIL polar, extended post stall by AERODAS |
+| ```"thinaf"``` | None: thin airfoil theory |
+| ```"neuralfoil"``` | ```coordinates```: a Selig-format coordinate file, or ```naca```: a 4-digit code such as ```"0012"```. Optional: ```xtr``` (transition location on both surfaces, default 1: free transition), ```xtr_upper```, ```xtr_lower```, ```n_crit``` (default 9), ```model_size``` (default ```"xlarge"```), ```reference_reynolds```, ```tabulate```, ```table_alpha_step_deg```, ```table_n_re``` |
+
+File names are taken relative to the geometry file's directory, except C81 decks, which are taken relative to the working directory.
+
+Any airfoil can also have a ```compressibility``` field (see [Compressibility Corrections](#compressibility-corrections)):
+```JSON
+"compressibility": "verticas"
+```
+for Prandtl-Glauert plus VertiCAS's drag divergence, or
+```JSON
+"compressibility": {
+	"prandtl_glauert": true,
+	"reference_mach": 0.0,
+	"stall_taper_deg": 5.0,
+	"drag_divergence": {"m_dd0": 0.76, "k_alpha": 1.35, "k_dd": 30.0, "m_dd_floor": 0.3}
+}
+```
+where ```drag_divergence``` may also be ```"verticas"``` or ```false``` (the default). Prandtl-Glauert defaults to on, except for C81 decks, which already carry their Mach dependence and refuse it. Drag divergence can still be added to a C81 deck, but a deck measured or computed across Mach numbers already contains its drag rise, and adding it again double counts it; it is meant for decks tabulated at low Mach only. For example, NeuralFoil on the HART-II section with the VertiCAS corrections:
+```JSON
+"tip_relief": "verticas",
+"airfoils": [
+	{
+		"type": "neuralfoil",
+		"extent": [0.22, 1.0],
+		"coordinates": "polars/HART2_NACA23012mod.dat",
+		"compressibility": "verticas",
+		"thickness": 0.12
+	}
+]
+```
+For blades built from OpenVSP, the same ```airfoils``` and ```tip_relief``` fields go in each entry of the aircraft's ```airfoil_definition``` array.
 
 ### Parameters File
 The parameters file contains two top-level fields: the first field defines the computational parameters, and the second field defines the flight condition for all vehicles to be simulated at. The parameter file has the following layout:

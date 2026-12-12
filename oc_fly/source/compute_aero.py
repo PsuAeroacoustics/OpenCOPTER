@@ -15,7 +15,10 @@ import numpy as np
 import math
 import scipy.io
 from scipy.interpolate import interp1d
-from scipy.misc import derivative
+
+def derivative(f, x0, dx=1.0):
+	"""Central first difference, as scipy.misc.derivative(f, x0, dx) computed (removed in SciPy 1.12)."""
+	return (f(x0 + dx) - f(x0 - dx))/(2.0*dx)
 import numpy as np
 from multiprocessing import Queue
 from traceback import print_exception
@@ -42,6 +45,120 @@ def fourier_motion(a: list[float], b: list[float], dt: float, frame: Frame, moti
 def constant_motion(omega: float, dt: float, frame: Frame, motion_axis: Vec3, rotor_inputs, _r_idx):
 	frame.set_rotation(motion_axis, rotor_inputs[_r_idx].azimuth)
 
+# VertiCAS's drag-divergence calibration; mirrors
+# CompressibleDragModel.verticas_calibration in
+# source/opencopter/airfoilmodels/compressibility.d.
+VERTICAS_DRAG_DIVERGENCE = {"m_dd0": 0.76, "k_alpha": 1.35, "k_dd": 30.0, "m_dd_floor": 0.3}
+# VertiCAS's transonic tip relief (TipRelief.verticas_calibration).
+VERTICAS_TIP_RELIEF = {"dmach": 0.08, "chords": 1.0}
+
+def _resolve_input_path(filename, geom_directory):
+	"""Resolve a file named in a geometry file: relative to the geometry file's directory first, then as given."""
+	candidate = path.join(geom_directory, filename)
+	return candidate if path.exists(candidate) else filename
+
+def _create_neuralfoil(airfoil_desc, geom_directory):
+	"""Build a NeuralFoil section model from an airfoil description.
+
+	The section comes from 'coordinates' (a Selig-format file) or 'naca'
+	(a 4-digit code). Optional keys: model_size, n_crit, xtr (both surfaces),
+	xtr_upper, xtr_lower, reference_reynolds, tabulate, table_alpha_step_deg,
+	table_n_re.
+	"""
+	if not neuralfoil_available():
+		raise RuntimeError("Airfoil type 'neuralfoil' needs an OpenCOPTER build with libNeuralFoil.")
+
+	xtr = airfoil_desc.get('xtr', 1.0)
+	options = dict(
+		model_size = airfoil_desc.get('model_size', 'xlarge'),
+		reference_reynolds = float(airfoil_desc.get('reference_reynolds', 1.0e6)),
+		tabulate = bool(airfoil_desc.get('tabulate', True)),
+		n_crit = float(airfoil_desc.get('n_crit', 9.0)),
+		xtr_upper = float(airfoil_desc.get('xtr_upper', xtr)),
+		xtr_lower = float(airfoil_desc.get('xtr_lower', xtr)),
+		table_alpha_step_deg = float(airfoil_desc.get('table_alpha_step_deg', 0.1)),
+		table_n_re = int(airfoil_desc.get('table_n_re', 48))
+	)
+
+	if ('coordinates' in airfoil_desc) == ('naca' in airfoil_desc):
+		raise ValueError("A 'neuralfoil' airfoil needs exactly one of 'coordinates' (a Selig file) or 'naca' (a 4-digit code).")
+
+	if 'coordinates' in airfoil_desc:
+		return create_neuralfoil_from_selig_file(_resolve_input_path(airfoil_desc['coordinates'], geom_directory), **options)
+
+	return create_neuralfoil_naca4(str(airfoil_desc['naca']), **options)
+
+def _apply_compressibility(airfoil, airfoil_desc, embeds_compressibility):
+	"""Wrap a section model in the compressibility corrections its description asks for.
+
+	'compressibility' is either "verticas" (Prandtl-Glauert plus VertiCAS's
+	drag divergence) or an object with the keys prandtl_glauert (bool),
+	reference_mach, stall_taper_deg and drag_divergence ("verticas", false,
+	or an object with m_dd0, k_alpha, k_dd and optionally m_dd_floor).
+	Prandtl-Glauert defaults to off for a C81 deck, whose tables already
+	carry Mach number, and on otherwise.
+	"""
+	settings = airfoil_desc.get('compressibility')
+	if settings is None or settings is False:
+		return airfoil
+
+	if settings == "verticas":
+		settings = {"drag_divergence": "verticas"}
+	elif not isinstance(settings, dict):
+		raise ValueError(f"Unrecognized compressibility setting: {settings!r}")
+
+	drag = settings.get('drag_divergence', False)
+	if drag == "verticas":
+		drag = VERTICAS_DRAG_DIVERGENCE
+	elif drag is False or drag is None:
+		drag = {"m_dd0": 0.0, "k_alpha": 0.0, "k_dd": 0.0}
+	elif not isinstance(drag, dict):
+		raise ValueError(f"Unrecognized drag_divergence setting: {drag!r}")
+
+	return create_compressible_airfoil(
+		airfoil,
+		prandtl_glauert = bool(settings.get('prandtl_glauert', not embeds_compressibility)),
+		reference_mach = float(settings.get('reference_mach', 0.0)),
+		m_dd0 = float(drag['m_dd0']),
+		k_alpha = float(drag['k_alpha']),
+		k_dd = float(drag['k_dd']),
+		m_dd_floor = float(drag.get('m_dd_floor', 0.3)),
+		stall_taper_deg = float(settings.get('stall_taper_deg', 5.0))
+	)
+
+def create_airfoil(airfoil_desc, geom_directory):
+	"""Build the section model an airfoil description names, with any compressibility corrections."""
+	af_type = airfoil_desc['type']
+	airfoil = None
+	if af_type == 'aerodas':
+		airfoil = create_aerodas_from_xfoil_polar(path.join(geom_directory, airfoil_desc['xfoil_polar']), airfoil_desc['thickness'])
+	elif af_type == 'thinaf': # ;)
+		airfoil = ThinAirfoil(0)
+	elif af_type == "C81":
+		#airfoil = load_c81_file(path.join(geom_directory, airfoil_desc['filename']))
+		airfoil = load_c81_file(airfoil_desc['filename'])
+	elif af_type == "neuralfoil":
+		airfoil = _create_neuralfoil(airfoil_desc, geom_directory)
+	else:
+		print(f"Unsupported airfoil type: {af_type}. Defaulting to ThinAirfoil theory")
+		airfoil = ThinAirfoil(0)
+
+	return _apply_compressibility(airfoil, airfoil_desc, af_type == "C81")
+
+def apply_tip_relief(blade_airfoil, settings):
+	"""Set a blade's transonic tip relief: "verticas", an object with dmach and optionally chords, or None/false for none.
+
+	Tip relief lowers the Mach number the drag-divergence correction sees near
+	the tip, so it only acts on airfoils with drag divergence enabled.
+	"""
+	if settings is None or settings is False:
+		return
+	if settings == "verticas":
+		settings = VERTICAS_TIP_RELIEF
+	elif not isinstance(settings, dict):
+		raise ValueError(f"Unrecognized tip_relief setting: {settings!r}")
+	set_tip_relief(blade_airfoil, float(settings['dmach']), float(settings.get('chords', 1.0)))
+
 def build_blade(blade_object, requested_elements, geom_directory, R, frame):
 	airfoil_descs = blade_object['airfoils']
 	r_c = 0
@@ -59,21 +176,9 @@ def build_blade(blade_object, requested_elements, geom_directory, R, frame):
 	af_thickness = []
 	af_r = []
 	for airfoil_desc in airfoil_descs:
-		type = airfoil_desc['type']
 		extent = [0, 0]
 		af_extent = airfoil_desc['extent']
-		airfoil = None
-		if type == 'aerodas':
-			airfoil = create_aerodas_from_xfoil_polar(path.join(geom_directory, airfoil_desc['xfoil_polar']), airfoil_desc['thickness'])
-		elif type == 'thinaf': # ;)
-			airfoil = ThinAirfoil(0)
-		elif type == "C81":
-			#airfoil = load_c81_file(path.join(geom_directory, airfoil_desc['filename']))
-			airfoil = load_c81_file(airfoil_desc['filename'])
-		else:
-			print(f"Unsupported airfoil type: {type}. Defaulting to ThinAirfoil theory")
-			airfoil = ThinAirfoil(0)
-
+		airfoil = create_airfoil(airfoil_desc, geom_directory)
 
 		extent[0] = int(round((1.0 - (1.0/math.pi)*math.acos((2.0*(af_extent[0] - r_c)/non_dim_length) - 1.0))*elements))
 		extent[1] = int(round((1.0 - (1.0/math.pi)*math.acos((2.0*(af_extent[1] - r_c)/non_dim_length) - 1.0))*elements)) - 1
@@ -89,6 +194,7 @@ def build_blade(blade_object, requested_elements, geom_directory, R, frame):
 		
 
 	blade_airfoil = BladeAirfoil(airfoils, extents)
+	apply_tip_relief(blade_airfoil, blade_object.get('tip_relief'))
 
 	x = np.zeros(elements)
 
