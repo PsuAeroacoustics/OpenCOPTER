@@ -1,19 +1,18 @@
 /++
  +	libNeuralFoil airfoil model.
  +
- +	A port of VertiCAS's NeuralFoil section model (src/airfoil_data.{hpp,cpp};
- +	design notes 16.12, 16.22, 16.26, 16.41 and 17.13.20):
+ +	A NeuralFoil section model for rotor simulation:
  +
  +	$(UL
  +		$(LI The airfoil coordinates are normalized and fitted with Kulfan CST
  +			parameters by libNeuralFoil, and the network is queried at (alpha, Re).)
  +		$(LI By default the network is precomputed onto an (alpha, log Re) table
- +			and sampled bilinearly. One inference costs about 190 us, which made
- +			direct evaluation the dominant cost of a rotor step in VertiCAS. The
+ +			and sampled bilinearly. One inference costs about 190 us, which makes
+ +			direct evaluation the dominant cost of a rotor time step. The
  +			table is read-only once built, so it is safe to share between threads,
  +			and gives deterministic results. Interpolation is bilinear, never
- +			nearest-neighbour (VertiCAS 16.22.3b measured -18.5% CT from
- +			nearest-neighbour aliasing).)
+ +			nearest-neighbour: nearest-neighbour aliasing has been measured to
+ +			shift rotor thrust by close to 20%.)
  +		$(LI Beyond each Reynolds column's own stall points the network's output
  +			is uncontrolled extrapolation. By default it is replaced by a
  +			Viterna-Corrigan extension to +-180 degrees (the AirfoilPrep/CCBlade
@@ -21,8 +20,7 @@
  +	)
  +
  +	NeuralFoil is trained on incompressible XFOIL data. For rotor work, wrap the
- +	model in a CompressibleAirfoil, as VertiCAS always applies Prandtl-Glauert to
- +	it.
+ +	model in a CompressibleAirfoil to apply at least Prandtl-Glauert.
  +/
 module opencopter.airfoilmodels.neuralfoil;
 
@@ -79,9 +77,9 @@ string neuralfoil_default_resource_dir() {
 }
 
 /++
- +	Grid for the (alpha, Reynolds number) tabulation. The defaults are
- +	VertiCAS's, sized to cover the rotor query distribution it measured
- +	(alpha -5..85 deg, Re 2.5e5..6.4e6) with margin. Reynolds number is gridded
+ +	Grid for the (alpha, Reynolds number) tabulation. The defaults
+ +	cover the range of rotor section conditions (alpha -5..85 deg, Re
+ +	2.5e5..6.4e6) with margin. Reynolds number is gridded
  +	logarithmically because cd varies by a factor of about five across the range
  +	while cl barely moves.
  +/
@@ -157,7 +155,7 @@ final class NeuralFoilTable {
 	/++
 	 +	Bilinear sample, clamped to the grid edges rather than extrapolated, and
 	 +	NaN-safe: a non-finite query lands on the lower edge instead of turning
-	 +	into an out-of-bounds index (VertiCAS 16.46 segfaulted that way).
+	 +	into an out-of-bounds index.
 	 +/
 	void sample(double alpha, double reynolds, out double cl_out, out double cd_out, out double cm_out, out double cl_slope) const @nogc nothrow {
 		static double clamp_index(double v, double hi) @nogc nothrow pure @safe {
@@ -208,7 +206,7 @@ struct NeuralFoilCoefficients {
 /++
  +	NACA 4-digit coordinates in Selig order (trailing edge, upper surface,
  +	leading edge, lower surface, trailing edge), with the standard open
- +	trailing edge. Matches VertiCAS's generator.
+ +	trailing edge.
  +/
 void naca4_coordinates(string code, out double[] x, out double[] y, int points_per_side = 200, bool cosine_spacing = true) {
 	auto digits = code.strip;
@@ -336,10 +334,9 @@ private void viterna_section(double alpha, double cd_max, double coeff_a, double
 }
 
 /++
- +	Viterna-Corrigan post-stall extension of one polar to +-180 degrees,
- +	ported from VertiCAS's AirfoilData::extend_polar_post_stall. Data between
- +	the two stall points is kept; beyond them, three regions as in AirfoilPrep
- +	and CCBlade:
+ +	Viterna-Corrigan post-stall extension of one polar to +-180 degrees.
+ +	Data between the two stall points is kept; beyond them, three regions as
+ +	in AirfoilPrep and CCBlade:
  +
  +	$(UL
  +		$(LI [a_s, 90]: Viterna, fitted through the stall point;)
@@ -716,7 +713,7 @@ class NeuralFoil : AirfoilModel {
 	}
 
 	// Zero-lift angle at the reference Reynolds number: scan -20..20 degrees
-	// for a sign change and bisect it (VertiCAS estimate_intrinsic_zero_lift_angle).
+	// for a sign change and bisect it.
 	private double find_zero_lift_angle(double reynolds) {
 		enum int samples = 161;
 		immutable alpha_lo = -20.0*PI/180.0;

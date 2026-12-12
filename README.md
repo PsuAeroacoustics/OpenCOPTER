@@ -191,7 +191,7 @@ The section Reynolds number passed to the models is computed from the local chor
 
 [libNeuralFoil](https://github.com/ramcdona/libNeuralFoil) is a C++ implementation of Peter Sharpe's [NeuralFoil](https://github.com/peterdsharpe/NeuralFoil), a neural network trained on XFOIL results. It is the `dependencies/libNeuralFoil` submodule and is built automatically when the submodule is checked out. Configure with `-DOPENCOPTER_ENABLE_LIBNEURALFOIL=OFF` to leave it out, in which case creating a NeuralFoil model fails with an explanatory error.
 
-The implementation is a port of the NeuralFoil section model in VertiCAS and reproduces its polars exactly:
+The model works as follows:
 
 - The coordinates (Selig order: trailing edge, upper surface, leading edge, lower surface, trailing edge) are normalized and fitted with Kulfan CST parameters by libNeuralFoil.
 - By default the network is precomputed once per airfoil onto an (&alpha;, log Re) table and sampled bilinearly. A direct inference costs about 0.2 ms, which is far too slow to call per element per time step. The table takes under a second to build and is shared by every model of the same airfoil.
@@ -202,22 +202,22 @@ The weights are read from the submodule (`external/NeuralFoil/neuralfoil/nn_weig
 
 NeuralFoil is incompressible. For rotors, wrap it in a `CompressibleAirfoil` as shown below.
 
-Transition matters more than compressibility for rotor power. With the default free transition (`xtr_upper = xtr_lower = 1`, `n_crit = 9`), the NeuralFoil drag of the HART-II section near zero lift is about 0.006, against 0.0104 in the C81 deck; tripping both surfaces at 5% chord brings it to 0.0106. Trimmed to the HART-II baseline (BL) case, the default gives 14.5 kW (14.3 kW with the VertiCAS corrections) and the tripped section with the VertiCAS corrections 22.5 kW, against 22.0 kW with the C81 deck and the 18.3 kW measured.
+Transition matters more than compressibility for rotor power. With the default free transition (`xtr_upper = xtr_lower = 1`, `n_crit = 9`), the NeuralFoil drag of the HART-II section near zero lift is about 0.006, against 0.0104 in the C81 deck; tripping both surfaces at 5% chord brings it to 0.0106. On the HART-II baseline (BL) case, the free-transition profile power is more than a third below that of the C81 deck, and the tripped section's is within 2% of it. Choose `xtr` to match the transition the blades actually see.
 
 ### Compressibility Corrections
 
-`CompressibleAirfoil` ports the compressibility corrections from VertiCAS:
+`CompressibleAirfoil` applies two compressibility corrections, plus tip relief for the second:
 
 - **Prandtl-Glauert** scaling of lift by &beta;<sub>ref</sub>/&beta;, from the Mach number the data was produced at (`reference_mach`, 0 for XFOIL or NeuralFoil data) to the section Mach number. It is tapered out over 5&deg; past stall so that separated lift is not inflated. It is refused for a C81 deck, which already contains its Mach dependence.
-- **Drag divergence**: &Delta;c<sub>d</sub> = k<sub>dd</sub>(M &minus; &Delta;M<sub>tip</sub> &minus; M<sub>dd</sub>)<sup>3</sup> above M<sub>dd</sub> = m<sub>dd0</sub> &minus; k<sub>&alpha;</sub>|&alpha; &minus; &alpha;<sub>0</sub>|. The VertiCAS calibration (m<sub>dd0</sub> = 0.76, k<sub>&alpha;</sub> = 1.35, k<sub>dd</sub> = 30, from OVERFLOW-2 zero-lift H-34 profile power and the Carpenter M<sub>tip</sub> = 0.70 hover) is available as a preset. It is off by default.
-- **Tip relief**: &Delta;M<sub>tip</sub> ramps from zero, one chord inboard of the tip, to 0.08 at the tip in the VertiCAS calibration. It is set per blade with `set_tip_relief` and only affects the drag-divergence model.
+- **Drag divergence**: &Delta;c<sub>d</sub> = k<sub>dd</sub>(M &minus; &Delta;M<sub>tip</sub> &minus; M<sub>dd</sub>)<sup>3</sup> above M<sub>dd</sub> = m<sub>dd0</sub> &minus; k<sub>&alpha;</sub>|&alpha; &minus; &alpha;<sub>0</sub>|. A calibration against rotor profile-power data (m<sub>dd0</sub> = 0.76, k<sub>&alpha;</sub> = 1.35, k<sub>dd</sub> = 30, from the zero-lift profile-power rise OVERFLOW-2 computed for the H-34 rotor and Carpenter's hover at M<sub>tip</sub> = 0.70) is available as the `rotor_calibrated` preset. It is off by default.
+- **Tip relief**: &Delta;M<sub>tip</sub> ramps from zero, one chord inboard of the tip, to 0.08 at the tip in the rotor calibration. It is set per blade with `set_tip_relief` and only affects the drag-divergence model.
 
 Compressibility enters through the sectional c<sub>l</sub> and c<sub>d</sub>. The Weissinger-L bound circulation, and therefore the wake, does not see it.
 
 Python:
 ```python
 nf = create_neuralfoil_naca4("0012")                  # or create_neuralfoil(x, y), create_neuralfoil_from_selig_file(path)
-airfoil = create_compressible_airfoil_verticas(nf)    # Prandtl-Glauert + calibrated drag divergence
+airfoil = create_compressible_airfoil_rotor_calibrated(nf)    # Prandtl-Glauert + calibrated drag divergence
 blade_airfoil = BladeAirfoil([airfoil], [[0, 47]])
 set_tip_relief(blade_airfoil, 0.08, 1.0)
 ```
@@ -225,7 +225,7 @@ set_tip_relief(blade_airfoil, 0.08, 1.0)
 C++:
 ```cpp
 auto nf = opencopter::AirfoilModel::neuralfoil_naca4("0012");
-auto airfoil = opencopter::AirfoilModel::compressible(nf, opencopter::CompressibilityOptions::verticas());
+auto airfoil = opencopter::AirfoilModel::compressible(nf, opencopter::CompressibilityOptions::rotor_calibrated());
 ```
 
 C:
@@ -233,7 +233,7 @@ C:
 OC_AirfoilModel* nf = oc_neuralfoil_create_naca4("0012", NULL);   /* NULL: default options */
 if (!nf) fprintf(stderr, "%s\n", oc_airfoil_last_error());
 OC_CompressibilityOptions copt;
-oc_compressibility_options_verticas(&copt);
+oc_compressibility_options_rotor_calibrated(&copt);
 OC_AirfoilModel* airfoil = oc_compressible_airfoil_create(nf, &copt);
 /* ... oc_blade_airfoil_create(...); oc_blade_airfoil_set_tip_relief(blade_af, 0.08, 1.0); */
 ```
@@ -303,7 +303,7 @@ Each ```Blade``` object has the following fields:
 | ```AR``` | aspect ratio of the blade |
 | ```theta_tw``` | Linear twist slope of the blade |
 | ```airfoils``` | Array of ```Airfoil``` objects, each covering a spanwise extent of the blade |
-| ```tip_relief``` | Optional. Transonic tip relief for the drag-divergence correction: ```"verticas"``` (0.08 over one chord), or ```{"dmach": 0.08, "chords": 1.0}``` |
+| ```tip_relief``` | Optional. Transonic tip relief for the drag-divergence correction: ```"rotor_calibrated"``` (0.08 over one chord), or ```{"dmach": 0.08, "chords": 1.0}``` |
 
 Each ```Airfoil``` object has an ```extent``` (```[r_start, r_end]```, non-dimensional radius), a ```thickness```, a ```type``` and the fields that type needs:
 | Type | Fields |
@@ -317,9 +317,9 @@ File names are taken relative to the geometry file's directory, except C81 decks
 
 Any airfoil can also have a ```compressibility``` field (see [Compressibility Corrections](#compressibility-corrections)):
 ```JSON
-"compressibility": "verticas"
+"compressibility": "rotor_calibrated"
 ```
-for Prandtl-Glauert plus VertiCAS's drag divergence, or
+for Prandtl-Glauert plus the rotor-calibrated drag divergence, or
 ```JSON
 "compressibility": {
 	"prandtl_glauert": true,
@@ -328,15 +328,15 @@ for Prandtl-Glauert plus VertiCAS's drag divergence, or
 	"drag_divergence": {"m_dd0": 0.76, "k_alpha": 1.35, "k_dd": 30.0, "m_dd_floor": 0.3}
 }
 ```
-where ```drag_divergence``` may also be ```"verticas"``` or ```false``` (the default). Prandtl-Glauert defaults to on, except for C81 decks, which already carry their Mach dependence and refuse it. Drag divergence can still be added to a C81 deck, but a deck measured or computed across Mach numbers already contains its drag rise, and adding it again double counts it; it is meant for decks tabulated at low Mach only. For example, NeuralFoil on the HART-II section with the VertiCAS corrections:
+where ```drag_divergence``` may also be ```"rotor_calibrated"``` or ```false``` (the default). Prandtl-Glauert defaults to on, except for C81 decks, which already carry their Mach dependence and refuse it. Drag divergence can still be added to a C81 deck, but a deck measured or computed across Mach numbers already contains its drag rise, and adding it again double counts it; it is meant for decks tabulated at low Mach only. For example, NeuralFoil on the HART-II section with the rotor-calibrated corrections:
 ```JSON
-"tip_relief": "verticas",
+"tip_relief": "rotor_calibrated",
 "airfoils": [
 	{
 		"type": "neuralfoil",
 		"extent": [0.22, 1.0],
 		"coordinates": "polars/HART2_NACA23012mod.dat",
-		"compressibility": "verticas",
+		"compressibility": "rotor_calibrated",
 		"thickness": 0.12
 	}
 ]

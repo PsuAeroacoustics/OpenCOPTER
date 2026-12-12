@@ -68,7 +68,7 @@ struct NeuralFoilOptions {
     double table_viterna_cd_max = 2.01;
 };
 
-/** @brief Compressibility-correction options (ported from VertiCAS).
+/** @brief Compressibility-correction options.
  *  The defaults apply Prandtl-Glauert from Mach 0 and no drag divergence. */
 struct CompressibilityOptions {
     bool prandtl_glauert = true;
@@ -81,10 +81,10 @@ struct CompressibilityOptions {
     double k_dd = 0.0;
     double m_dd_floor = 0.3;
 
-    /** Prandtl-Glauert plus VertiCAS's calibrated drag divergence
-     *  (m_dd0 0.76, k_alpha 1.35, k_dd 30). Pair with
+    /** Prandtl-Glauert plus drag divergence calibrated against rotor
+     *  profile-power data (m_dd0 0.76, k_alpha 1.35, k_dd 30). Pair with
      *  BladeAirfoil::set_tip_relief(0.08, 1.0). */
-    static CompressibilityOptions verticas() {
+    static CompressibilityOptions rotor_calibrated() {
         CompressibilityOptions o;
         o.m_dd0 = 0.76;
         o.k_alpha = 1.35;

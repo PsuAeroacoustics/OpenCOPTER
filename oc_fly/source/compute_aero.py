@@ -45,12 +45,12 @@ def fourier_motion(a: list[float], b: list[float], dt: float, frame: Frame, moti
 def constant_motion(omega: float, dt: float, frame: Frame, motion_axis: Vec3, rotor_inputs, _r_idx):
 	frame.set_rotation(motion_axis, rotor_inputs[_r_idx].azimuth)
 
-# VertiCAS's drag-divergence calibration; mirrors
-# CompressibleDragModel.verticas_calibration in
+# Drag-divergence constants calibrated against rotor profile-power data;
+# mirrors CompressibleDragModel.rotor_calibration in
 # source/opencopter/airfoilmodels/compressibility.d.
-VERTICAS_DRAG_DIVERGENCE = {"m_dd0": 0.76, "k_alpha": 1.35, "k_dd": 30.0, "m_dd_floor": 0.3}
-# VertiCAS's transonic tip relief (TipRelief.verticas_calibration).
-VERTICAS_TIP_RELIEF = {"dmach": 0.08, "chords": 1.0}
+ROTOR_CALIBRATED_DRAG_DIVERGENCE = {"m_dd0": 0.76, "k_alpha": 1.35, "k_dd": 30.0, "m_dd_floor": 0.3}
+# The transonic tip relief calibrated with them (TipRelief.rotor_calibration).
+ROTOR_CALIBRATED_TIP_RELIEF = {"dmach": 0.08, "chords": 1.0}
 
 def _resolve_input_path(filename, geom_directory):
 	"""Resolve a file named in a geometry file: relative to the geometry file's directory first, then as given."""
@@ -91,9 +91,9 @@ def _create_neuralfoil(airfoil_desc, geom_directory):
 def _apply_compressibility(airfoil, airfoil_desc, embeds_compressibility):
 	"""Wrap a section model in the compressibility corrections its description asks for.
 
-	'compressibility' is either "verticas" (Prandtl-Glauert plus VertiCAS's
-	drag divergence) or an object with the keys prandtl_glauert (bool),
-	reference_mach, stall_taper_deg and drag_divergence ("verticas", false,
+	'compressibility' is either "rotor_calibrated" (Prandtl-Glauert plus drag
+	divergence calibrated against rotor profile-power data) or an object with the keys prandtl_glauert (bool),
+	reference_mach, stall_taper_deg and drag_divergence ("rotor_calibrated", false,
 	or an object with m_dd0, k_alpha, k_dd and optionally m_dd_floor).
 	Prandtl-Glauert defaults to off for a C81 deck, whose tables already
 	carry Mach number, and on otherwise.
@@ -102,14 +102,14 @@ def _apply_compressibility(airfoil, airfoil_desc, embeds_compressibility):
 	if settings is None or settings is False:
 		return airfoil
 
-	if settings == "verticas":
-		settings = {"drag_divergence": "verticas"}
+	if settings == "rotor_calibrated":
+		settings = {"drag_divergence": "rotor_calibrated"}
 	elif not isinstance(settings, dict):
 		raise ValueError(f"Unrecognized compressibility setting: {settings!r}")
 
 	drag = settings.get('drag_divergence', False)
-	if drag == "verticas":
-		drag = VERTICAS_DRAG_DIVERGENCE
+	if drag == "rotor_calibrated":
+		drag = ROTOR_CALIBRATED_DRAG_DIVERGENCE
 	elif drag is False or drag is None:
 		drag = {"m_dd0": 0.0, "k_alpha": 0.0, "k_dd": 0.0}
 	elif not isinstance(drag, dict):
@@ -146,15 +146,15 @@ def create_airfoil(airfoil_desc, geom_directory):
 	return _apply_compressibility(airfoil, airfoil_desc, af_type == "C81")
 
 def apply_tip_relief(blade_airfoil, settings):
-	"""Set a blade's transonic tip relief: "verticas", an object with dmach and optionally chords, or None/false for none.
+	"""Set a blade's transonic tip relief: "rotor_calibrated", an object with dmach and optionally chords, or None/false for none.
 
 	Tip relief lowers the Mach number the drag-divergence correction sees near
 	the tip, so it only acts on airfoils with drag divergence enabled.
 	"""
 	if settings is None or settings is False:
 		return
-	if settings == "verticas":
-		settings = VERTICAS_TIP_RELIEF
+	if settings == "rotor_calibrated":
+		settings = ROTOR_CALIBRATED_TIP_RELIEF
 	elif not isinstance(settings, dict):
 		raise ValueError(f"Unrecognized tip_relief setting: {settings!r}")
 	set_tip_relief(blade_airfoil, float(settings['dmach']), float(settings.get('chords', 1.0)))

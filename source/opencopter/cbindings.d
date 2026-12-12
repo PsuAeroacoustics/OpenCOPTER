@@ -1693,10 +1693,10 @@ extern(C) void oc_compressibility_options_default(OC_CompressibilityOptions* out
         pg.stall_pos_deg, pg.stall_neg_deg, drag.m_dd0, drag.k_alpha, drag.k_dd, drag.m_dd_floor);
 }
 
-extern(C) void oc_compressibility_options_verticas(OC_CompressibilityOptions* out_options) {
+extern(C) void oc_compressibility_options_rotor_calibrated(OC_CompressibilityOptions* out_options) {
     if (out_options is null) return;
     oc_compressibility_options_default(out_options);
-    enum drag = CompressibleDragModel.verticas_calibration;
+    enum drag = CompressibleDragModel.rotor_calibration;
     out_options.m_dd0 = drag.m_dd0;
     out_options.k_alpha = drag.k_alpha;
     out_options.k_dd = drag.k_dd;

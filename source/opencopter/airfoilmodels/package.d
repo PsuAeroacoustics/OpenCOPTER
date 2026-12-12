@@ -257,8 +257,7 @@ class BladeAirfoil {
     }
 
     /++
-     +	Transonic tip relief for the compressible drag model (VertiCAS design
-     +	note 17.13.16): an effective-Mach decrement that ramps linearly from zero,
+     +	Transonic tip relief for the compressible drag model: an effective-Mach decrement that ramps linearly from zero,
      +	`chords` local chords inboard of the tip, to `dmach` at the tip. Zero
      +	dmach (the default) disables it.
      +/

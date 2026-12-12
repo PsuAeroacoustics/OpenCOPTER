@@ -89,10 +89,10 @@ CompressibleAirfoil create_compressible_airfoil(AirfoilModel base, bool prandtl_
 	return new CompressibleAirfoil(base, pg, CompressibleDragModel(m_dd0, k_alpha, k_dd, m_dd_floor));
 }
 
-/// Prandtl-Glauert plus VertiCAS's calibrated drag divergence. Pair with
+/// Prandtl-Glauert plus drag divergence calibrated against rotor profile-power data. Pair with
 /// set_tip_relief(blade_airfoil, 0.08, 1.0).
-CompressibleAirfoil create_compressible_airfoil_verticas(AirfoilModel base) {
-	return new CompressibleAirfoil(base, PrandtlGlauertOptions(), CompressibleDragModel.verticas_calibration);
+CompressibleAirfoil create_compressible_airfoil_rotor_calibrated(AirfoilModel base) {
+	return new CompressibleAirfoil(base, PrandtlGlauertOptions(), CompressibleDragModel.rotor_calibration);
 }
 
 void set_tip_relief(BladeAirfoil blade_airfoil, double dmach, double chords = 1.0) {
@@ -2091,7 +2091,7 @@ extern(C) void PydMain() {
 	def!(create_neuralfoil_naca4);
 	def!(create_neuralfoil_from_selig_file);
 	def!(create_compressible_airfoil);
-	def!(create_compressible_airfoil_verticas);
+	def!(create_compressible_airfoil_rotor_calibrated);
 	def!(set_tip_relief);
 	def!(airfoil_get_Cl_at);
 	def!(airfoil_get_Cd_at);

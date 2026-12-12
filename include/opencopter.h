@@ -561,7 +561,7 @@ OC_AirfoilModel* oc_neuralfoil_create(const double* x, const double* y, size_t n
 OC_AirfoilModel* oc_neuralfoil_create_naca4(const char* code, const OC_NeuralFoilOptions* options);
 OC_AirfoilModel* oc_neuralfoil_create_from_selig_file(const char* filename, const OC_NeuralFoilOptions* options);
 
-/* --- Compressibility corrections (ported from VertiCAS) --------------------
+/* --- Compressibility corrections ------------------------------------------
  * Wraps any airfoil model with
  *  - a Prandtl-Glauert lift correction from reference_mach to the section Mach,
  *    tapered out over stall_taper_deg past stall (NaN stall angles = detect), and
@@ -569,9 +569,10 @@ OC_AirfoilModel* oc_neuralfoil_create_from_selig_file(const char* filename, cons
  *    M_dd = m_dd0 - k_alpha |alpha - alpha_0| (floored at m_dd_floor); off when
  *    m_dd0 or k_dd is zero.
  * Prandtl-Glauert is refused for a C81 deck, which already carries Mach.
- * oc_compressibility_options_verticas() selects Prandtl-Glauert plus the drag
- * constants VertiCAS calibrated (m_dd0 0.76, k_alpha 1.35, k_dd 30); pair it
- * with oc_blade_airfoil_set_tip_relief(blade_af, 0.08, 1.0). */
+ * oc_compressibility_options_rotor_calibrated() selects Prandtl-Glauert plus
+ * drag constants calibrated against rotor profile-power data (m_dd0 0.76,
+ * k_alpha 1.35, k_dd 30); pair it with
+ * oc_blade_airfoil_set_tip_relief(blade_af, 0.08, 1.0). */
 typedef struct OC_CompressibilityOptions {
     int prandtl_glauert;
     double reference_mach;
@@ -585,7 +586,7 @@ typedef struct OC_CompressibilityOptions {
 } OC_CompressibilityOptions;
 
 void oc_compressibility_options_default(OC_CompressibilityOptions* out_options);
-void oc_compressibility_options_verticas(OC_CompressibilityOptions* out_options);
+void oc_compressibility_options_rotor_calibrated(OC_CompressibilityOptions* out_options);
 /* The returned model keeps base alive; base may be destroyed independently. */
 OC_AirfoilModel* oc_compressible_airfoil_create(OC_AirfoilModel* base, const OC_CompressibilityOptions* options);
 

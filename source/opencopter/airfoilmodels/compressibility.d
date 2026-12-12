@@ -1,6 +1,5 @@
 /++
- +	Compressibility corrections for airfoil models, ported from VertiCAS
- +	(src/airfoil_data.{hpp,cpp}; design notes 16.13.13, 17.13.9 and 17.13.16).
+ +	Compressibility corrections for airfoil models.
  +
  +	Two corrections, applied by wrapping any AirfoilModel in a
  +	CompressibleAirfoil:
@@ -33,7 +32,7 @@ import std.math;
  +	Prandtl-Glauert factor beta = sqrt(1 - M^2) for a subsonic Mach number.
  +
  +	Returns 1 (no correction) for zero, non-finite and sonic or supersonic
- +	input, and floors 1 - M^2 at 1e-6, as VertiCAS does.
+ +	input, and floors 1 - M^2 at 1e-6.
  +/
 double prandtl_glauert_beta(double mach) @nogc nothrow pure @safe {
 	immutable mach_abs = abs(mach);
@@ -70,12 +69,13 @@ struct PrandtlGlauertOptions {
 /++
  +	Compressible drag-divergence model, layered on an incompressible polar.
  +
- +	VertiCAS calibrated it against data rather than a textbook (design note
- +	17.13.16): m_dd0 = 0.76, k_dd = 30 and a tip-relief decrement of 0.08 from
- +	OVERFLOW-2's zero-lift H-34 profile-power rises, and k_alpha = 1.35 from
- +	Carpenter's lifting Mt = 0.70 hover. Those constants are available as
- +	`CompressibleDragModel.verticas_calibration`. The default-constructed model
- +	is inactive.
+ +	The rotor calibration fits the constants to rotor profile-power data rather
+ +	than a textbook: m_dd0 = 0.76, k_dd = 30 and a tip-relief decrement of
+ +	0.08 from the zero-lift profile-power rise OVERFLOW-2 computed for the H-34
+ +	rotor (NASA/CR-2008-215370, appendix 11.13), and k_alpha = 1.35 from
+ +	Carpenter's lifting hover at a tip Mach number of 0.70. Those constants are
+ +	`CompressibleDragModel.rotor_calibration`. The default-constructed model is
+ +	inactive.
  +/
 struct CompressibleDragModel {
 	/// Zero-lift 2D drag-divergence Mach number; zero disables the model.
@@ -87,9 +87,9 @@ struct CompressibleDragModel {
 	/// Lower clamp on M_dd, so large (reverse-flow) angles stay benign.
 	double m_dd_floor = 0.3;
 
-	/// The VertiCAS calibration (design note 17.13.16). Pair it with
-	/// TipRelief.verticas_calibration on the blade.
-	enum CompressibleDragModel verticas_calibration = CompressibleDragModel(0.76, 1.35, 30.0, 0.3);
+	/// Constants calibrated against rotor profile-power data. Pair them with
+	/// TipRelief.rotor_calibration on the blade.
+	enum CompressibleDragModel rotor_calibration = CompressibleDragModel(0.76, 1.35, 30.0, 0.3);
 
 	/// True when the model is configured to act.
 	bool active() const @nogc nothrow pure @safe {
@@ -128,8 +128,8 @@ struct TipRelief {
 	/// Extent of the ramp in local chords.
 	double chords = 1.0;
 
-	/// The VertiCAS calibration (design note 17.13.16).
-	enum TipRelief verticas_calibration = TipRelief(0.08, 1.0);
+	/// The tip relief calibrated with CompressibleDragModel.rotor_calibration.
+	enum TipRelief rotor_calibration = TipRelief(0.08, 1.0);
 
 	/++
 	 +	Params:
@@ -195,8 +195,7 @@ class CompressibleAirfoil : AirfoilModel {
 		}
 	}
 
-	// Scan the wrapped model for its lift extremes, as VertiCAS does for a
-	// tabulated polar. The scan is limited to +-30 degrees so a post-stall
+	// Scan the wrapped model for its lift extremes. The scan is limited to +-30 degrees so a post-stall
 	// extension (Viterna's lift peaks near 45 degrees) cannot be mistaken for
 	// stall; a model that never stalls reports the scan ends.
 	private void find_stall_angles() {
@@ -251,7 +250,7 @@ class CompressibleAirfoil : AirfoilModel {
 		if(!drag_divergence.active()) return 0.0;
 		// Past 90 degrees the section runs trailing-edge first; its incidence
 		// for drag divergence is the reflected (small) angle, not the raw
-		// near-180 value (VertiCAS 17.13.18).
+		// near-180 value.
 		immutable alpha_w = wrap_pm_pi(alpha);
 		double alpha_for_drag = alpha;
 		if(abs(alpha_w) >= PI/2.0) {
@@ -341,7 +340,7 @@ unittest {
 	assert(!off.active());
 	assert(off.delta_cd(0.95, 0.0, 0.0, 0.0) == 0.0);
 
-	auto m = CompressibleDragModel.verticas_calibration;
+	auto m = CompressibleDragModel.rotor_calibration;
 	assert(m.active());
 	assert(m.delta_cd(0.70, 0.0, 0.0, 0.0) == 0.0);
 	assert(isClose(m.delta_cd(0.86, 0.0, 0.0, 0.0), 30.0*0.1^^3));
@@ -359,7 +358,7 @@ unittest {
 
 unittest {
 	// Tip relief: full at the tip, linear over one chord, zero inboard.
-	auto tr = TipRelief.verticas_calibration;
+	auto tr = TipRelief.rotor_calibration;
 	immutable chord = 0.05;
 	assert(isClose(tr.dmach_at(1.0, chord), 0.08));
 	assert(isClose(tr.dmach_at(1.0 - 0.5*chord, chord), 0.04));
@@ -397,19 +396,19 @@ unittest {
 	assert(isClose(from_06.get_Cl(alpha, 0.6), thin.get_Cl(alpha, 0.6)));
 	assert(isClose(from_06.get_Cl(alpha, 0.0), thin.get_Cl(alpha, 0.0)*0.8));
 
-	auto with_drag = new CompressibleAirfoil(thin, off, CompressibleDragModel.verticas_calibration);
+	auto with_drag = new CompressibleAirfoil(thin, off, CompressibleDragModel.rotor_calibration);
 	assert(isClose(with_drag.get_Cd_at(0.0, FlowConditions(0.86)), 30.0*0.1^^3));
 	assert(isClose(with_drag.get_Cd_at(0.0, FlowConditions(0.86, double.nan, 0.08)), 30.0*0.02^^3));
 	// Reverse flow: at 178 degrees the drag incidence is the reflected 2 degrees.
 	immutable rev = PI - 2.0*PI/180.0;
 	assert(isClose(with_drag.get_Cd_at(rev, FlowConditions(0.80)),
-		CompressibleDragModel.verticas_calibration.delta_cd(0.80, 2.0*PI/180.0, 0.0, 0.0)));
+		CompressibleDragModel.rotor_calibration.delta_cd(0.80, 2.0*PI/180.0, 0.0, 0.0)));
 
 	// Chunk and scalar paths agree.
 	Chunk a = alpha;
 	ChunkFlowConditions c;
 	c.mach[] = 0.88;
-	auto both = new CompressibleAirfoil(thin, PrandtlGlauertOptions(), CompressibleDragModel.verticas_calibration);
+	auto both = new CompressibleAirfoil(thin, PrandtlGlauertOptions(), CompressibleDragModel.rotor_calibration);
 	immutable cl_chunk = both.get_Cl_at(a, c);
 	immutable cd_chunk = both.get_Cd_at(a, c);
 	assert(isClose(cl_chunk[0], both.get_Cl(alpha, 0.88)));
@@ -426,6 +425,6 @@ unittest {
 	PrandtlGlauertOptions off;
 	off.enabled = false;
 	// Drag divergence alone may be layered on a corrected model.
-	auto drag_only = new CompressibleAirfoil(pg, off, CompressibleDragModel.verticas_calibration);
+	auto drag_only = new CompressibleAirfoil(pg, off, CompressibleDragModel.rotor_calibration);
 	assert(isClose(drag_only.get_Cl(0.05, 0.6), pg.get_Cl(0.05, 0.6)));
 }

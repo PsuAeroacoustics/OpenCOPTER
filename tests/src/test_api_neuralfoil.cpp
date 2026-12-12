@@ -2,7 +2,7 @@
 /*  test_api_neuralfoil.cpp                                            */
 /*                                                                    */
 /*  Tests for the libNeuralFoil and compressibility airfoil API:       */
-/*    - option defaults and the VertiCAS preset                        */
+/*    - option defaults and the rotor-calibrated preset                */
 /*    - NeuralFoil creation from a NACA code and from coordinates      */
 /*    - error reporting through oc_airfoil_last_error                  */
 /*    - Prandtl-Glauert and drag-divergence wrapping                   */
@@ -21,7 +21,7 @@
 static const double PI = 3.14159265358979;
 
 // Small, fast network and coarse table: these tests check the plumbing, not
-// the aerodynamics (the D unit tests and the VertiCAS comparison do that).
+// the aerodynamics (the D unit tests do that).
 static OC_NeuralFoilOptions quick_options() {
     OC_NeuralFoilOptions o;
     oc_neuralfoil_options_default(&o);
@@ -131,7 +131,7 @@ TEST(Compressibility, OptionPresets) {
     EXPECT_DOUBLE_EQ(d.m_dd0, 0.0);
 
     OC_CompressibilityOptions v;
-    oc_compressibility_options_verticas(&v);
+    oc_compressibility_options_rotor_calibrated(&v);
     EXPECT_EQ(v.prandtl_glauert, 1);
     EXPECT_DOUBLE_EQ(v.m_dd0, 0.76);
     EXPECT_DOUBLE_EQ(v.k_alpha, 1.35);
@@ -143,7 +143,7 @@ TEST(Compressibility, WrapThinAirfoil) {
     OC_AirfoilModel* thin = oc_thin_airfoil_create(0.0);
     ASSERT_NE(thin, nullptr);
     OC_CompressibilityOptions v;
-    oc_compressibility_options_verticas(&v);
+    oc_compressibility_options_rotor_calibrated(&v);
     OC_AirfoilModel* af = oc_compressible_airfoil_create(thin, &v);
     ASSERT_NE(af, nullptr) << oc_airfoil_last_error();
     // The wrapper keeps the base alive after its handle is destroyed.
@@ -199,7 +199,7 @@ TEST(BladeAirfoil, TipRelief) {
 TEST(CppNeuralFoil, WrapperRoundTrip) {
     using namespace opencopter;
     auto thin = AirfoilModel::thin_airfoil(0.0);
-    auto pg = AirfoilModel::compressible(thin, CompressibilityOptions::verticas());
+    auto pg = AirfoilModel::compressible(thin, CompressibilityOptions::rotor_calibrated());
     EXPECT_NEAR(pg.get_Cl(0.05, 0.6), 2.0 * PI * 0.05 / 0.8, 1e-12);
     EXPECT_NEAR(pg.get_Cd_at(0.0, 0.86, NAN), 0.03, 1e-12);
     EXPECT_THROW(AirfoilModel::compressible(pg), std::runtime_error);

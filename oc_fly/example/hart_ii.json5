@@ -115,7 +115,7 @@
 				AR: 16.5,
 				theta_tw: -6.2,
 				r_c: 0.22,
-				// tip_relief: "verticas",
+				// tip_relief: "rotor_calibrated",
 				airfoils: [
 					{
 						// type: "aerodas",
@@ -129,16 +129,17 @@
 						// NeuralFoil on the measured HART-II section. NeuralFoil
 						// assumes free transition (xtr 1, n_crit 9) unless told
 						// otherwise; xtr: 0.05 trips both surfaces near the
-						// leading edge. "verticas" adds Prandtl-Glauert and
-						// VertiCAS's drag divergence; pair it with
-						// tip_relief: "verticas" on the blade.
+						// leading edge. "rotor_calibrated" adds Prandtl-Glauert
+						// and drag divergence calibrated against rotor
+						// profile-power data; pair it with
+						// tip_relief: "rotor_calibrated" on the blade.
 						// type: "neuralfoil",
 						// extent: [
 						// 	0.22,
 						// 	1.0
 						// ],
 						// coordinates: "polars/HART2_NACA23012mod.dat",
-						// compressibility: "verticas",
+						// compressibility: "rotor_calibrated",
 						// thickness: 0.12
 						type: "C81",
 						extent: [
