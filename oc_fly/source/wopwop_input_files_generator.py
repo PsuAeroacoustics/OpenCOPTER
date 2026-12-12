@@ -179,7 +179,10 @@ def generate_wopwop_namelist(atmo, dt, V_inf, iterations, aoa, t_min, t_max, nt,
 	aircraft_cob.Title = "Forward Velocity"
 	aircraft_cob.TranslationType = TranslationType_known_function()
 	aircraft_cob.AH = FVec3([0, 0, 0])
-	aircraft_cob.VH = FVec3([V_inf, 0, 0])
+	# OpenCOPTER's freestream is +x (the wake convects in +x), so the aircraft
+	# flies in -x through the still medium. Flying in +x would carry the loads
+	# tail-first: WOPWOP would see the advancing blade as retreating.
+	aircraft_cob.VH = FVec3([-V_inf, 0, 0])
 	aircraft_cob.Y0 = FVec3([0, 0, 0])
 
 	aircraft_frame_change = CB()
