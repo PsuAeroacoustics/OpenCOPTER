@@ -324,6 +324,17 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 	theta_1s = np.zeros(num_rotors)
 	theta_1c = np.zeros(num_rotors)
 
+	# Prescribed cyclic pitch, in degrees per rotor, in the rotor's own
+	# azimuth: theta = theta_0 + theta_1c cos(psi) + theta_1s sin(psi). It is
+	# held when the hub moments are not trimmed, and is the starting point
+	# when they are.
+	if 'theta_1c' in flight_condition:
+		theta_1c[:] = np.asarray(flight_condition['theta_1c'], dtype=float)*(math.pi/180.0)
+	if 'theta_1s' in flight_condition:
+		theta_1s[:] = np.asarray(flight_condition['theta_1s'], dtype=float)*(math.pi/180.0)
+	moment_thetas[:, 1] = theta_1s
+	moment_thetas[:, 3] = theta_1c
+
 	rotor_phases = [0 for _ in range(num_rotors)]
 
 	for rotor_idx in range(num_trim_groups):
@@ -374,6 +385,10 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 	track_wake_element = 'element_trajectories' in results
 	track_span_element = 'spanwise_time_series' in results
 	track_piv_window = 'piv_window' in results
+	# Every blade's spanwise normal and in-plane loads over the output
+	# revolutions, for hub loads such as the in-plane force and the flap
+	# hinge moment.
+	track_blade_loads = bool(results.get('blade_load_history', False))
 
 	start_recording = False
 	done_recording = False
@@ -400,6 +415,11 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 							closest_element_dist = element_dist
 
 	collective_pitch_array = np.zeros((num_rotors, int(round(post_conv_revolutions*iter_per_rev)) + 1))
+	if track_blade_loads:
+		blade_load_steps = int(round(post_conv_revolutions*iter_per_rev)) + 1
+		blade_load_dC_T = np.zeros((num_rotors, max(num_blades), blade_load_steps, elements))
+		blade_load_dC_Db = np.zeros((num_rotors, max(num_blades), blade_load_steps, elements))
+		blade_load_azimuth = np.zeros((num_rotors, max(num_blades), blade_load_steps))
 	cos_pitch_array = np.zeros((num_rotors, max(num_blades), int(round(post_conv_revolutions*iter_per_rev)) + 1))
 	sin_pitch_array = np.zeros((num_rotors, max(num_blades), int(round(post_conv_revolutions*iter_per_rev)) + 1))
 	hhc_pitch_array = np.zeros((num_rotors, max(num_blades), int(round(post_conv_revolutions*iter_per_rev)) + 1))
@@ -1062,6 +1082,13 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 							elastic_twist_array[rotor_idx, blade_idx, acoustic_iteration] = elastic_twist(blade_azimuth - math.pi)
 
 						blade_twist_array[rotor_idx, blade_idx, acoustic_iteration] = get_blade_pitch(vehicle.input_state, rotor_idx, blade_idx)
+
+						if track_blade_loads:
+							fill_dC_Td(vehicle.ac_state.rotor_states[rotor_idx].blade_states[blade_idx], temp_buffer)
+							blade_load_dC_T[rotor_idx, blade_idx, acoustic_iteration, :] = temp_buffer
+							fill_dC_Db(vehicle.ac_state.rotor_states[rotor_idx].blade_states[blade_idx], temp_buffer)
+							blade_load_dC_Db[rotor_idx, blade_idx, acoustic_iteration, :] = temp_buffer
+							blade_load_azimuth[rotor_idx, blade_idx, acoustic_iteration] = blade_azimuth
 						#blade_twist_array[rotor_idx, blade_idx, acoustic_iteration] = vehicle.input_state.rotor_inputs[rotor_idx].blade_pitches[blade_idx]
 
 						#if (blade_azimuth < (0.5*math.pi + 0.75*(math.pi/180.0))) and (blade_azimuth > (0.5*math.pi - 0.75*(math.pi/180.0))):
@@ -1507,6 +1534,14 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 	result_dictionary["blade_induced_drag_distribution"] = blade_induced_drag_distribution
 	result_dictionary["blade_profile_drag_distribution"] = blade_profile_drag_distribution
 	result_dictionary["blade_dynamic_aoa_distribution"] = blade_dynamic_aoa_distribution
+
+	if track_blade_loads:
+		# The normal (dC_T) and in-plane (dC_Db, positive against the rotation)
+		# forces per unit r/R, normalised by rho pi R^2 (Omega R)^2.
+		result_dictionary["blade_load_dC_T"] = blade_load_dC_T
+		result_dictionary["blade_load_dC_Db"] = blade_load_dC_Db
+		result_dictionary["blade_load_azimuth"] = blade_load_azimuth
+		result_dictionary["blade_load_r"] = np.asarray([np.asarray(get_r(vehicle.aircraft.rotors[rotor_idx].blades[0]), dtype=float)[:elements] for rotor_idx in range(num_rotors)])
 
 	namelists = []
 
