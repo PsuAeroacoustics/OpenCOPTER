@@ -94,6 +94,11 @@ struct WeissingerL(ArrayContainer AC) {
 	NearWakeSolveStatus last_status = NearWakeSolveStatus.converged;
 	/// ditto
 	size_t last_worst_station = 0;
+	/// Stations of the last near_wake solve that were decoupled from the
+	/// lifting-line equations, past stall, and their number.
+	bool[] decoupled;
+	/// ditto
+	size_t last_decoupled = 0;
 	/// Whether each station's solver seed (its lift offset) was found in
 	/// reverse flow, where the offset is taken about the reversed section.
 	bool[] seed_reversed;
@@ -127,6 +132,7 @@ struct WeissingerL(ArrayContainer AC) {
 		scratch_rhs = new double[elements];
 		scratch_g = new double[elements];
 		seed_reversed = new bool[elements];
+		decoupled = new bool[elements];
 
 		build(blade, blade.near_wake.model, blade.near_wake.angle);
 	}
