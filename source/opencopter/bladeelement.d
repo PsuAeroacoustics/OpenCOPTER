@@ -23,6 +23,12 @@ import std.typecons;
 
 import core.memory;
 
+/++
+ +	Wake that gives the blade the dynamic-inflow velocity directly, instead of
+ +	the vortex wake's Biot-Savart velocity. The blade's near wake is then part
+ +	of that inflow, so compute_blade_properties uses the legacy bound
+ +	circulation with it whatever the blade's near_wake settings say.
+ +/
 struct DynamicInflowWake(RS) {
 
 	RS[] rotor_states;
@@ -98,9 +104,20 @@ InducedVelocities compute_wake_induced_velocities(W, AS)(auto ref W wake, immuta
  +	Writes aoa_eff and cl_offset in blade_state, and the dimensional
  +	circulation to circulation_model.solved_gamma.
  +/
+/++
+ +	Onset speed, as a fraction of the tip speed, below which a section takes
+ +	no part in the near-wake solve. Near the reverse-flow boundary the
+ +	section lift from the circulation, cl = (b/c) G/u, is otherwise
+ +	unbounded.
+ +/
+enum double near_wake_min_onset_speed = 1.0e-3;
+
+/// Bound on the near-wake lift offset delta.
+enum double near_wake_max_cl_offset = 8.0*std.math.PI;
+
 void solve_near_wake_circulation(BG, BS, RG, RIS)(auto ref BG blade, auto ref BS blade_state, auto ref RG rotor, auto ref RIS rotor_input, double near_wake_angle, scope ChunkFlowConditions delegate(size_t) conditions_of) {
 	static import std.math;
-	import std.math : PI, abs, sqrt, fmax;
+	import std.math : PI, abs, sqrt, fmax, fmin;
 
 	auto wl = blade_state.circulation_model;
 	wl.ensure(blade, BoundCirculationModel.near_wake, near_wake_angle);
@@ -123,7 +140,11 @@ void solve_near_wake_circulation(BG, BS, RG, RIS)(auto ref BG blade, auto ref BS
 			immutable Chunk alpha_0 = blade.airfoil.zero_lift_aoa(chunk_idx);
 			foreach(k; 0..chunk_size) {
 				immutable double u = sqrt(u_t[k]*u_t[k] + u_p[k]*u_p[k]);
-				rhs[chunk_idx*chunk_size + k] = u*(blade_state.chunks[chunk_idx].aoa[k] - alpha_0[k] + blade_state.chunks[chunk_idx].cl_offset[k]/two_pi);
+				// A section with almost no onset flow does not drive the
+				// circulation; see near_wake_min_onset_speed.
+				rhs[chunk_idx*chunk_size + k] = u >= near_wake_min_onset_speed
+					? u*(blade_state.chunks[chunk_idx].aoa[k] - alpha_0[k] + blade_state.chunks[chunk_idx].cl_offset[k]/two_pi)
+					: 0.0;
 			}
 		}
 
@@ -136,11 +157,22 @@ void solve_near_wake_circulation(BG, BS, RG, RIS)(auto ref BG blade, auto ref BS
 			immutable Chunk alpha_0 = blade.airfoil.zero_lift_aoa(chunk_idx);
 			Chunk cl_kj;
 			Chunk aoa_eff;
+			bool[chunk_size] slow;
 			foreach(k; 0..chunk_size) {
 				immutable size_t i = chunk_idx*chunk_size + k;
-				immutable double u = fmax(sqrt(u_t[k]*u_t[k] + u_p[k]*u_p[k]), 1.0e-8);
-				cl_kj[k] = blade.blade_length/(blade.chunks[chunk_idx].chord[k]*rotor.radius)*g[i]/u;
-				aoa_eff[k] = alpha_0[k] + (cl_kj[k] - blade_state.chunks[chunk_idx].cl_offset[k])/two_pi;
+				immutable double u = sqrt(u_t[k]*u_t[k] + u_p[k]*u_p[k]);
+				slow[k] = !(u >= near_wake_min_onset_speed);
+				if(slow[k]) {
+					// Its lift is negligible, and g/u would amplify the
+					// neighbours' coupling into a meaningless section lift:
+					// keep the kinematic angle and drop the offset.
+					cl_kj[k] = 0.0;
+					aoa_eff[k] = blade_state.chunks[chunk_idx].aoa[k];
+					blade_state.chunks[chunk_idx].cl_offset[k] = 0.0;
+				} else {
+					cl_kj[k] = blade.blade_length/(blade.chunks[chunk_idx].chord[k]*rotor.radius)*g[i]/u;
+					aoa_eff[k] = alpha_0[k] + (cl_kj[k] - blade_state.chunks[chunk_idx].cl_offset[k])/two_pi;
+				}
 				wl.solved_gamma[i] = gamma_scale*g[i];
 			}
 			blade_state.chunks[chunk_idx].aoa_eff[] = aoa_eff[];
@@ -148,9 +180,16 @@ void solve_near_wake_circulation(BG, BS, RG, RIS)(auto ref BG blade, auto ref BS
 			immutable ChunkFlowConditions conditions = conditions_of(chunk_idx);
 			auto coefficients = blade.airfoil.compute_coefficients(chunk_idx, aoa_eff, conditions);
 			foreach(k; 0..chunk_size) {
+				if(slow[k]) continue;
 				residual = fmax(residual, abs(coefficients.C_l[k] - cl_kj[k]));
 				immutable double target = coefficients.C_l[k] - two_pi*(aoa_eff[k] - alpha_0[k]);
-				blade_state.chunks[chunk_idx].cl_offset[k] += relaxation*(target - blade_state.chunks[chunk_idx].cl_offset[k]);
+				immutable double offset = blade_state.chunks[chunk_idx].cl_offset[k] + relaxation*(target - blade_state.chunks[chunk_idx].cl_offset[k]);
+				// The offset seeds the next step's solve, so a diverged value
+				// must not persist. Its physical range is the table lift less
+				// 2 pi (alpha - alpha_0) over the full circle, well inside the bound.
+				blade_state.chunks[chunk_idx].cl_offset[k] = std.math.isFinite(offset)
+					? fmax(-near_wake_max_cl_offset, fmin(near_wake_max_cl_offset, offset))
+					: 0.0;
 			}
 		}
 
@@ -183,7 +222,12 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 
 	// With the near_wake model the blade's own trailers act on it only beyond
 	// the near wake, which its Weissinger-L circulation represents.
-	immutable size_t own_trailer_skip = blade.near_wake.model == BoundCirculationModel.near_wake
+	// The near-wake model needs the vortex wake: with DynamicInflowWake the
+	// inflow model already covers the near wake, and its Weissinger-L
+	// trailers would count it twice.
+	enum bool vortex_wake = !isInstanceOf!(DynamicInflowWake, W);
+	immutable bool near_wake_model = vortex_wake && blade.near_wake.model == BoundCirculationModel.near_wake;
+	immutable size_t own_trailer_skip = near_wake_model
 		? near_wake_skip_chunks(blade.near_wake.angle, rotor_input.angular_velocity, dt) : 0;
 
 	// Inflow is measured in the aerodynamic frame, the blade frame without
@@ -333,7 +377,6 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 		return conditions;
 	}
 
-	immutable bool near_wake_model = blade.near_wake.model == BoundCirculationModel.near_wake;
 	if(near_wake_model) {
 		// The Weissinger-L trailers end where the blade's own free-wake
 		// trailers start acting on it, a whole number of wake chunks behind it.

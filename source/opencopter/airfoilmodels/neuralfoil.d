@@ -153,7 +153,8 @@ final class NeuralFoilTable {
 	}
 
 	/++
-	 +	Bilinear sample, clamped to the grid edges rather than extrapolated, and
+	 +	Bilinear sample, clamped to the grid edges rather than extrapolated
+	 +	(alpha wraps instead when the grid covers the full circle), and
 	 +	NaN-safe: a non-finite query lands on the lower edge instead of turning
 	 +	into an out-of-bounds index.
 	 +/
@@ -163,7 +164,16 @@ final class NeuralFoilTable {
 			return v >= hi ? hi : v;
 		}
 
-		immutable fa = clamp_index((alpha - alpha_min_rad)/alpha_step_rad, cast(double)(n_alpha - 1));
+		// A table over the full circle (the Viterna extension) is periodic:
+		// wrap angles past +-180 deg, which reverse flow produces, instead
+		// of clamping them to the 180 deg values.
+		double a = alpha;
+		if(isFinite(a) && (n_alpha - 1)*alpha_step_rad >= 2.0*PI - 1.0e-9) {
+			a = fmod(a - alpha_min_rad, 2.0*PI);
+			if(a < 0.0) a += 2.0*PI;
+			a += alpha_min_rad;
+		}
+		immutable fa = clamp_index((a - alpha_min_rad)/alpha_step_rad, cast(double)(n_alpha - 1));
 		immutable ia = min(cast(int)fa, n_alpha - 2);
 		immutable ta = fa - ia;
 
@@ -953,4 +963,36 @@ unittest {
 	immutable a = 2.0*PI/180.0;
 	assert(isClose(pg.get_Cl_at(a, FlowConditions(0.6, 1.0e6)), af.get_Cl_at(a, FlowConditions(0.6, 1.0e6))/0.8));
 	assert(pg.stall_pos_deg > 8.0 && pg.stall_pos_deg < 25.0);
+}
+
+unittest {
+	// A full-circle table wraps alpha past +-180 deg; a partial one clamps.
+	auto t = new NeuralFoilTable;
+	t.alpha_min_rad = -PI;
+	t.alpha_step_rad = PI/180.0;
+	t.n_alpha = 361;
+	t.log_re_min = log(1.0e5);
+	t.log_re_step = 1.0;
+	t.n_re = 2;
+	t.cl = new double[361*2];
+	t.cd = new double[361*2];
+	t.cm = new double[361*2];
+	foreach(ia; 0..361) foreach(jr; 0..2) {
+		immutable a = -PI + ia*PI/180.0;
+		t.cl[t.at(ia, jr)] = sin(2.0*a);
+		t.cd[t.at(ia, jr)] = 1.0 - cos(a);
+		t.cm[t.at(ia, jr)] = 0.0;
+	}
+	double cl, cd, cm, slope;
+	t.sample(PI + 0.05, 1.0e5, cl, cd, cm, slope);
+	double cl_w, cd_w;
+	t.sample(-PI + 0.05, 1.0e5, cl_w, cd_w, cm, slope);
+	assert(abs(cl - cl_w) < 1.0e-12 && abs(cd - cd_w) < 1.0e-12);
+	assert(abs(cl - sin(0.1)) < 1.0e-3);
+
+	t.n_alpha = 181;
+	t.alpha_min_rad = -PI/2;
+	foreach(ia; 0..181) foreach(jr; 0..2) t.cl[t.at(ia, jr)] = ia;
+	t.sample(PI, 1.0e5, cl, cd, cm, slope);
+	assert(cl == 180.0);
 }

@@ -649,9 +649,10 @@ extern (C++) struct NearWakeSettings {
 	BoundCirculationModel model = BoundCirculationModel.near_wake;
 	/++
 	 +	Age, as rotor rotation in radians, at which the near-wake trailers of
-	 +	the Weissinger-L model end and the blade's own free-wake trailers begin
-	 +	to act on it. The free wake is released in whole chunks of time steps,
-	 +	so the angle actually used is rounded to a multiple of chunk_size steps.
+	 +	the Weissinger-L model end and the blade's own vortex-wake trailers
+	 +	begin to act on it; must be finite. The vortex wake is released in
+	 +	whole chunks of time steps, so the angle actually used is rounded to a
+	 +	multiple of chunk_size steps.
 	 +/
 	double angle = 40.0*PI/180.0;
 	/++
@@ -765,7 +766,7 @@ extern (C++) struct BladeGeometryT(ArrayContainer AC) {
 	 +/
 	extern(D) void set_near_wake(string model = "near_wake", double angle = 40.0*PI/180.0, size_t num_trailers = 0, double inboard_core_radius = 1.5, double tolerance = 1.0e-8, size_t max_iterations = 50) {
 		enforce(model == "near_wake" || model == "legacy", "set_near_wake: model must be \"near_wake\" or \"legacy\", not \""~model~"\"");
-		enforce(angle >= 0.0 && inboard_core_radius > 0.0 && tolerance > 0.0 && max_iterations > 0, "set_near_wake: invalid settings");
+		enforce(isFinite(angle) && angle >= 0.0 && inboard_core_radius > 0.0 && tolerance > 0.0 && max_iterations > 0, "set_near_wake: invalid settings");
 		near_wake.model = model.to!BoundCirculationModel;
 		near_wake.angle = angle;
 		near_wake.num_trailers = num_trailers;
@@ -1312,4 +1313,15 @@ unittest {
 	part = WingPartGeometry(8, 2, Vec3(0, 0, 0), 0.2, 0.2, 0.2, 0, 0, 1.0, Location.left);
 	assert(part.loc == Location.left);
 	assert(WingGeometry(1, Vec3(0, 0, 0), 3.5).wing_span == 3.5);
+}
+
+unittest {
+	// The near-wake angle must be finite: an infinite one would build a
+	// near wake of zero length.
+	import std.exception : assertThrown, assertNotThrown;
+	BladeGeometry g;
+	assertThrown(g.set_near_wake("near_wake", double.infinity));
+	assertThrown(g.set_near_wake("near_wake", double.nan));
+	assertNotThrown(g.set_near_wake("near_wake", 0.5));
+	assert(g.near_wake.angle == 0.5);
 }

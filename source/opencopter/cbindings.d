@@ -43,7 +43,7 @@ import std.algorithm;
 import std.array;
 import std.conv : to;
 import std.exception : enforce;
-import std.math : abs, fmod, PI;
+import std.math : abs, fmod, isFinite, PI;
 import std.string : fromStringz;
 import std.traits : isBasicType;
 import std.string : toStringz;
@@ -999,7 +999,7 @@ extern(C) int oc_blade_geometry_set_near_wake(OC_BladeGeometry* geom, const OC_N
     auto g = cast(BladeGeometry*)geom;
     if (g is null || settings is null) return -1;
     if (settings.model != BoundCirculationModel.legacy && settings.model != BoundCirculationModel.near_wake) return -1;
-    if (!(settings.angle >= 0.0) || !(settings.inboard_core_radius > 0.0) || !(settings.tolerance > 0.0) || settings.max_iterations == 0) return -1;
+    if (!isFinite(settings.angle) || !(settings.angle >= 0.0) || !(settings.inboard_core_radius > 0.0) || !(settings.tolerance > 0.0) || settings.max_iterations == 0) return -1;
     g.near_wake.model = cast(BoundCirculationModel)settings.model;
     g.near_wake.angle = settings.angle;
     g.near_wake.num_trailers = settings.num_trailers;

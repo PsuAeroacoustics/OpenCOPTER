@@ -263,11 +263,11 @@ void oc_blade_geometry_set_azimuth_offset(OC_BladeGeometry* geom, double offset)
  *
  * model: OC_BOUND_CIRCULATION_NEAR_WAKE (default) solves the Weissinger-L
  *   circulation with trailers truncated after `angle` radians of rotation,
- *   where the blade's own free-wake trailers take over, and with the airfoil
+ *   where the blade's own vortex-wake trailers take over, and with the airfoil
  *   table inside the solve, so section lift equals the Kutta-Joukowski lift of
- *   the circulation. OC_BOUND_CIRCULATION_LEGACY reproduces the original model.
- * angle: near-wake length in radians of rotation (default 40 deg); rounded
- *   to whole chunks of time steps.
+ *   the circulation. OC_BOUND_CIRCULATION_LEGACY keeps the original model.
+ * angle: near-wake length in radians of rotation (default 40 deg); finite,
+ *   and rounded to whole chunks of time steps.
  * num_trailers: trailed vortices per blade, the tip vortex plus
  *   num_trailers - 1 inboard trailers; 0 is the model default (1 legacy,
  *   2 near wake).
