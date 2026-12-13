@@ -34,11 +34,23 @@ void build_vlm_matrix(ArrayContainer AC)(HuangPetersInflowT!AC infl, double adva
 		//debug writeln("advance_ratio: ", advance_ratio, " infl.average_inflow: ", infl.average_inflow, " axial_advance_ratio: ", axial_advance_ratio, " infl.chi: ", infl.chi*(180.0/PI));
 	}
 
-	infl.sin_chi = sin(infl.chi);
-	infl.cos_chi = cos(infl.chi);
-	infl.tan_chi = tan(infl.chi);
+	// The closed-form influence coefficients (Peters and He, 1989) are for a
+	// wake leaving the disk downward, tan|chi/2| <= 1. Past 90 deg (net flow
+	// up through the disk) the linearised field of the same loading is the
+	// mirror image in the disk plane of the field at 180 deg - chi (the
+	// acceleration potential is odd in z), so the inflow on the disk is the
+	// same at chi and at 180 deg - chi. Continuing X past 1 instead makes L
+	// indefinite a few degrees past 90 and singular soon after, and the
+	// states then grow without bound. chi keeps the true skew angle; the
+	// matrices and the off-disk field use the mirrored one.
+	infl.up_flow = infl.chi > 0.5*PI;
+	infl.chi_mirrored = infl.up_flow ? PI - infl.chi : infl.chi;
 
-	immutable X = tan(-infl.chi/2.0);
+	infl.sin_chi = sin(infl.chi_mirrored);
+	infl.cos_chi = cos(infl.chi_mirrored);
+	infl.tan_chi = tan(infl.chi_mirrored);
+
+	immutable X = tan(-infl.chi_mirrored/2.0);
 
 	iterate_whole_matrix!(
 		// odd-odd
@@ -181,8 +193,11 @@ void build_vlm_matrix(ArrayContainer AC)(HuangPetersInflowT!AC infl, double adva
 
 	
 
-	immutable v_inf_sin_squared = (advance_ratio*infl.sin_chi)^^2.0;
-	immutable v_inf_cos = advance_ratio*infl.cos_chi;
+	// The mass flow parameters keep the sign of the flow through the disk
+	// (the true skew angle): the momentum relation they come from holds in
+	// the windmill state as written.
+	immutable v_inf_sin_squared = (advance_ratio*sin(infl.chi))^^2.0;
+	immutable v_inf_cos = advance_ratio*cos(infl.chi);
 	immutable double Vt = sqrt(v_inf_sin_squared + (v_inf_cos + infl.average_inflow)^^2.0);
 	immutable double V = (v_inf_sin_squared + (v_inf_cos + infl.average_inflow)*(v_inf_cos + 2.0*infl.average_inflow))/Vt;
 
@@ -427,6 +442,8 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 	package double omega;
 
 	package double chi;
+	package double chi_mirrored;
+	package bool up_flow = false;
 	package double sin_chi;
 	package double cos_chi;
 	package double tan_chi;
@@ -1582,7 +1599,11 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 	}
 
 	override Chunk inflow_at(immutable Vector!(4, Chunk) xyz) {
-		immutable normalized_xyz = xyz/rotor.radius;
+		// A wake leaving upward: the field is the mirror image in the disk
+		// plane of the one at the mirrored skew angle (see build_vlm_matrix).
+		immutable scaled_xyz = xyz/rotor.radius;
+		immutable Chunk mirrored_z = (up_flow ? -1.0 : 1.0)*scaled_xyz[2][];
+		immutable Chunk[3] normalized_xyz = [scaled_xyz[0], scaled_xyz[1], mirrored_z];
 
 		if(!contraction_mapping) {
 			immutable Chunk V = abs(omega*rotor.radius)*inflow_at_impl(this, normalized_xyz[0], normalized_xyz[1], normalized_xyz[2])[];
@@ -1602,7 +1623,7 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 
 		immutable Chunk normalized_x = x[]/rotor.radius;
 		immutable Chunk normalized_y = y[]/rotor.radius;
-		immutable Chunk normalized_z = z[]/rotor.radius;
+		immutable Chunk normalized_z = z[]/(up_flow ? -rotor.radius : rotor.radius);
 
 		if(!contraction_mapping) {
 			immutable Chunk V = abs(omega*rotor.radius)*inflow_at_impl(this, normalized_x, normalized_y, normalized_z)[];
@@ -1683,4 +1704,119 @@ unittest {
 	foreach(s; last - slots + 1..last) {
 		assert(hp.find_bracket(0.1*s + 0.05) == hp.get_circular_index(s));
 	}
+}
+
+unittest {
+	// Past a 90 deg wake skew (net flow up through the disk) the influence
+	// coefficients are those of the mirrored skew 180 deg - chi, while the
+	// reported skew stays the true one.
+	immutable double mu = 0.4;
+	immutable double mu_z = 0.4/tan(60.0*PI/180.0);
+	auto down = test_huang_peters();
+	down.average_inflow = 1.0e-30;
+	down.build_vlm_matrix(mu, mu_z);
+	auto up = test_huang_peters();
+	up.average_inflow = 1.0e-30;
+	up.build_vlm_matrix(mu, -mu_z);
+	assert(isClose(down.wake_skew, 60.0*PI/180.0, 1.0e-12));
+	assert(isClose(up.wake_skew, 120.0*PI/180.0, 1.0e-12));
+	foreach(i; 0..up.total_states) {
+		foreach(j; 0..up.total_states) {
+			assert(isClose(up.L_c[i][j], down.L_c[i][j], 1.0e-10, 1.0e-13));
+		}
+	}
+	foreach(i; 0..up.total_sin_states) {
+		foreach(j; 0..up.total_sin_states) {
+			assert(isClose(up.L_s[i][j], down.L_s[i][j], 1.0e-10, 1.0e-13));
+		}
+	}
+}
+
+unittest {
+	// The states stay bounded and settle on the steady solution with net
+	// up-flow through the disk at high advance ratio (a 113 deg wake skew).
+	// Continuing the influence coefficients past 90 deg instead, L is
+	// singular near 105 deg for these harmonics and this march diverges.
+	auto hp = test_huang_peters();
+	immutable double mu = 0.46;
+	immutable double mu_z = -0.2;
+	immutable double dt = PI/180.0;
+	hp.tau_c[] = 0;
+	hp.tau_s[] = 0;
+	hp.tau_c[0] = 0.002;
+	hp.tau_c[1] = 0.0005;
+	hp.tau_s[0] = 0.0005;
+	immutable n = hp.total_states;
+	immutable n_s = hp.total_sin_states;
+	auto state = hp.state_history[0].dup;
+	auto state_dot = new double[state.length];
+	foreach(step; 0..6000) {
+		state_dot[] = 0;
+		system_derivative(state_dot, state, step*dt, dt, hp, mu, mu_z);
+		state[] += dt*state_dot[];
+		// As update does: the mean inflow from the new states.
+		hp.average_inflow = sqrt(3.0)*iota(n).map!(k => hp.LM_c_scratch[k]*state[k]).sum;
+		assert(state.all!(v => v.isFinite));
+		assert(state.map!(v => abs(v)).maxElement < 1.0);
+	}
+	assert(hp.wake_skew > 100.0*PI/180.0);
+	auto marched = state.dup;
+	hp.simple_harmonic_solution(mu, mu_z);
+	immutable size = hp.alpha.map!(v => abs(v)).maxElement;
+	foreach(k; 0..n) {
+		assert(abs(marched[k] - hp.alpha[k]) < 1.0e-6*size);
+	}
+	foreach(k; 0..n_s) {
+		assert(abs(marched[2*n + k] - hp.beta[k]) < 1.0e-6*size);
+	}
+}
+
+unittest {
+	// The off-disk field with the wake leaving upward is the mirror image in
+	// the disk plane of the field with the wake leaving downward at the
+	// mirrored skew, for the same loading.
+	immutable double mu = 0.4;
+	immutable double mu_z = 0.4/tan(70.0*PI/180.0);
+	HuangPetersInflow steady(double axial) {
+		auto hp = test_huang_peters();
+		hp.omega = 109.12;
+		hp.tau_c[] = 0;
+		hp.tau_s[] = 0;
+		hp.tau_c[0] = 0.002;
+		hp.tau_c[1] = 0.0005;
+		hp.tau_s[0] = 0.0005;
+		hp.average_inflow = 1.0e-30;
+		hp.advance_ratio = mu;
+		hp.axial_advance_ratio = axial;
+		hp.curr_state = 0;
+		hp.simple_harmonic_solution(mu, axial);
+		foreach(idx; 0..hp.time_history - 1) {
+			hp.state_history[idx + 1][] = hp.state_history[0][];
+		}
+		hp.times = linspace(0.0, 50.0, hp.time_history);
+		hp.curr_state = hp.time_history - 10;
+		return hp;
+	}
+	auto down = steady(mu_z);
+	auto up = steady(-mu_z);
+	assert(up.wake_skew > 0.5*PI);
+	immutable double R = 2.0;
+	immutable Chunk x_e = 0;
+	size_t nonzero = 0;
+	foreach(z_n; [-0.6, -0.2, 0.2, 0.6]) {
+		foreach(y_n; [-0.4, 0.3]) {
+			immutable Chunk x = iota(chunk_size).map!(i => R*(-1.7 + 3.4*i/(chunk_size - 1.0))).staticArray!Chunk;
+			immutable Chunk y = R*y_n;
+			immutable Chunk z = R*z_n;
+			immutable Chunk z_m = -R*z_n;
+			immutable v_down = down.inflow_at(x, y, z, x_e, 0.0);
+			immutable v_up = up.inflow_at(x, y, z_m, x_e, 0.0);
+			foreach(c; 0..chunk_size) {
+				assert(v_down[c].isFinite);
+				assert(isClose(v_up[c], v_down[c], 1.0e-9, 1.0e-12));
+				if(abs(v_down[c]) > 1.0e-6) nonzero++;
+			}
+		}
+	}
+	assert(nonzero > 0);
 }

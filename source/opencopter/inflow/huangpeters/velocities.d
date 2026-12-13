@@ -476,7 +476,7 @@ package auto inflow_at_impl(ArrayContainer AC, C)(HuangPetersInflowT!AC infl, au
 	}
 	
 	if(all_below_disk || all_somewhere) {	
-		immutable tan_chi = tan(infl.chi);
+		immutable tan_chi = infl.tan_chi;
 		immutable Chunk x_offset = z[]*tan_chi;
 		immutable Chunk x0_1 = x[] + x_offset[];
 		immutable Chunk y0_1 = y[];
