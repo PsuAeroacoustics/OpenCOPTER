@@ -1,0 +1,81 @@
+[
+	{
+		// Sikorsky H-34 main rotor, untwisted blade set, as tested in the
+		// NASA Ames 40 by 80 foot wind tunnel (McCloud and Biggers, NASA TN
+		// D-4632, 1968). x downstream, y starboard, z up.
+		name: "h34",
+		type: "aircraft",
+		children: [
+			{
+				type: "rotor",
+				name: "Main Rotor",
+				// 28 ft
+				radius: 8.5344,
+				origin: [0, 0, 0],
+				axis: [0, 0, 1],
+				axis_angle_function: "constant",
+				children: [
+					{type: "connection", name: "blade attach 0", axis: [0, 0, 1], axis_angle: 0, children: [{ref: "flap hinge"}]},
+					{type: "connection", name: "blade attach 1", axis: [0, 0, 1], axis_angle: 90, children: [{ref: "flap hinge"}]},
+					{type: "connection", name: "blade attach 2", axis: [0, 0, 1], axis_angle: 180, children: [{ref: "flap hinge"}]},
+					{type: "connection", name: "blade attach 3", axis: [0, 0, 1], axis_angle: 270, children: [{ref: "flap hinge"}]}
+				]
+			}
+		],
+		components: [
+			{
+				// Coincident flap and lag hinges at 1.0 ft (r/R 0.0357). The
+				// flapping is prescribed in the parameters file: a positive
+				// angle about +y flaps the blade down.
+				type: "connection",
+				name: "flap hinge",
+				origin: [0.3048, 0, 0],
+				axis: [0, 1, 0],
+				axis_angle_function: "fourier",
+				children: [
+					{
+						// Pitch bearing at r/R 0.079.
+						type: "connection",
+						name: "pitch hinge",
+						origin: [0.3694, 0, 0],
+						axis: [-1, 0, 0],
+						children: [
+							{
+								// Blade root at the cutout, r/R 0.16.
+								type: "connection",
+								name: "blade root",
+								origin: [0.6913, 0, 0],
+								axis: [0, 0, 1],
+								axis_angle: 0,
+								children: [{ref: "h34_blade"}]
+							}
+						]
+					}
+				]
+			}
+		],
+		blades: [
+			{
+				type: "blade",
+				name: "h34_blade",
+				origin: [0, 0, 0],
+				// R/c with the 1.367 ft chord, which the stated solidity
+				// (0.062) and blade area (153.1 sq ft) both require.
+				AR: 20.483,
+				theta_tw: 0,
+				r_c: 0.16,
+				tip_relief: true,
+				airfoils: [
+					{
+						// The standard NACA 0012 C81 deck the comprehensive
+						// codes were run with (NASA/CR-2008-215370, App. 11.9).
+						type: "C81",
+						extent: [0.16, 1.0],
+						filename: "../polars/NACA0012_standard.C81",
+						thickness: 0.12
+					}
+				]
+			}
+		]
+	}
+]
