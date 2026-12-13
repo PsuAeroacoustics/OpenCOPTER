@@ -298,6 +298,7 @@ NearWakeSolveStatus solve_near_wake_circulation(BG, BS, RG, RIS)(auto ref BG bla
 	}
 
 	enum double slope_probe = 1.0e-5;
+
 	size_t nonfinite_station = size_t.max;
 
 	double u_max = 0;
@@ -411,31 +412,47 @@ NearWakeSolveStatus solve_near_wake_circulation(BG, BS, RG, RIS)(auto ref BG bla
 	//    station's load is its polar's at the angle the rest of the blade
 	//    gives it. Each round decouples the worst of them, those within a
 	//    factor of four of the largest separated residual, and goes on from
-	//    the last offsets. When no separated station is left failing, a
-	//    round decouples the worst failing slow stations instead (see
-	//    near_wake_slow_fraction): next to the reverse-flow boundary, once
-	//    their separated neighbours are out. A solve that still fails, or
-	//    fails with no separated or slow station failing, is reported.
+	//    the last offsets; the last round decouples every separated station,
+	//    failing or not, since decoupling some can leave a neighbour with no
+	//    solution where the table's slope changes abruptly. When no
+	//    separated station is left failing, a round decouples the worst
+	//    failing slow stations instead (see near_wake_slow_fraction): next
+	//    to the reverse-flow boundary, once their separated neighbours are
+	//    out. When only attached stations fail, the round instead restarts
+	//    them once from their polar offsets, with the decoupled set kept. A
+	//    solve that still fails is reported.
 	enum size_t num_coupled_starts = 2;
 	enum size_t num_decoupling_rounds = 8;
 	size_t total_iterations = 0;
 	double last_worst_residual = double.nan;
+	bool restarted_free = false;
 	size_t last_worst = 0;
 	foreach(stage; 0..num_coupled_starts + num_decoupling_rounds) {
 		if(stage >= num_coupled_starts) {
 			// Decouple the separated stations that still fail, the worst
 			// first: those within a factor of four of the largest residual.
 			// residual and slope are from the last stage's final offsets.
+			// The last round takes every separated station, failing or not:
+			// decoupling some can leave a neighbour without a solution, where
+			// the table's slope changes abruptly.
+			immutable bool last_round = stage + 1 == num_coupled_starts + num_decoupling_rounds;
+			// (The name is loose on the last round.)
 			bool separated_failing(size_t i) {
-				if(!active[i] || fixed[i] || abs(residual[i]) <= blade.near_wake.tolerance) return false;
+				if(!active[i] || fixed[i]) return false;
+				if(!last_round && abs(residual[i]) <= blade.near_wake.tolerance) return false;
 				immutable double linear = two_pi*(aoa_eff_lin[i] - lin_alpha_0[i]);
 				return kinematic_separated[i] || separated(cl_table[i], linear, cl_table[i] - linear, slope[i]);
 			}
+			bool any_separated = false;
 			double worst_separated = 0;
-			foreach(i; 0..n) if(separated_failing(i)) worst_separated = fmax(worst_separated, abs(residual[i]));
+			foreach(i; 0..n) {
+				if(!separated_failing(i)) continue;
+				any_separated = true;
+				worst_separated = fmax(worst_separated, abs(residual[i]));
+			}
 			bool[] selected = new bool[n];
-			if(worst_separated > 0) {
-				foreach(i; 0..n) selected[i] = separated_failing(i) && abs(residual[i]) >= 0.25*worst_separated;
+			if(any_separated) {
+				foreach(i; 0..n) selected[i] = separated_failing(i) && (last_round || abs(residual[i]) >= 0.25*worst_separated);
 			} else {
 				// No separated station left failing: the worst slow ones, next
 				// to the reverse-flow boundary, whose loads are small.
@@ -445,8 +462,18 @@ NearWakeSolveStatus solve_near_wake_circulation(BG, BS, RG, RIS)(auto ref BG bla
 				}
 				double worst_failing = 0;
 				foreach(i; 0..n) if(failing(i)) worst_failing = fmax(worst_failing, abs(residual[i]));
-				if(worst_failing == 0) break;
-				foreach(i; 0..n) selected[i] = failing(i) && abs(residual[i]) >= 0.25*worst_failing;
+				if(worst_failing == 0) {
+					// Only attached stations fail, typically stuck on a
+					// breakpoint of a tabulated polar: restart the free
+					// stations once from their polar offsets. With none
+					// decoupled that would repeat the second stage.
+					bool any_fixed = false;
+					foreach(i; 0..n) if(fixed[i]) any_fixed = true;
+					if(restarted_free || !any_fixed) break;
+					restarted_free = true;
+					foreach(i; 0..n) if(active[i] && !fixed[i]) delta[i] = polar_offset[i];
+				}
+				foreach(i; 0..n) selected[i] = failing(i) && (last_round || abs(residual[i]) >= 0.25*worst_failing);
 			}
 			foreach(i; 0..n) {
 				if(!selected[i]) continue;
