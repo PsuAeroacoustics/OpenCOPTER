@@ -212,7 +212,14 @@ package auto compute_velocities_bl(ArrayContainer AC, T)(HuangPetersInflowT!AC i
 
 @nogc package auto final_blend(double cos_chi, double sin_chi, immutable Chunk y, immutable Chunk sigma, immutable Chunk z, immutable Chunk x, immutable Chunk s_0) {
 
-	immutable g = 1.84*sqrt(cos_chi) - 4.06*cos_chi + 11.84*cos_chi^^(1.5);
+	// The blend is fitted for a wake leaving the disk downward, a skew
+	// angle chi in [0, 90 deg]. Past 90 deg (net flow up through the disk:
+	// a rotor tilted aft at high advance ratio) the wake leaves upward, at
+	// the same inclination to the disk as at 180 deg - chi: |cos chi|. As
+	// written for cos chi < 0 the root is NaN, and so is every off-disk
+	// velocity the blend touches, the free wake's convection among them.
+	immutable double cos_incl = std.math.abs(cos_chi);
+	immutable g = 1.84*sqrt(cos_incl) - 4.06*cos_incl + 11.84*cos_incl^^(1.5);
 	immutable double sin_xi_2 = sin_chi*sin_chi;
 
 	immutable Chunk f =
@@ -577,4 +584,29 @@ package auto inflow_at_impl(ArrayContainer AC, C)(HuangPetersInflowT!AC infl, au
 	}
 
 	assert(false);
+}
+
+unittest {
+	import std.math : cos, sin, isFinite, PI, abs;
+	// The off-disk blend past a 90 deg wake skew (the wake leaving the disk
+	// upward) is finite, and is the blend of the mirrored skew 180 deg - chi:
+	// the wake's inclination to the disk is what sets it.
+	Chunk y, sigma, z, x, s_0;
+	foreach(i; 0..Chunk.length) {
+		y[i] = -1.2 + 0.35*i;
+		sigma[i] = 0.1 + 0.4*i;
+		z[i] = 0.05*i;
+		x[i] = -0.5;
+		s_0[i] = 0.0;
+	}
+	foreach(chi_deg; [95.0, 120.0, 150.0, 179.0]) {
+		immutable double chi = chi_deg*PI/180.0;
+		immutable double mirrored = PI - chi;
+		immutable Chunk f = final_blend(cos(chi), sin(chi), y, sigma, z, x, s_0);
+		immutable Chunk f_m = final_blend(cos(mirrored), sin(mirrored), y, sigma, z, x, s_0);
+		foreach(i; 0..Chunk.length) {
+			assert(isFinite(f[i]));
+			assert(abs(f[i] - f_m[i]) <= 1.0e-12);
+		}
+	}
 }
