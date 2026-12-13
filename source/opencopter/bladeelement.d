@@ -104,6 +104,70 @@ InducedVelocities compute_wake_induced_velocities(W, AS)(auto ref W wake, immuta
  +	Writes aoa_eff and cl_offset in blade_state, and the dimensional
  +	circulation to circulation_model.solved_gamma.
  +/
+/// An angle wrapped to [-pi, pi].
+double wrap_angle(double a) @nogc nothrow @safe {
+	import std.math : PI, remainder;
+	return remainder(a, 2.0*PI);
+}
+
+/// Relative velocity, inflow angle and geometric angle of attack of a section.
+struct SectionKinematics {
+	/// Perpendicular velocity, positive down through the disk, flapping included.
+	Chunk u_p;
+	/// atan2(u_p, u_t), in [-pi, pi]; zero when the section has no relative speed.
+	Chunk inflow_angle;
+	/// theta - inflow_angle, wrapped to [-pi, pi].
+	Chunk aoa;
+}
+
+/++
+ +	Section kinematics from the air's perpendicular velocity u_p_air, the
+ +	tangential velocity u_t and the section's flapping velocity u_p_flap,
+ +	all over the tip speed, and the pitch theta. The flapping velocity
+ +	enters the relative velocity once, so the angle is exact in every
+ +	quadrant, reverse flow and u_t = 0 included; for small u_p/u_t it
+ +	reduces to the classical theta - u_p_air/u_t - u_p_flap/u_t.
+ +/
+SectionKinematics section_kinematics(const Chunk u_p_air, const Chunk u_t, const Chunk theta, const Chunk u_p_flap) @nogc nothrow @safe {
+	static import std.math;
+	SectionKinematics k;
+	foreach(i; 0..chunk_size) {
+		immutable double up = u_p_air[i] + u_p_flap[i];
+		k.u_p[i] = up;
+		k.inflow_angle[i] = (up == 0.0 && u_t[i] == 0.0) ? 0.0 : std.math.atan2(up, u_t[i]);
+		k.aoa[i] = wrap_angle(theta[i] - k.inflow_angle[i]);
+	}
+	return k;
+}
+
+/// Section lift and drag, and their thrust and in-plane components.
+struct SectionForces {
+	Chunk dC_L, dC_D;
+	/// Direction cosines of the effective relative wind.
+	Chunk cos_inflow, sin_inflow;
+	/// Normal (thrust) and in-plane (drag, torque) components.
+	Chunk dC_T, dC_Db;
+}
+
+/++
+ +	Resolve the section's lift and drag coefficients C_l, C_d into thrust
+ +	and in-plane force. Lift is normal and drag parallel to the effective
+ +	relative wind, at theta - aoa_eff from the hub plane; the dynamic
+ +	pressure uses the same velocity, u_t and u_p with flapping included,
+ +	as the angle. Continuous in every quadrant; zero at zero speed.
+ +/
+SectionForces section_forces(const Chunk u_p, const Chunk u_t, const Chunk C_l, const Chunk C_d, const Chunk chord, const Chunk theta, const Chunk aoa_eff) {
+	SectionForces f;
+	f.dC_L = steady_sectional_model(u_p, u_t, C_l, chord);
+	f.dC_D = steady_sectional_model(u_p, u_t, C_d, chord);
+	Chunk inflow_angle = theta[] - aoa_eff[];
+	f.cos_inflow = cos(inflow_angle);
+	f.sin_inflow = sin(inflow_angle);
+	f.dC_T[] = f.dC_L[]*f.cos_inflow[] - f.dC_D[]*f.sin_inflow[];
+	f.dC_Db[] = f.dC_L[]*f.sin_inflow[] + f.dC_D[]*f.cos_inflow[];
+	return f;
+}
+
 /++
  +	Onset speed, as a fraction of the tip speed, below which a section takes
  +	no part in the near-wake solve. Near the reverse-flow boundary the
@@ -315,10 +379,11 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 
 		immutable Chunk wake_z = -projected_vel[2][];
 
-		immutable Chunk u_p = (wake_z[] - shed_projected_vel[2][])/(rotor.radius*abs(rotor_input.angular_velocity));//*cos_sweep[];
+		// Perpendicular velocity of the air through the section, positive
+		// down through the disk, without the blade's own flapping motion.
+		immutable Chunk u_p_air = (wake_z[] - shed_projected_vel[2][])/(rotor.radius*abs(rotor_input.angular_velocity));//*cos_sweep[];
 
 		blade_state.chunks[chunk_idx].shed_u_p[] = shed_projected_vel[2][]/(rotor.radius*abs(rotor_input.angular_velocity));
-		blade_state.chunks[chunk_idx].u_p[] = u_p[];
 
 		immutable Chunk mu_sin_azimuth = -rotor_state.advance_ratio*sin_azimuth[];
 
@@ -330,18 +395,22 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 		//immutable Chunk u_t = (-blade.chunks[chunk_idx].r[]*std.math.sgn(rotor_input.angular_velocity) - ut_blade_due_to_wake[])*cos_sweep[];
 		//immutable Chunk u_t = (blade.chunks[chunk_idx].r[] - total_vel_vec[1][]) * cos_sweep[];
 		
-		immutable Chunk inflow_angle = atan2(u_p, u_t);
-
-		blade_state.chunks[chunk_idx].u_t[] = u_t[];
-		immutable Chunk plunging_correction = ((rotor_input.blade_flapping_rate[blade_idx]/abs(rotor_input.angular_velocity))*blade.chunks[chunk_idx].r[])/u_t[];
+		// The section's flapping velocity, r beta_dot, moves the blade up
+		// through the air, which adds to the downward relative flow.
+		immutable Chunk u_p_flap = (rotor_input.blade_flapping_rate[blade_idx]/abs(rotor_input.angular_velocity))*blade.chunks[chunk_idx].r[];
 
 		immutable Chunk theta = (rotor_input.blade_pitches[blade_idx] + blade.chunks[chunk_idx].twist[])[]*cos_sweep[];
+		immutable SectionKinematics kinematics = section_kinematics(u_p_air, u_t, theta, u_p_flap);
+		immutable Chunk u_p = kinematics.u_p;
+
+		blade_state.chunks[chunk_idx].u_p[] = u_p[];
+		blade_state.chunks[chunk_idx].u_t[] = u_t[];
 		blade_state.chunks[chunk_idx].theta[] = theta[];
-		blade_state.chunks[chunk_idx].inflow_angle[] = inflow_angle[];
-		blade_state.chunks[chunk_idx].aoa[] = theta[] - inflow_angle[] - plunging_correction[];
+		blade_state.chunks[chunk_idx].inflow_angle[] = kinematics.inflow_angle[];
+		blade_state.chunks[chunk_idx].aoa[] = kinematics.aoa[];
 
 		debug writeln("aoa: ", blade_state.chunks[chunk_idx].aoa);
-		debug writeln("inflow_angle: ", inflow_angle);
+		debug writeln("inflow_angle: ", kinematics.inflow_angle);
 		
 		immutable Chunk u_squared = (u_t[]*u_t[] + u_p[]*u_p[]);
 		immutable Chunk u_inf = sqrt(u_squared);
@@ -416,10 +485,15 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 
 			debug writeln("gamma: ", gamma);
 
-			blade_state.chunks[chunk_idx].aoa_eff[] = 2.0*std.math.sgn(rotor_input.angular_velocity)*gamma[];
-
-			blade_state.chunks[chunk_idx].aoa_eff[] /= (u_inf[]*C_l_alpha[]*blade.chunks[chunk_idx].chord[]*std.math.abs(rotor_input.angular_velocity)*rotor.radius*rotor.radius);
-			blade_state.chunks[chunk_idx].aoa_eff[] += blade.airfoil.zero_lift_aoa(chunk_idx)[];
+			immutable Chunk alpha_0 = blade.airfoil.zero_lift_aoa(chunk_idx);
+			foreach(k; 0..chunk_size) {
+				// gamma is proportional to the section speed, so the ratio is
+				// finite as the speed goes to zero; at exactly zero speed there
+				// is no circulation and the section keeps its geometric angle.
+				blade_state.chunks[chunk_idx].aoa_eff[k] = u_inf[k] > 0.0
+					? 2.0*std.math.sgn(rotor_input.angular_velocity)*gamma[k]/(u_inf[k]*C_l_alpha[k]*blade.chunks[chunk_idx].chord[k]*std.math.abs(rotor_input.angular_velocity)*rotor.radius*rotor.radius) + alpha_0[k]
+					: blade_state.chunks[chunk_idx].aoa[k];
+			}
 		}
 
 		debug writeln("aoa_eff: ", blade_state.chunks[chunk_idx].aoa_eff);
@@ -430,11 +504,9 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 		blade_state.chunks[chunk_idx].d_gamma[] = blade_state.chunks[chunk_idx].gamma[] - gamma[];
 		blade_state.chunks[chunk_idx].gamma[] = gamma[];
 
-		immutable Chunk dC_L = steady_sectional_model(u_p, u_t, af_coefficients.C_l, blade.chunks[chunk_idx].chord)[];
-		immutable Chunk dC_D = steady_sectional_model(u_p, u_t, af_coefficients.C_d, blade.chunks[chunk_idx].chord)[];
-
-		immutable Chunk plunging_correction = ((rotor_input.blade_flapping_rate[blade_idx]/abs(rotor_input.angular_velocity))*blade.chunks[chunk_idx].r[])/u_t[];
-		immutable Chunk inflow_angle = blade_state.chunks[chunk_idx].theta[] - blade_state.chunks[chunk_idx].aoa_eff[] - plunging_correction[];
+		immutable SectionForces forces = section_forces(u_p, u_t, af_coefficients.C_l, af_coefficients.C_d, blade.chunks[chunk_idx].chord, blade_state.chunks[chunk_idx].theta, blade_state.chunks[chunk_idx].aoa_eff);
+		immutable Chunk dC_L = forces.dC_L;
+		immutable Chunk dC_D = forces.dC_D;
 
 		blade_state.chunks[chunk_idx].dC_l[] = af_coefficients.C_l[];
 		blade_state.chunks[chunk_idx].dC_d[] = af_coefficients.C_d[];
@@ -443,8 +515,8 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 		blade_state.chunks[chunk_idx].dC_L[] = dC_L[];
 		blade_state.chunks[chunk_idx].dC_D[] = dC_D[];
 
-		immutable Chunk cos_inflow = cos(inflow_angle);
-		immutable Chunk sin_inflow = sin(inflow_angle);
+		immutable Chunk cos_inflow = forces.cos_inflow;
+		immutable Chunk sin_inflow = forces.sin_inflow;
 
 		immutable Chunk cos_collective = std.math.cos(rotor_input.blade_pitches[blade_idx]);
 		immutable Chunk sin_collective = std.math.sin(rotor_input.blade_pitches[blade_idx]);
@@ -452,8 +524,8 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 		immutable Chunk dC_N = blade_state.chunks[chunk_idx].dC_L[]*cos_collective[];
 		immutable Chunk dC_c = -blade_state.chunks[chunk_idx].dC_L[]*sin_collective[];
 
-		immutable Chunk dC_T = (blade_state.chunks[chunk_idx].dC_L[]*cos_inflow[] - blade_state.chunks[chunk_idx].dC_D[]*sin_inflow[]);
-		immutable Chunk dC_Db = blade_state.chunks[chunk_idx].dC_L[]*sin_inflow[] + blade_state.chunks[chunk_idx].dC_D[]*cos_inflow[];
+		immutable Chunk dC_T = forces.dC_T;
+		immutable Chunk dC_Db = forces.dC_Db;
 
 		blade_state.chunks[chunk_idx].dC_T_dot = (dC_T[] - blade_state.chunks[chunk_idx].dC_T[])/dt;
 		blade_state.chunks[chunk_idx].dC_T[] = dC_T[];
@@ -784,4 +856,65 @@ void step(ArrayContainer AC = ArrayContainer.None)(ref AircraftStateT!AC ac_stat
 		
 	}
 	debug writeln("\n wing inflows updated");
+}
+
+unittest {
+	// Section kinematics and forces through reverse flow: u_t from -0.3 to
+	// 0.3 with u_t = 0 exactly, a finite perpendicular velocity of either
+	// sign, and flap rates of either sign and zero.
+	immutable double theta = 0.15;
+	foreach(up_air; [0.05, -0.05]) {
+		foreach(flap; [0.02, 0.0, -0.02]) {
+			double last_T = double.nan, last_D = double.nan;
+			double scale = 0;
+			double largest_jump = 0;
+			foreach(step; 0..601) {
+				immutable double ut = -0.3 + 0.001*step;
+				Chunk u_t = ut, u_p_air = up_air, fl = flap, th = theta;
+				immutable kin = section_kinematics(u_p_air, u_t, th, fl);
+				foreach(k; 0..chunk_size) {
+					assert(isFinite(kin.inflow_angle[k]) && isFinite(kin.aoa[k]));
+					assert(abs(kin.aoa[k]) <= PI);
+					// The angle is theta - atan2(u_p, u_t) modulo a full turn.
+					assert(abs(wrap_angle(kin.aoa[k] - (theta - atan2(up_air + flap, ut)))) < 1.0e-14);
+					assert(kin.u_p[k] == up_air + flap);
+				}
+				Chunk cl, cd, chord = 0.06;
+				foreach(k; 0..chunk_size) {
+					cl[k] = 1.2*sin(2.0*kin.aoa[k]);
+					cd[k] = 0.02 + (1.0 - cos(2.0*kin.aoa[k]));
+				}
+				immutable f = section_forces(kin.u_p, u_t, cl, cd, chord, th, kin.aoa);
+				assert(isFinite(f.dC_T[0]) && isFinite(f.dC_Db[0]));
+				scale = fmax(scale, fmax(abs(f.dC_T[0]), abs(f.dC_Db[0])));
+				if(step > 0) largest_jump = fmax(largest_jump, fmax(abs(f.dC_T[0] - last_T), abs(f.dC_Db[0] - last_D)));
+				last_T = f.dC_T[0];
+				last_D = f.dC_Db[0];
+			}
+			// Loads are continuous through u_t = 0: no step larger than a few
+			// percent of the load range for a 0.001 change in u_t.
+			assert(largest_jump < 0.05*scale);
+		}
+	}
+
+	// Small-angle limit in forward flight: the classical
+	// theta - u_p/u_t - r beta_dot/(Omega u_t), to second order.
+	{
+		Chunk u_t = 0.7, u_p_air = 0.01, fl = 0.005, th = 0.1;
+		immutable kin = section_kinematics(u_p_air, u_t, th, fl);
+		assert(abs(kin.aoa[0] - (0.1 - 0.015/0.7)) < 2.0e-5);
+		// The flapping term has the sign of the old plunging correction.
+		Chunk no_flap = 0.0;
+		immutable kin0 = section_kinematics(u_p_air, u_t, th, no_flap);
+		assert(kin.aoa[0] < kin0.aoa[0]);
+	}
+
+	// Zero relative speed: zero inflow angle, the pitch as the angle, no load.
+	{
+		Chunk zero = 0.0, th = 0.1, chord = 0.06, cl = 1.0, cd = 0.1;
+		immutable kin = section_kinematics(zero, zero, th, zero);
+		assert(kin.inflow_angle[0] == 0.0 && kin.aoa[0] == 0.1);
+		immutable f = section_forces(kin.u_p, zero, cl, cd, chord, th, kin.aoa);
+		assert(f.dC_T[0] == 0.0 && f.dC_Db[0] == 0.0);
+	}
 }
