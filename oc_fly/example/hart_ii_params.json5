@@ -7,7 +7,13 @@
 		shed_release_angle: 1.0,
 		convergence_criteria: 5.0e-5,
 		convergence_type: "wake",
-		r_0: [1.0],
+		// Initial tip-vortex core radius, in average chords. This is an
+		// effective core: a compact lifting line responds to the induced
+		// velocity at one point per section, so physical cores (about 0.05-0.12
+		// chord in the HART-II PIV data) overpredict BVI. 0.85 balances the
+		// 10-50/rev airloads and the BVI noise over BL, MN and MV with the
+		// near_wake model; legacy used 1.0.
+		r_0: [0.85],
 		a1: 1.0e-5,
         post_conv_revolutions: 2,
 		trackBWIevents: true

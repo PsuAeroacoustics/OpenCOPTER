@@ -449,3 +449,12 @@ If multiple ```flight_condition```s are specified, oc_fly will simulate each one
 `compare_acoustics.py` reads PSU-WOPWOP's results for the deck each run writes: run `wopwop3` on the run's `cases_*.nam`, or pass `--acoustics` to oc_fly. `hart_ii_observers.json5` places the observers on the measured microphone positions, 17 &times; 13 points on a plane 2.215 m below the hub, band-passed to 6&ndash;40 BPF, so that WOPWOP's OASPL is the measured BVISPL. The plane uses the observer option `frame: "wind"`: it moves with the aircraft but stays level in the wind axes, like the tunnel traverse. The default, `frame: "body"`, also rotates the observers with the aircraft's angle of attack. oc_fly's aircraft frame is the HART-II tunnel frame (x downstream, y on the advancing side, z up), so the grids compare point for point.
 
 In the WOPWOP deck the aircraft flies in &minus;x through a still medium, because OpenCOPTER's freestream is +x. Observers that move with the aircraft (the HART-II plane, or spheres around the rotor) do not depend on this; fixed ground observers for a flyover must be placed with the aircraft travelling in &minus;x.
+
+The tip-vortex core radius `r_0` (in average chords) is an effective core, not the physical one. A lifting line samples a vortex's induced velocity at one point per section, so the measured HART-II cores of about 0.05&ndash;0.12 chord would overpredict BVI by a factor of three or more. `hart_ii_params.json5` uses 0.85, which balances all three cases with the `near_wake` model and NeuralFoil:
+
+| `r_0` | 10&ndash;50/rev airloads, predicted/measured RMS (BL / MN / MV) | BVISPL mean error (BL / MN / MV) | Worst BVISPL RMS error |
+|-------|---------------------|------------------|-------|
+| 1.0 | 0.87 / 0.81 / 0.92 | &minus;1.1 / &minus;4.9 / &minus;3.1 dB | 6.3 dB |
+| 0.85 | 1.10 / 0.93 / 1.12 | +1.9 / &minus;2.9 / &minus;0.6 dB | 4.8 dB |
+| 0.7 | 1.41 / 1.07 / 1.46 | +4.7 / &minus;0.6 / +2.5 dB | 6.5 dB |
+| 0.5 | 2.22 / 1.34 / 1.90 | +8.2 / +2.7 / +5.4 dB | 9.3 dB |
