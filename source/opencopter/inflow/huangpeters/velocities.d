@@ -610,3 +610,325 @@ unittest {
 		}
 	}
 }
+
+// ---------------------------------------------------------------------------
+// In-plane (x, y) induced velocity.
+//
+// The MD states are the coefficients of velocity potentials (Morillo and
+// Peters, J. Aircraft 39(5), 2002; Yu and Peters, 29th European Rotorcraft
+// Forum, 2003; Fei and Peters, AHS 69th Forum, 2013): above and on the disk
+//
+//     v = sum a_n^m grad(sigma_n^m Phi_(n+1)^m + varsigma_n^m Phi_(n-1)^m),
+//     Phi_n^m = P_n^m(nu) Q_n^m(i eta) cos(m psi)   (sin for the sine states),
+//
+// whose z component is what compute_velocities_md sums. The functions below
+// take the x and y components of the same gradient and put them through the
+// same compositions as the axial component. They leave the axial path alone.
+// ---------------------------------------------------------------------------
+
+/// p and dp/dx of the polynomial c[0]*(c[1] + c[2] x + c[3] x^2 + ...).
+@nogc private void polynomial_and_derivative(const double[] c, immutable Chunk x, ref Chunk p, ref Chunk dp) {
+	p[] = 0.0;
+	dp[] = 0.0;
+	foreach_reverse(j; 1..c.length) {
+		dp[] = dp[]*x[] + p[];
+		p[] = p[]*x[] + c[j];
+	}
+	p[] *= c[0];
+	dp[] *= c[0];
+}
+
+/// nu^2 + eta^2 is zero on the disk rim, where the gradient is singular. It is
+/// held above this value, which only matters within about 0.005 R of the rim.
+private immutable double in_plane_rim_floor = 0.01;
+
+/// The x and y components of sum a_n^m grad(Psi_n^m) at points on or above the
+/// disk (z <= 0), for the cosine coefficients and the sine ones.
+///
+/// Each Phi is written as p(nu) q(eta) C_m(x, y), with p the polynomial factor
+/// of P_n^m, q = Q_n^m/(1 + eta^2)^(m/2) and C_m = Re or Im of (x + i y)^m, so
+/// that nothing is divided by the distance from the rotor axis: the m = 1
+/// terms have a finite, non-zero in-plane velocity there.
+package Chunk[2] compute_velocities_md_in_plane(ArrayContainer AC, T)(HuangPetersInflowT!AC infl, T[] coefficients, T[] coefficients_sin, immutable CartisianCoords ccoords, immutable ElipticalCoords coords) {
+
+	immutable long M = cast(long)infl.Q_ip.length - 1;
+
+	Chunk eta_bounded = coords.eta;
+	foreach(i; 0..eta_bounded.length) {
+		if(eta_bounded[i] > 1.0e15) {
+			eta_bounded[i] = 1.0e15;
+		}
+	}
+	immutable Chunk eta = eta_bounded;
+	immutable Chunk nu = coords.nu;
+
+	associated_legendre_function(eta, infl.Q_ip, infl.K_table_ip, infl.Q0_coefficients_ip, infl.Q0_split_eta_ip);
+
+	immutable Chunk ope = 1.0 + eta[]*eta[];
+	immutable Chunk sqrt_ope = sqrt(ope);
+	immutable Chunk rope = 1.0/sqrt_ope[];
+	immutable Chunk inv_ope = 1.0/ope[];
+
+	// The diagonal Q_m^m, which associated_legendre_function leaves out: the
+	// same recurrence in m, taken at n = m.
+	foreach(m; 1..M + 1) {
+		immutable double k = infl.K_table_ip[m - 1][m];
+		infl.Q_ip[m][m][] = rope[]*(infl.Q_ip[m - 1][m - 1][] - k*eta[]*infl.Q_ip[m - 1][m][]);
+	}
+
+	Chunk D = nu[]*nu[] + eta[]*eta[];
+	foreach(i; 0..D.length) {
+		if(D[i] < in_plane_rim_floor) {
+			D[i] = in_plane_rim_floor;
+		}
+	}
+	immutable Chunk inv_D = 1.0/D[];
+
+	// Re and Im of (x + i y)^m, and (1 + eta^2)^(-m/2).
+	infl.re_ip[0][] = 1.0;
+	infl.im_ip[0][] = 0.0;
+	infl.rope_ip[0][] = 1.0;
+	foreach(m; 1..M + 1) {
+		infl.re_ip[m][] = infl.re_ip[m - 1][]*ccoords.x[] - infl.im_ip[m - 1][]*ccoords.y[];
+		infl.im_ip[m][] = infl.re_ip[m - 1][]*ccoords.y[] + infl.im_ip[m - 1][]*ccoords.x[];
+		infl.rope_ip[m][] = infl.rope_ip[m - 1][]*rope[];
+	}
+
+	Chunk vx = 0.0;
+	Chunk vy = 0.0;
+
+	size_t sin_idx = 0;
+
+	void add_state(long m, long n, size_t idx) {
+		// SR (x, y) C_m + SF grad(C_m) is the in-plane gradient of Psi_n^m.
+		Chunk SR = 0.0;
+		Chunk SF = 0.0;
+		Chunk p, dp, dQ;
+		immutable double md = m.to!double;
+		foreach(pass; 0..2) {
+			immutable long k = pass == 0 ? n + 1 : n - 1;
+			immutable double w = pass == 0 ? infl.sigma_ip[idx] : infl.varsigma_ip[idx];
+			polynomial_and_derivative(pass == 0 ? infl.P_ip_upper[idx] : infl.P_ip_lower[idx], nu, p, dp);
+
+			immutable Chunk Q = infl.Q_ip[m][k];
+			immutable double kd = k.to!double;
+			if(k > m) {
+				immutable double inv_K = 1.0/infl.K_table_ip[m][k];
+				immutable Chunk Q_lower = infl.Q_ip[m][k - 1];
+				immutable Chunk dQ_num = eta[]*Q[]*kd - Q_lower[]*inv_K;
+				dQ[] = inv_ope[]*dQ_num[];
+			} else {
+				immutable double inv_K = 1.0/infl.K_diagonal_ip[m];
+				immutable Chunk Q_upper = infl.Q_ip[m][k + 1];
+				immutable Chunk dQ_num = eta[]*Q[]*(kd + 1.0) + Q_upper[]*inv_K;
+				dQ[] = -inv_ope[]*dQ_num[];
+			}
+
+			immutable Chunk q = Q[]*infl.rope_ip[m][];
+			immutable Chunk dq = infl.rope_ip[m][]*(dQ[] - md*eta[]*Q[]*inv_ope[]);
+
+			SR[] += inv_D[]*(eta[]*p[]*dq[] - nu[]*dp[]*q[])*w;
+			SF[] += p[]*q[]*w;
+		}
+
+		immutable Chunk a = coefficients[idx];
+		if(m == 0) {
+			vx[] += a[]*SR[]*ccoords.x[];
+			vy[] += a[]*SR[]*ccoords.y[];
+		} else {
+			immutable Chunk b = coefficients_sin[sin_idx];
+			sin_idx++;
+			immutable Chunk C = a[]*infl.re_ip[m][] + b[]*infl.im_ip[m][];
+			immutable Chunk C_x = md*(a[]*infl.re_ip[m - 1][] + b[]*infl.im_ip[m - 1][]);
+			immutable Chunk C_y = md*(b[]*infl.re_ip[m - 1][] - a[]*infl.im_ip[m - 1][]);
+			vx[] += C[]*SR[]*ccoords.x[] + SF[]*C_x[];
+			vy[] += C[]*SR[]*ccoords.y[] + SF[]*C_y[];
+		}
+	}
+
+	auto _idx = iterate_odds!((m, n, idx) => add_state(m, n, idx))(infl.Mo, 0);
+	iterate_evens!((m, n, idx) => add_state(m, n, idx))(infl.Me, _idx);
+
+	Chunk[2] V;
+	V[0] = vx;
+	V[1] = vy;
+	return V;
+}
+
+/// The in-plane counterpart of compute_velocities_final, after Huang,
+/// "Potential-flow Inflow Model Including Wake Distortion and Contraction"
+/// (D.Sc. thesis, Washington University in St. Louis, 2015), eqs. (4.7),
+/// (4.10)-(4.13), (4.16) and (4.17). The downstream composition of the axial
+/// form is v(a) = v(b) + v*(R b) - v*(R a), with R the half turn about the
+/// rotor axis. R reverses the in-plane components of a gradient, so here the
+/// two reflected terms change sign. It is exact at a 90 deg skew and is
+/// blended in below that with a fitted weight. The thesis's change of
+/// variable for the in-plane velocity on the disk (its eq. 3.38) is not used:
+/// the blended field is the Morillo-Duffy one throughout.
+package Chunk[2] compute_velocities_final_in_plane(ArrayContainer AC, T)(HuangPetersInflowT!AC infl, T[] a, T[] delta, T[] b, T[] delta_s, immutable CartisianCoords ccoords, Chunk t, bool adjoint) {
+
+	immutable auto coords = to_eliptical(ccoords);
+
+	// The known point b lies on a sphere of radius rho = sqrt(cos chi), not
+	// on the unit sphere of the axial form: that keeps it off the disk rim,
+	// where the in-plane gradient is singular.
+	immutable double cos_incl = abs(infl.cos_chi);
+	immutable double rho_sq = cos_incl;
+	immutable double sin_chi_sq = infl.sin_chi*infl.sin_chi;
+	immutable double g = 1.84*sqrt(cos_incl) - 4.06*cos_incl + 11.84*cos_incl^^1.5;
+	immutable double f_0 = (1.0 - cos_incl)^^(5.0/3.0)*sin_chi_sq;
+
+	Chunk s_0_m, sigma_m, f_m;
+	foreach(c_idx; 0..chunk_size) {
+		immutable double x = ccoords.x[c_idx];
+		immutable double y2z2 = ccoords.y[c_idx]*ccoords.y[c_idx] + ccoords.z[c_idx]*ccoords.z[c_idx];
+		immutable bool inside = y2z2 < rho_sq;
+		s_0_m[c_idx] = inside ? sqrt(rho_sq - y2z2) : 0.0;
+		sigma_m[c_idx] = -x - s_0_m[c_idx];
+
+		// The distance the blend is measured over, eq. (4.17).
+		double sigma_prime = -x;
+		if(inside) {
+			sigma_prime = (x*x + y2z2 < 1.0) ? 0.0 : -x - sqrt(1.0 - y2z2);
+		}
+
+		// isNaN: a point that is not there (the padding of a chunk).
+		if(!(sigma_m[c_idx] >= 0.0) || (sin_chi_sq <= 1.0e-14)) {
+			f_m[c_idx] = 0.0;
+			if(sigma_m[c_idx].isNaN) {
+				s_0_m[c_idx] = 0.0;
+			}
+		} else {
+			f_m[c_idx] = f_0/(sin_chi_sq + fmax(sigma_prime, 0.0)*g);
+		}
+	}
+	immutable Chunk s_0 = s_0_m;
+	immutable Chunk sigma = sigma_m;
+	immutable Chunk f = f_m;
+
+	immutable Chunk neg_s_0 = -s_0[];
+	immutable Chunk neg_y = -ccoords.y[];
+	immutable Chunk sigma_p_s = sigma[] + s_0[];
+
+	immutable bool compute_ds = f[].map!(v => !v.isClose(0.0)).fold!((res, v) => res |= v)(false);
+
+	// The field asked for: the velocity's, or with adjoint set its adjoint's.
+	immutable Chunk[2] V_bl = adjoint
+		? compute_velocities_md_in_plane(infl, delta, delta_s, ccoords, coords)
+		: compute_velocities_md_in_plane(infl, a, b, ccoords, coords);
+
+	Chunk[2] V = V_bl;
+
+	if(compute_ds) {
+		immutable double delay_sign = adjoint ? 1.0 : -1.0;
+		Chunk t_delay = t[] + sigma[]*(delay_sign*infl.sin_chi);
+
+		immutable double t_now = infl.times[infl.get_circular_index(infl.curr_state)];
+		foreach(ref t_d; t_delay) {
+			while(t_d > t_now) {
+				t_d -= 2.0*PI;
+			}
+		}
+
+		infl.interpolate_to_time(t_delay, infl.time_delay_alpha_2, infl.time_delay_a_2, infl.time_delay_beta_2, infl.time_delay_b_2);
+
+		immutable CartisianCoords c_b = CartisianCoords(neg_s_0, ccoords.y, ccoords.z);
+		immutable CartisianCoords c_Rb = CartisianCoords(s_0, neg_y, ccoords.z);
+		immutable CartisianCoords c_Ra = CartisianCoords(sigma_p_s, neg_y, ccoords.z);
+
+		auto a_delayed = infl.time_delay_a_2[0..infl.total_states];
+		auto delta_delayed = infl.time_delay_a_2[infl.total_states..$];
+		auto b_delayed = infl.time_delay_b_2[0..infl.total_sin_states];
+		auto delta_s_delayed = infl.time_delay_b_2[infl.total_sin_states..$];
+
+		Chunk[2] v_b, v_Rb, v_Ra;
+		if(adjoint) {
+			v_b = compute_velocities_md_in_plane(infl, delta_delayed, delta_s_delayed, c_b, to_eliptical(c_b));
+			v_Rb = compute_velocities_md_in_plane(infl, a_delayed, b_delayed, c_Rb, to_eliptical(c_Rb));
+			v_Ra = compute_velocities_md_in_plane(infl, a, b, c_Ra, to_eliptical(c_Ra));
+		} else {
+			v_b = compute_velocities_md_in_plane(infl, a_delayed, b_delayed, c_b, to_eliptical(c_b));
+			v_Rb = compute_velocities_md_in_plane(infl, delta_delayed, delta_s_delayed, c_Rb, to_eliptical(c_Rb));
+			v_Ra = compute_velocities_md_in_plane(infl, delta, delta_s, c_Ra, to_eliptical(c_Ra));
+		}
+
+		immutable Chunk one_m_f = 1.0 - f[];
+		foreach(k; 0..2) {
+			immutable Chunk V_ds = v_b[k][] - v_Rb[k][] + v_Ra[k][];
+			V[k][] = V_bl[k][]*one_m_f[] + V_ds[]*f[];
+		}
+	}
+
+	return V;
+}
+
+/// The in-plane counterpart of inflow_at_impl, in the inflow frame and in tip
+/// speeds. Below the disk the adjoint theorem v(a) = v(b) + v*(-b) - v*(-a)
+/// holds for the whole vector as it stands: the reflection through the hub
+/// leaves a gradient's components unchanged.
+package Chunk[2] in_plane_inflow_at_impl(ArrayContainer AC, C)(HuangPetersInflowT!AC infl, auto ref C x, auto ref C y, auto ref C z) {
+
+	Chunk[2] V;
+	V[0][] = 0.0;
+	V[1][] = 0.0;
+
+	immutable bool all_nan = x[].map!(v => v.isNaN).fold!((res, v) => res && v)(true);
+	if(all_nan) {
+		return V;
+	}
+
+	immutable any_below = z[].map!(v => v > 0).fold!((res, v) => res || v)(false);
+	immutable any_above = z[].map!(v => !(v > 0)).fold!((res, v) => res || v)(false);
+
+	Chunk[2] V_above = V;
+	Chunk[2] V_below = V;
+
+	if(any_above) {
+		Chunk t = infl.times[infl.get_circular_index(infl.curr_state)];
+		V_above = compute_velocities_final_in_plane(infl, infl.a, infl.delta, infl.b, infl.delta_s, CartisianCoords(x, y, z), t, false);
+	}
+
+	if(any_below) {
+		immutable Chunk x_offset = z[]*infl.tan_chi;
+		immutable Chunk x_b = x[] + x_offset[];
+		immutable Chunk neg_x_b = -x_b[];
+		immutable Chunk neg_x = -x[];
+		immutable Chunk neg_y = -y[];
+		immutable Chunk neg_z = -z[];
+		immutable Chunk zero = 0;
+
+		immutable double t_now = infl.times[infl.get_circular_index(infl.curr_state)];
+		immutable Chunk t = t_now;
+		immutable Chunk s_sq = z[]*z[] + x_offset[]*x_offset[];
+		immutable Chunk s = sqrt(s_sq);
+		Chunk t_delay = t[] - s[];
+		foreach(ref t_d; t_delay) {
+			while(t_d > t_now) {
+				t_d -= 2.0*PI;
+			}
+		}
+
+		infl.interpolate_to_time(t_delay, infl.time_delay_alpha, infl.time_delay_a, infl.time_delay_beta, infl.time_delay_b);
+
+		auto a_delayed = infl.time_delay_a[0..infl.total_states];
+		auto delta_delayed = infl.time_delay_a[infl.total_states..$];
+		auto b_delayed = infl.time_delay_b[0..infl.total_sin_states];
+		auto delta_s_delayed = infl.time_delay_b[infl.total_sin_states..$];
+
+		immutable v_b = compute_velocities_final_in_plane(infl, a_delayed, delta_delayed, b_delayed, delta_s_delayed, CartisianCoords(x_b, y, zero), t_delay, false);
+		immutable v_c = compute_velocities_final_in_plane(infl, a_delayed, delta_delayed, b_delayed, delta_s_delayed, CartisianCoords(neg_x_b, neg_y, zero), t_delay, true);
+		immutable v_d = compute_velocities_final_in_plane(infl, infl.a, infl.delta, infl.b, infl.delta_s, CartisianCoords(neg_x, neg_y, neg_z), t, true);
+
+		foreach(k; 0..2) {
+			V_below[k][] = v_b[k][] + v_c[k][] - v_d[k][];
+		}
+	}
+
+	foreach(k; 0..2) {
+		foreach(c_idx; 0..chunk_size) {
+			V[k][c_idx] = z[c_idx] > 0 ? V_below[k][c_idx] : V_above[k][c_idx];
+		}
+	}
+
+	return V;
+}

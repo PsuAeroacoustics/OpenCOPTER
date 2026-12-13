@@ -890,6 +890,17 @@ def compute_aero(log_file, args, output_base, do_compute, case, result_queue):
 	else:
 		rotorcraft_inflows = [HuangPeters(4, 2, rotorcraft_system.rotors[r_idx], rotorcraft_input_state.rotor_inputs[r_idx], dt) if num_blades[r_idx] != 2 else HuangPeters(2, 1, rotorcraft_system.rotors[r_idx], rotorcraft_input_state.rotor_inputs[r_idx], dt) for r_idx in range(num_rotors)]
 	
+	# Convect the wake with the in-plane components of the Huang-Peters
+	# induced velocity as well as the axial one. One value, or one per rotor.
+	in_plane = flight_condition.get("inflow_in_plane", False)
+	for r_idx, rotor_inflow in enumerate(rotorcraft_inflows):
+		rotor_in_plane = in_plane[r_idx] if isinstance(in_plane, list) else in_plane
+		if rotor_in_plane:
+			if not isinstance(rotor_inflow, HuangPeters):
+				raise ValueError("inflow_in_plane needs the huang_peters inflow model")
+			rotor_inflow.set_in_plane_velocities(True)
+			log_file.write(f"Rotor {r_idx}: wake convected with the in-plane induced velocity\n")
+
 	wing_inflows = [WingInflow(rotorcraft_system.wings[w_idx], rotorcraft_input_state.wing_inputs[w_idx], wing_lift_surfaces[w_idx]) for w_idx in range(num_wings)]
 	#print(len(wing_inflows))
 	print("instantiated inflows")

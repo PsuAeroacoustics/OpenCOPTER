@@ -446,10 +446,28 @@ The ```flight_conditions``` field is an array of ```flight_condition``` objects 
 | ```collective``` | Optional, ignored if ```c_t``` is set. An array of collective pitches to set each rotor to |
 | ```theta_1c```, ```theta_1s``` | Optional. Arrays of cyclic pitches, in degrees, one per rotor, in the rotor's own blade azimuth: &theta; = &theta;<sub>0</sub> + &theta;<sub>1c</sub> cos &psi; + &theta;<sub>1s</sub> sin &psi;. Held when the hub moments are not trimmed, and the starting point when they are |
 | ```V_inf``` | The reference free-stream velocity |
+| ```inflow_model``` | Optional. The far-field inflow model that convects the wake: ```huang_peters``` (the default) or ```null_inflow```. One value, or an array with one per rotor |
+| ```inflow_in_plane``` | Optional, default ```false```. One value, or an array with one per rotor. When ```true``` the wake is convected with the in-plane (radial and azimuthal) components of the ```huang_peters``` induced velocity as well as the axial one. See [In-Plane Inflow](#in-plane-inflow) |
 
 If multiple ```flight_condition```s are specified, oc_fly will simulate each one.
 
 Setting `results: {blade_load_history: true}` adds every blade's spanwise loads over the output revolutions to `results.mat`: `blade_load_dC_T` and `blade_load_dC_Db` (rotor &times; blade &times; step &times; element; the normal force and the in-plane force, positive against the rotation, per unit r/R, normalised by &rho;&pi;R<sup>2</sup>(&Omega;R)<sup>2</sup>), `blade_load_azimuth` (rotor &times; blade &times; step, radians), `blade_load_r` (rotor &times; element), and the section velocities `blade_load_u_t` and `blade_load_u_p` (on &Omega;R, u<sub>p</sub> positive down through the disk) with the effective angle of attack the polar is read at, `blade_load_aoa_eff` (radians). From them a script can form hub loads the rotor state does not carry, such as the in-plane H and Y forces or the flap-hinge moments.
+
+### In-Plane Inflow
+
+The Huang&ndash;Peters model normally supplies only the induced velocity along the rotor axis. With `inflow_in_plane` set, the two in-plane components are taken from the gradient of the same velocity potentials, with no new states, following Huang's thesis (Washington University in St. Louis, 2015): the potential gradient above the disk, the adjoint theorem below it, and his downstream composition and blend for the in-plane components. The axial component is unchanged. The radial component is the wake's contraction, so the model's contraction mapping is ignored while the in-plane components are on.
+
+It is meant for hover and low speed, where the wake is convected by the inflow model alone and otherwise does not contract. For the HART-II rotor in hover at C<sub>T</sub> = 0.0046 (`huang_peters`, 40 revolutions), against Landgrebe's generalized hover wake:
+
+| | Tip-vortex r/R at a wake age of 180&deg; / 360&deg; / 720&deg; | Descent z/R at 180&deg; / 360&deg; / 720&deg; | Power | Figure of merit |
+|---|---|---|---|---|
+| Landgrebe | 0.874 / 0.821 / 0.787 | 0.118 / 0.313 / 0.704 | | |
+| `inflow_in_plane` off | 0.978 / 0.978 / 0.978 | 0.045 / 0.143 / 0.383 | 69.0 kW | 0.50 |
+| `inflow_in_plane` on | 0.921 / 0.868 / 0.786 | 0.075 / 0.200 / 0.505 | 51.5 kW | 0.67 |
+
+The wake contracts to the right radius, but more slowly than measured wakes do over the first revolution, and it still descends too slowly. The run took 19% longer. The contraction mapping failed on this case after nine revolutions (a non-finite circulation).
+
+In forward flight the in-plane components are not validated and are off in the examples. Against the exact linear solution for single pressure terms, they are within 1&ndash;25% on the disk and above it, but 15&ndash;120% out in the wake downstream of the disk and below it outside the wake, where the axial component is also poor.
 
 ### HART-II Airloads and Noise
 

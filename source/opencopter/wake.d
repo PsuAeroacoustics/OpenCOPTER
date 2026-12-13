@@ -1376,6 +1376,11 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 							auto local_inflow = Vector!(4, Chunk)(0);
 
 							local_inflow[2][] = lambda_i[];
+							if(interacting_rotor.inflow_model.in_plane_enabled) {
+								immutable Chunk[2] lambda_xy = interacting_rotor.inflow_model.in_plane_inflow_at(xyz_tpp);
+								local_inflow[0][] = lambda_xy[0][];
+								local_inflow[1][] = lambda_xy[1][];
+							}
 							local_inflow[3][] = 0.0;
 
 							global_infow += interacting_rotor.inflow_model.frame.global_matrix * local_inflow;  //back corrected!!
@@ -1430,6 +1435,11 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 							auto local_inflow = Vector!(4, Chunk)(0);
 
 							local_inflow[2][] = lambda_i[];
+							if(interacting_rotor.inflow_model.in_plane_enabled) {
+								immutable Chunk[2] lambda_xy = interacting_rotor.inflow_model.in_plane_inflow_at(xyz_tpp);
+								local_inflow[0][] = lambda_xy[0][];
+								local_inflow[1][] = lambda_xy[1][];
+							}
 							local_inflow[3][] = 0.0;
 							global_infow += interacting_rotor.inflow_model.frame.global_matrix * local_inflow; //back corrected!!
 						}
@@ -1562,6 +1572,11 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 							auto local_inflow = Vector!(4, Chunk)(0);
 
 							local_inflow[2][] = lambda_i[];
+							if(interacting_rotor.inflow_model.in_plane_enabled) {
+								immutable Chunk[2] lambda_xy = interacting_rotor.inflow_model.in_plane_inflow_at(xyz_tpp);
+								local_inflow[0][] = lambda_xy[0][];
+								local_inflow[1][] = lambda_xy[1][];
+							}
 
 							local_inflow[3][] = 0.0;
 

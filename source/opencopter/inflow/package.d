@@ -33,6 +33,19 @@ class InflowT(ArrayContainer AC = ArrayContainer.none) {
 	InducedVelocities compute_wing_induced_vel_on_blade(immutable Chunk x, immutable Chunk y, immutable Chunk z) { assert(0); };
 	double wake_skew() { assert(0); };
 	@nogc Frame* frame() { assert(0); };
+
+	/// Whether the wake is to be convected by in_plane_inflow_at as well as
+	/// by inflow_at.
+	bool in_plane_enabled() { return false; }
+
+	/// The x and y components of the induced velocity at xyz, in the frame
+	/// inflow_at works in. Zero for a model that has none.
+	Chunk[2] in_plane_inflow_at(immutable Vector!(4, Chunk) xyz) {
+		Chunk[2] v;
+		v[0][] = 0.0;
+		v[1][] = 0.0;
+		return v;
+	}
 }
 
 class NullInflow(ArrayContainer AC) : InflowT!AC {

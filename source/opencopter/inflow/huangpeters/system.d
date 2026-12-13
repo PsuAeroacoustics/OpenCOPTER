@@ -333,6 +333,19 @@ void system_derivative(ArrayContainer AC)(double[] state_dot, double[] state, do
 	cblas_dgemv(CblasRowMajor, CblasNoTrans, infl.total_sin_states, infl.total_sin_states, 1.0, infl.M_s_inv_D[0].ptr, infl.total_sin_states, infl.beta_scratch.ptr, 1, 0.0, state_dot[2*infl.total_states..2*infl.total_states + infl.total_sin_states].ptr, 1);
 }
 
+/// c[0] and the coefficients c[1..$] of ascending powers of x in the polynomial
+/// factor of the normalised Legendre function,
+/// P_k^m(x) = c[0] (1 - x^2)^(m/2) (c[1] + c[2] x + ...).
+private double[] legendre_polynomial_factor(long m, long k) {
+	auto c = new double[k - m + 2];
+	immutable rho = sqrt(1.0/(2.0*k.to!double + 1.0)*(k + m).factorial/(k - m).factorial);
+	c[0] = (2.0^^k.to!double)/rho;
+	foreach(j; m..k + 1) {
+		c[j - m + 1] = (j.factorial/(j - m).factorial)*(k.falling_factorial(j)/j.factorial)*((0.5*(k.to!double + j.to!double - 1.0)).falling_factorial(k)/k.factorial);
+	}
+	return c;
+}
+
 class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 
 	alias RG = RotorGeometryT!AC;
@@ -459,6 +472,28 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 	double[] contraction_z_array_alias;
 
 	bool contraction_mapping = false;
+
+	/// Convect the wake with the x and y components of the induced velocity as
+	/// well as the axial one (see in_plane_inflow_at). The radial component is
+	/// the wake's contraction, so contraction_mapping is ignored while this is
+	/// set.
+	bool in_plane_velocities = false;
+
+	// Tables for the in-plane velocity: Q with one more column than Qmn_bar
+	// and its diagonal, the polynomial factors of P_(n+1)^m and P_(n-1)^m for
+	// each state, and the constants of the derived velocity potentials.
+	package Chunk[][] Q_ip;
+	package double[][] K_table_ip;
+	package double[] K_diagonal_ip;
+	package double[] Q0_coefficients_ip;
+	package double Q0_split_eta_ip;
+	package double[][] P_ip_upper;
+	package double[][] P_ip_lower;
+	package double[] sigma_ip;
+	package double[] varsigma_ip;
+	package Chunk[] re_ip;
+	package Chunk[] im_ip;
+	package Chunk[] rope_ip;
 	bool debug_coords = false;
 
 	double[] zero;
@@ -1014,6 +1049,36 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 		Q0_coefficients = Q0_recurrence_coefficients(N);
 		Q0_split_eta = Q0_miller_eta(N);
 
+		immutable long M_ip = max(Me, Mo);
+		Q_ip = allocate_dense_chunk(M_ip + 1, N + 1);
+		K_table_ip = K_table_for(M_ip, N + 1);
+		Q0_coefficients_ip = Q0_recurrence_coefficients(N + 1);
+		Q0_split_eta_ip = Q0_miller_eta(N + 1);
+		// K(m, m) = (pi/2) (2m - 1)!!/(2m)!!
+		K_diagonal_ip = new double[M_ip + 1];
+		K_diagonal_ip[0] = 0.5*PI;
+		foreach(m; 1..M_ip + 1) {
+			K_diagonal_ip[m] = K_diagonal_ip[m - 1]*(2.0*m.to!double - 1.0)/(2.0*m.to!double);
+		}
+		re_ip = new Chunk[M_ip + 1];
+		im_ip = new Chunk[M_ip + 1];
+		rope_ip = new Chunk[M_ip + 1];
+		P_ip_upper = new double[][total_states];
+		P_ip_lower = new double[][total_states];
+		sigma_ip = new double[total_states];
+		varsigma_ip = new double[total_states];
+
+		void in_plane_state(long m, long n, size_t idx) {
+			immutable double nd = n.to!double;
+			immutable double md = m.to!double;
+			P_ip_upper[idx] = legendre_polynomial_factor(m, n + 1);
+			P_ip_lower[idx] = legendre_polynomial_factor(m, n - 1);
+			sigma_ip[idx] = 1.0/(K(m, n)*sqrt((2.0*nd + 1.0)*(2.0*nd + 3.0)*((nd + 1.0)^^2.0 - md*md)));
+			varsigma_ip[idx] = 1.0/(K(m, n)*sqrt((4.0*nd*nd - 1.0)*(nd*nd - md*md)));
+		}
+		iterate_odds!((m, n, idx) => in_plane_state(m, n, idx))(Mo, 0);
+		iterate_evens!((m, n, idx) => in_plane_state(m, n, idx))(Me, total_odd_states);
+
 		iterate_odds_sin!((m, n, idx) {
 			adjoint_mat_sin[idx] = (-1.0)^^(n.to!double + 1.0);
 		})(Mo, 0);
@@ -1483,7 +1548,7 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 
 		// The contraction ratios are only read when contraction_mapping is on, and
 		// refreshing them costs ~600 off-disk inflow evaluations per update.
-		if(contraction_mapping) {
+		if(contraction_mapping && !in_plane_velocities) {
 			v_0 = compute_inflow_average_at_disk;
 
 			auto v_inf = sqrt(advance_ratio*advance_ratio + axial_advance_ratio*axial_advance_ratio);
@@ -1605,7 +1670,7 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 		immutable Chunk mirrored_z = (up_flow ? -1.0 : 1.0)*scaled_xyz[2][];
 		immutable Chunk[3] normalized_xyz = [scaled_xyz[0], scaled_xyz[1], mirrored_z];
 
-		if(!contraction_mapping) {
+		if(!contraction_mapping || in_plane_velocities) {
 			immutable Chunk V = abs(omega*rotor.radius)*inflow_at_impl(this, normalized_xyz[0], normalized_xyz[1], normalized_xyz[2])[];
 			return V;
 		} else {
@@ -1619,13 +1684,36 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 		}
 	}
 
+	override bool in_plane_enabled() {
+		return in_plane_velocities;
+	}
+
+	/// The x and y components of the induced velocity at xyz, both in the
+	/// inflow frame; inflow_at gives the z component. They are the gradient of
+	/// the model's velocity potentials (see compute_velocities_md_in_plane).
+	override Chunk[2] in_plane_inflow_at(immutable Vector!(4, Chunk) xyz) {
+		// A wake leaving upward: the field is the mirror image in the disk
+		// plane of the one at the mirrored skew angle, and the pressure is odd
+		// in z, so the in-plane components change sign where the axial one
+		// does not.
+		immutable scaled_xyz = xyz/rotor.radius;
+		immutable Chunk mirrored_z = (up_flow ? -1.0 : 1.0)*scaled_xyz[2][];
+		immutable Chunk[3] normalized_xyz = [scaled_xyz[0], scaled_xyz[1], mirrored_z];
+		immutable double scale = (up_flow ? -1.0 : 1.0)*abs(omega*rotor.radius);
+
+		Chunk[2] V = in_plane_inflow_at_impl(this, normalized_xyz[0], normalized_xyz[1], normalized_xyz[2]);
+		V[0][] *= scale;
+		V[1][] *= scale;
+		return V;
+	}
+
 	Chunk inflow_at(immutable Chunk x, immutable Chunk y, immutable Chunk z, immutable Chunk x_e, double angle_of_attack) {
 
 		immutable Chunk normalized_x = x[]/rotor.radius;
 		immutable Chunk normalized_y = y[]/rotor.radius;
 		immutable Chunk normalized_z = z[]/(up_flow ? -rotor.radius : rotor.radius);
 
-		if(!contraction_mapping) {
+		if(!contraction_mapping || in_plane_velocities) {
 			immutable Chunk V = abs(omega*rotor.radius)*inflow_at_impl(this, normalized_x, normalized_y, normalized_z)[];
 			return V;
 		} else {
@@ -1819,4 +1907,205 @@ unittest {
 		}
 	}
 	assert(nonzero > 0);
+}
+
+version(unittest) private void in_plane_test_state(HuangPetersInflow hp, double mu, double mu_z, double average_inflow, size_t load_idx) {
+	// A steady solution for one pressure coefficient, held over the whole
+	// state history so that the time-delayed terms see the same states.
+	hp.tau_c[] = 0;
+	hp.tau_s[] = 0;
+	hp.tau_c[load_idx] = 1.0;
+	hp.average_inflow = average_inflow;
+	hp.omega = 109.12;
+	hp.curr_state = 0;
+	hp.simple_harmonic_solution(mu, mu_z);
+	foreach(idx; 0..hp.time_history - 1) {
+		hp.state_history[idx + 1][] = hp.state_history[0][];
+	}
+	hp.times = linspace(0., 50, hp.time_history);
+	hp.curr_state = hp.time_history - 10;
+}
+
+version(unittest) private double[2] in_plane_at(HuangPetersInflow hp, double x, double y, double z) {
+	immutable Chunk cx = x;
+	immutable Chunk cy = y;
+	immutable Chunk cz = z;
+	immutable Chunk[2] v = in_plane_inflow_at_impl(hp, cx, cy, cz);
+	return [v[0][0], v[1][0]];
+}
+
+unittest {
+	// Axial flow, thrust loading tau_1^0: only a_1^0 is excited, and the radial
+	// velocity per unit a_1^0 is known. On the disk it is -(sqrt(3) pi/4) r.
+	// Off it the reference values are the pressure gradient integrated along
+	// the streamline, which the Biot-Savart field of the equivalent
+	// semi-infinite vortex tubes reproduces; below the disk they test the
+	// adjoint theorem for the in-plane components.
+	auto hp = test_huang_peters();
+	in_plane_test_state(hp, 0.0, 0.0, 0.05, 0);
+	immutable double a0 = hp.a[0];
+	assert(a0 > 0);
+	foreach(a; hp.a[1..$]) {
+		assert(abs(a) < 1.0e-10*a0);
+	}
+
+	foreach(r; [0.0, 0.1, 0.3, 0.6, 0.9, 0.99]) {
+		immutable v = in_plane_at(hp, r, 0.0, 0.0);
+		assert(isClose(v[0]/a0, -0.25*sqrt(3.0)*PI*r, 1.0e-10, 1.0e-12));
+		assert(abs(v[1]/a0) < 1.0e-12);
+	}
+
+	// [r, z, v_r/a_1^0]
+	immutable double[3][] reference = [
+		[0.3, -0.5, -0.177586],
+		[0.8, -0.5, -0.359365],
+		[1.3, -0.3, -0.357723],
+		[0.3, 0.5, -0.177586],
+		[0.8, 0.5, -0.359365],
+		[0.8, 1.0, -0.147679],
+		[0.8, 2.0, -0.037718],
+		[1.3, 0.5, -0.281970]
+	];
+	foreach(ref_pt; reference) {
+		immutable v = in_plane_at(hp, ref_pt[0], 0.0, ref_pt[1]);
+		assert(abs(v[0]/a0 - ref_pt[2]) < 2.0e-6);
+		assert(abs(v[1]/a0) < 1.0e-12);
+		// The same point a quarter turn round: the radial velocity is along y.
+		immutable w = in_plane_at(hp, 0.0, ref_pt[0], ref_pt[1]);
+		assert(abs(w[1]/a0 - ref_pt[2]) < 2.0e-6);
+		assert(abs(w[0]/a0) < 1.0e-12);
+	}
+}
+
+unittest {
+	// Skewed flow (60 deg), thrust and fore-aft moment loadings: the in-plane
+	// velocity against an independent evaluation of the same series and
+	// compositions, at points above the disk, on it and its axis, in the
+	// downstream blend, and below the disk inside and outside the wake.
+	// [x, y, z, v_x, v_y]
+	immutable double[5][][2] reference = [[
+		[0.6, 0.5, -0.4, -5.069423332874e-01, -2.501735162982e-01],
+		[0.3, -0.4, 0.0, -1.098652671371e+00, 6.044582117104e-01],
+		[0.0, 0.0, 0.0, -1.201787787984e+00, 0.000000000000e+00],
+		[0.0, 0.0, -0.3, -5.979747155943e-01, 0.000000000000e+00],
+		[-1.8, 0.5, -0.2, 3.575642673303e-01, -1.876135350480e-01],
+		[-2.0, 0.5, 0.0, 3.285082149713e-01, -1.800167126369e-01],
+		[-0.9, 0.3, 0.5, -1.823925910095e+00, -1.250879650205e-01],
+		[1.3, 0.5, 0.4, -1.852244426964e-01, -1.388560644396e-01],
+		[-0.2, -0.6, 1.0, 5.650474394064e-01, -2.294705507474e-01],
+		[-1.5, 1.3, -0.1, 1.647470933219e-01, -2.411321592139e-01]
+	], [
+		[0.6, 0.5, -0.4, -1.989907136505e-01, -2.062292535870e-01],
+		[0.3, -0.4, 0.0, -1.101775119182e-01, 6.187279219654e-01],
+		[0.0, 0.0, 0.0, 8.278823554829e-01, 0.000000000000e+00],
+		[0.0, 0.0, -0.3, 3.819826951375e-01, 0.000000000000e+00],
+		[-1.8, 0.5, -0.2, -2.586498530595e-02, 4.788581402189e-02],
+		[-2.0, 0.5, 0.0, -1.958341520548e-02, 5.731077550765e-02],
+		[-0.9, 0.3, 0.5, -2.998574469032e-02, -6.013091012656e-01],
+		[1.3, 0.5, 0.4, 7.449269372271e-03, -1.000702138427e-02],
+		[-0.2, -0.6, 1.0, 2.024453802846e-02, -1.501843866815e-01],
+		[-1.5, 1.3, -0.1, 5.289849637631e-04, 3.549218304121e-02]
+	]];
+
+	immutable double chi = PI/3.0;
+	foreach(load; 0..2) {
+		auto hp = test_huang_peters();
+		size_t load_idx = 0;
+		iterate_odds!((m, n, idx) { if(load == 1 && m == 1 && n == 2) load_idx = idx; })(hp.Mo, 0);
+		in_plane_test_state(hp, sin(chi), cos(chi), 1.0e-12, load_idx);
+		foreach(ref_pt; reference[load]) {
+			immutable v = in_plane_at(hp, ref_pt[0], ref_pt[1], ref_pt[2]);
+			assert(abs(v[0] - ref_pt[3]) < 1.0e-8);
+			assert(abs(v[1] - ref_pt[4]) < 1.0e-8);
+		}
+
+		// The rotor axis is an ordinary point: the velocity there is finite,
+		// not zero (the m = 1 terms), and continuous.
+		immutable on_axis = in_plane_at(hp, 0.0, 0.0, -0.2);
+		immutable beside = in_plane_at(hp, 1.0e-9, -1.0e-9, -0.2);
+		assert(isFinite(on_axis[0]) && isFinite(on_axis[1]));
+		assert(abs(on_axis[0]) > 0.1);
+		assert(abs(on_axis[0] - beside[0]) < 1.0e-7);
+		assert(abs(on_axis[1] - beside[1]) < 1.0e-7);
+
+		// A gradient field: d v_x/d y = d v_y/d x.
+		immutable double h = 1.0e-5;
+		immutable vxp = in_plane_at(hp, 0.4, 0.3 + h, -0.3);
+		immutable vxm = in_plane_at(hp, 0.4, 0.3 - h, -0.3);
+		immutable vyp = in_plane_at(hp, 0.4 + h, 0.3, -0.3);
+		immutable vym = in_plane_at(hp, 0.4 - h, 0.3, -0.3);
+		assert(abs((vxp[0] - vxm[0]) - (vyp[1] - vym[1]))/(2.0*h) < 1.0e-6);
+	}
+}
+
+unittest {
+	// Thrust loading in skewed flow: at the disk centre the in-plane induced
+	// velocity points downstream (-x) and is about v_z tan(chi/2), the
+	// skewed-vortex-cylinder result, which the truncated series overshoots by
+	// a few percent.
+	immutable double chi = PI/3.0;
+	auto hp = test_huang_peters();
+	in_plane_test_state(hp, sin(chi), cos(chi), 1.0e-12, 0);
+	immutable v = in_plane_at(hp, 0.0, 0.0, 0.0);
+	immutable Chunk zero = 0;
+	immutable Chunk v_z = inflow_at_impl(hp, zero, zero, zero);
+	assert(isClose(-v[0]/v_z[0], tan(0.5*chi), 0.08, 0.0));
+}
+
+unittest {
+	// With the in-plane velocities off (the default) nothing changes, and
+	// turning them on leaves the axial velocity as it was. They take the
+	// place of the contraction mapping, which is then ignored. Past a 90 deg
+	// skew the mirrored evaluation reverses the in-plane components and not
+	// the axial one.
+	immutable double chi = PI/3.0;
+	auto hp = test_huang_peters();
+	in_plane_test_state(hp, sin(chi), cos(chi), 1.0e-12, 0);
+	assert(!hp.in_plane_velocities);
+	assert(!hp.in_plane_enabled);
+
+	auto xyz = Vector!(4, Chunk)(0);
+	auto xyz_mirrored = Vector!(4, Chunk)(0);
+	foreach(i; 0..chunk_size) {
+		xyz[0][i] = -3.0 + 0.9*i;
+		xyz[1][i] = 0.4*i - 1.0;
+		xyz[2][i] = 0.5*i - 1.2;
+		xyz_mirrored[0][i] = xyz[0][i];
+		xyz_mirrored[1][i] = xyz[1][i];
+		xyz_mirrored[2][i] = -xyz[2][i];
+	}
+
+	immutable Chunk axial_off = hp.inflow_at(xyz);
+	hp.in_plane_velocities = true;
+	assert(hp.in_plane_enabled);
+	immutable Chunk axial_on = hp.inflow_at(xyz);
+	hp.contraction_mapping = true;
+	immutable Chunk axial_on_mapped = hp.inflow_at(xyz);
+	hp.contraction_mapping = false;
+	immutable Chunk[2] in_plane = hp.in_plane_inflow_at(xyz);
+
+	hp.up_flow = true;
+	immutable Chunk axial_up = hp.inflow_at(xyz_mirrored);
+	immutable Chunk[2] in_plane_up = hp.in_plane_inflow_at(xyz_mirrored);
+	hp.up_flow = false;
+
+	foreach(i; 0..chunk_size) {
+		assert(axial_on[i] == axial_off[i]);
+		assert(axial_on_mapped[i] == axial_off[i]);
+		assert(axial_up[i] == axial_off[i]);
+		assert(isFinite(in_plane[0][i]) && isFinite(in_plane[1][i]));
+		assert(in_plane_up[0][i] == -in_plane[0][i]);
+		assert(in_plane_up[1][i] == -in_plane[1][i]);
+	}
+	assert(in_plane[0][].map!(v => abs(v)).sum > 0);
+}
+
+unittest {
+	// A model with no in-plane field convects the wake as before.
+	auto inflow = new Inflow;
+	assert(!inflow.in_plane_enabled);
+	immutable Chunk[2] v = inflow.in_plane_inflow_at(Vector!(4, Chunk)(1));
+	foreach(i; 0..chunk_size) {
+		assert(v[0][i] == 0.0 && v[1][i] == 0.0);
+	}
 }
