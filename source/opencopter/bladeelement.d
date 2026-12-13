@@ -419,15 +419,20 @@ NearWakeSolveStatus solve_near_wake_circulation(BG, BS, RG, RIS)(auto ref BG bla
 	//    failing slow stations instead (see near_wake_slow_fraction): next
 	//    to the reverse-flow boundary, once their separated neighbours are
 	//    out. When only attached stations fail, the round instead restarts
-	//    them once from their polar offsets, with the decoupled set kept. A
-	//    solve that still fails is reported.
+	//    them once from their polar offsets, with the decoupled set kept.
+	//    A station can separate during the last round itself; further rounds
+	//    like the last go on while they find a station to decouple. A solve
+	//    that still fails is reported.
 	enum size_t num_coupled_starts = 2;
 	enum size_t num_decoupling_rounds = 8;
 	size_t total_iterations = 0;
 	double last_worst_residual = double.nan;
 	bool restarted_free = false;
 	size_t last_worst = 0;
-	foreach(stage; 0..num_coupled_starts + num_decoupling_rounds) {
+	enum size_t num_stages = num_coupled_starts + num_decoupling_rounds;
+	// Each round past num_stages decouples at least one station, so there are
+	// at most n of them.
+	for(size_t stage = 0; stage < num_stages + n; stage++) {
 		if(stage >= num_coupled_starts) {
 			// Decouple the separated stations that still fail, the worst
 			// first: those within a factor of four of the largest residual.
@@ -435,7 +440,8 @@ NearWakeSolveStatus solve_near_wake_circulation(BG, BS, RG, RIS)(auto ref BG bla
 			// The last round takes every separated station, failing or not:
 			// decoupling some can leave a neighbour without a solution, where
 			// the table's slope changes abruptly.
-			immutable bool last_round = stage + 1 == num_coupled_starts + num_decoupling_rounds;
+			immutable bool last_round = stage + 1 >= num_stages;
+			bool restarting = false;
 			// (The name is loose on the last round.)
 			bool separated_failing(size_t i) {
 				if(!active[i] || fixed[i]) return false;
@@ -471,15 +477,20 @@ NearWakeSolveStatus solve_near_wake_circulation(BG, BS, RG, RIS)(auto ref BG bla
 					foreach(i; 0..n) if(fixed[i]) any_fixed = true;
 					if(restarted_free || !any_fixed) break;
 					restarted_free = true;
+					restarting = true;
 					foreach(i; 0..n) if(active[i] && !fixed[i]) delta[i] = polar_offset[i];
 				}
 				foreach(i; 0..n) selected[i] = failing(i) && (last_round || abs(residual[i]) >= 0.25*worst_failing);
 			}
+			bool any_selected = false;
 			foreach(i; 0..n) {
 				if(!selected[i]) continue;
+				any_selected = true;
 				fixed[i] = true;
 				delta[i] = polar_offset[i];
 			}
+			// Past the last round, only a round with something new to try.
+			if(stage >= num_stages && !any_selected && !restarting) break;
 		}
 		// The decoupling rounds go on from where the last stage stopped.
 		if(stage == 1) delta[] = polar_offset[];
