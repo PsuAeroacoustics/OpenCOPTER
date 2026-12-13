@@ -1737,3 +1737,64 @@ unittest {
 	filament[$-1].gamma[$-2] = 2.0;
 	assert(test_relative_change(before, test_velocity_near(filament, x_last, 0, 0)) > 1.0e-3);
 }
+
+unittest {
+	// Inboard-trailer binning of a non-monotonic sheet: the circulation dips
+	// between the root and the peak, so a bin can hold opposite gradients
+	// that cancel in its net strength. Net circulation is exact for any
+	// trailer count; the signed first moment and the induced velocity of
+	// the lumped trailers converge to the resolved sheet's as trailers are
+	// added.
+	import std.math : abs, sin, PI, sqrt;
+	import std.stdio : stderr;
+	immutable double r_root = 0.22, r_peak = 0.85, dz = 0.05;
+	foreach(amplitude; [0.0, 0.6]) {
+	// amplitude 0: a monotonic rise to the peak, for reference.
+	double gamma_of(double rr) {
+		immutable double x = (rr - r_root)/(1.0 - r_root);
+		return x*(1.0 + amplitude*sin(3.0*PI*x));
+	}
+	enum size_t ne = 192;
+	auto r = new double[ne], g = new double[ne];
+	foreach(e; 0..ne) { r[e] = r_root + (1.0 - r_root)*(e + 0.5)/ne; g[e] = gamma_of(r[e]); }
+	size_t peak = 0;
+	foreach(e; 0..ne) if(r[e] <= r_peak && abs(g[e]) > abs(g[peak])) peak = e;
+
+	// The resolved inboard sheet: the piecewise-linear drops between the
+	// root and the peak, as inboard_trailer_releases sees them.
+	double[] sheet_r, sheet_g;
+	sheet_r ~= 0.5*(r_root + r[0]); sheet_g ~= 0.0 - g[0];
+	foreach(e; 1..peak + 1) { sheet_r ~= 0.5*(r[e - 1] + r[e]); sheet_g ~= g[e - 1] - g[e]; }
+	double moment(const double[] rs, const double[] gs) { double m = 0; foreach(i; 0..rs.length) m += gs[i]*rs[i]; return m; }
+	double w_at(const double[] rs, const double[] gs, double y) {
+		double w = 0;
+		foreach(i; 0..rs.length) w += gs[i]*(y - rs[i])/(2.0*PI*((y - rs[i])^^2 + dz*dz));
+		return w;
+	}
+	immutable double m_ref = moment(sheet_r, sheet_g);
+	double[] ys;
+	foreach(i; 0..161) ys ~= 0.2 + 0.8*i/160.0;
+	double w_scale = 0;
+	foreach(y; ys) w_scale = fmax(w_scale, abs(w_at(sheet_r, sheet_g, y)));
+
+	double[] moment_error, w_error;
+	foreach(n; [1UL, 2, 3, 4, 6, 8, 12, 16, 32]) {
+		auto rel = inboard_trailer_releases(r, g, peak, r_root, n);
+		double[] tr, tg;
+		foreach(t; rel) { tr ~= t.r; tg ~= t.gamma; }
+		double rms = 0;
+		foreach(y; ys) rms += (w_at(tr, tg, y) - w_at(sheet_r, sheet_g, y))^^2;
+		rms = sqrt(rms/ys.length)/w_scale;
+		moment_error ~= abs(moment(tr, tg) - m_ref)/abs(m_ref);
+		w_error ~= rms;
+		stderr.writefln("trailer binning, %s sheet: %2s trailers, first-moment error %.2e, induced-velocity RMS error %.3f of peak", amplitude > 0 ? "non-monotonic" : "monotonic", n, moment_error[$ - 1], rms);
+	}
+	// Net circulation alone cannot see the binning error; the first moment
+	// and the induced velocity do, and they fall as trailers are added.
+	// A monotonic bin keeps the first moment exactly (the centroid rule);
+	// with opposite gradients in a bin it is lost.
+	if(amplitude == 0) foreach(err; moment_error) assert(err < 1.0e-12);
+	else assert(moment_error[0] > 1.0e-2 && moment_error[$ - 1] < 1.0e-3);
+	assert(w_error[$ - 1] < 0.01*w_error[0]);
+	}
+}
