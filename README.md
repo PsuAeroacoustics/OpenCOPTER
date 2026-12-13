@@ -449,7 +449,7 @@ The ```flight_conditions``` field is an array of ```flight_condition``` objects 
 
 If multiple ```flight_condition```s are specified, oc_fly will simulate each one.
 
-Setting `results: {blade_load_history: true}` adds every blade's spanwise loads over the output revolutions to `results.mat`: `blade_load_dC_T` and `blade_load_dC_Db` (rotor &times; blade &times; step &times; element; the normal force and the in-plane force, positive against the rotation, per unit r/R, normalised by &rho;&pi;R<sup>2</sup>(&Omega;R)<sup>2</sup>), `blade_load_azimuth` (rotor &times; blade &times; step, radians) and `blade_load_r` (rotor &times; element). From them a script can form hub loads the rotor state does not carry, such as the in-plane H and Y forces or the flap-hinge moments.
+Setting `results: {blade_load_history: true}` adds every blade's spanwise loads over the output revolutions to `results.mat`: `blade_load_dC_T` and `blade_load_dC_Db` (rotor &times; blade &times; step &times; element; the normal force and the in-plane force, positive against the rotation, per unit r/R, normalised by &rho;&pi;R<sup>2</sup>(&Omega;R)<sup>2</sup>), `blade_load_azimuth` (rotor &times; blade &times; step, radians), `blade_load_r` (rotor &times; element), and the section velocities `blade_load_u_t` and `blade_load_u_p` (on &Omega;R, u<sub>p</sub> positive down through the disk) with the effective angle of attack the polar is read at, `blade_load_aoa_eff` (radians). From them a script can form hub loads the rotor state does not carry, such as the in-plane H and Y forces or the flap-hinge moments.
 
 ### HART-II Airloads and Noise
 

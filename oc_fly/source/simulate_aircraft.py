@@ -420,6 +420,9 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 		blade_load_dC_T = np.zeros((num_rotors, max(num_blades), blade_load_steps, elements))
 		blade_load_dC_Db = np.zeros((num_rotors, max(num_blades), blade_load_steps, elements))
 		blade_load_azimuth = np.zeros((num_rotors, max(num_blades), blade_load_steps))
+		blade_load_u_t = np.zeros((num_rotors, max(num_blades), blade_load_steps, elements))
+		blade_load_u_p = np.zeros((num_rotors, max(num_blades), blade_load_steps, elements))
+		blade_load_aoa_eff = np.zeros((num_rotors, max(num_blades), blade_load_steps, elements))
 	cos_pitch_array = np.zeros((num_rotors, max(num_blades), int(round(post_conv_revolutions*iter_per_rev)) + 1))
 	sin_pitch_array = np.zeros((num_rotors, max(num_blades), int(round(post_conv_revolutions*iter_per_rev)) + 1))
 	hhc_pitch_array = np.zeros((num_rotors, max(num_blades), int(round(post_conv_revolutions*iter_per_rev)) + 1))
@@ -1089,6 +1092,12 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 							fill_dC_Db(vehicle.ac_state.rotor_states[rotor_idx].blade_states[blade_idx], temp_buffer)
 							blade_load_dC_Db[rotor_idx, blade_idx, acoustic_iteration, :] = temp_buffer
 							blade_load_azimuth[rotor_idx, blade_idx, acoustic_iteration] = blade_azimuth
+							fill_u_td(vehicle.ac_state.rotor_states[rotor_idx].blade_states[blade_idx], temp_buffer)
+							blade_load_u_t[rotor_idx, blade_idx, acoustic_iteration, :] = temp_buffer
+							fill_u_pd(vehicle.ac_state.rotor_states[rotor_idx].blade_states[blade_idx], temp_buffer)
+							blade_load_u_p[rotor_idx, blade_idx, acoustic_iteration, :] = temp_buffer
+							fill_aoa_effd(vehicle.ac_state.rotor_states[rotor_idx].blade_states[blade_idx], temp_buffer)
+							blade_load_aoa_eff[rotor_idx, blade_idx, acoustic_iteration, :] = temp_buffer
 						#blade_twist_array[rotor_idx, blade_idx, acoustic_iteration] = vehicle.input_state.rotor_inputs[rotor_idx].blade_pitches[blade_idx]
 
 						#if (blade_azimuth < (0.5*math.pi + 0.75*(math.pi/180.0))) and (blade_azimuth > (0.5*math.pi - 0.75*(math.pi/180.0))):
@@ -1541,6 +1550,11 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 		result_dictionary["blade_load_dC_T"] = blade_load_dC_T
 		result_dictionary["blade_load_dC_Db"] = blade_load_dC_Db
 		result_dictionary["blade_load_azimuth"] = blade_load_azimuth
+		# The section velocities, on Omega R (u_p positive down through the
+		# disk), and the effective angle of attack the polar is read at, rad.
+		result_dictionary["blade_load_u_t"] = blade_load_u_t
+		result_dictionary["blade_load_u_p"] = blade_load_u_p
+		result_dictionary["blade_load_aoa_eff"] = blade_load_aoa_eff
 		result_dictionary["blade_load_r"] = np.asarray([np.asarray(get_r(vehicle.aircraft.rotors[rotor_idx].blades[0]), dtype=float)[:elements] for rotor_idx in range(num_rotors)])
 
 	namelists = []
