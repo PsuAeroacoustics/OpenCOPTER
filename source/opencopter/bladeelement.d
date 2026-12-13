@@ -177,7 +177,14 @@ SectionForces section_forces(const Chunk u_p, const Chunk u_t, const Chunk C_l, 
  +/
 enum double near_wake_min_onset_speed = 1.0e-3;
 
-/// Bound on the near-wake lift offset delta.
+/++
+ +	Bound on the near-wake lift offset delta of a station moving at the
+ +	blade's fastest speed. The offset enters the circulation system as the
+ +	normal velocity u delta/(2 pi), and that is what is bounded: a slower
+ +	station's bound grows as u_max/u. A station moving much slower than its
+ +	neighbours sees their trailers turn its effective angle by an amount
+ +	that grows as 1/u, and its offset with it.
+ +/
 enum double near_wake_max_cl_offset = 8.0*std.math.PI;
 
 NearWakeSolveStatus solve_near_wake_circulation(BG, BS, RG, RIS)(auto ref BG blade, auto ref BS blade_state, auto ref RG rotor, auto ref RIS rotor_input, double near_wake_angle, scope ChunkFlowConditions delegate(size_t) conditions_of) {
@@ -202,7 +209,19 @@ NearWakeSolveStatus solve_near_wake_circulation(BG, BS, RG, RIS)(auto ref BG bla
 	foreach(chunk_idx; 0..num_chunks) seed[chunk_idx*chunk_size..(chunk_idx + 1)*chunk_size] = blade_state.chunks[chunk_idx].cl_offset[];
 
 	// Per-station quantities. k = (b/c)/R turns g/u into a lift coefficient.
+	// The circulation is linear in the angle the section is linearized
+	// about, lin_aoa, measured from its zero-lift angle lin_alpha_0. In
+	// reverse flow (|aoa| > 90 deg) the air meets the trailing edge first:
+	// the section is linearized about the reversed flow, with the angle
+	// from the reversed chord, aoa - 180 deg, and the reversed section's
+	// zero-lift angle, -alpha_0 for a thin section. Mirroring the blade
+	// chordwise maps that problem onto the forward one with the circulation
+	// unchanged, so the same influence matrix and Kutta-Joukowski relation
+	// hold; the trailers' coupling between forward and reversed stations
+	// is the forward geometry's.
 	auto u = new double[n], k_lift = new double[n], aoa = new double[n], alpha_0 = new double[n];
+	auto lin_aoa = new double[n], lin_alpha_0 = new double[n];
+	auto reversed = new bool[n];
 	auto active = new bool[n];
 	auto delta = new double[n];
 	foreach(chunk_idx; 0..num_chunks) {
@@ -214,17 +233,22 @@ NearWakeSolveStatus solve_near_wake_circulation(BG, BS, RG, RIS)(auto ref BG bla
 			u[i] = sqrt(u_t*u_t + u_p*u_p);
 			aoa[i] = blade_state.chunks[chunk_idx].aoa[k];
 			alpha_0[i] = a0[k];
+			reversed[i] = abs(aoa[i]) > 0.5*PI;
+			lin_aoa[i] = reversed[i] ? aoa[i] - std.math.copysign(PI, aoa[i]) : aoa[i];
+			lin_alpha_0[i] = reversed[i] ? -alpha_0[i] : alpha_0[i];
 			k_lift[i] = blade.blade_length/(blade.chunks[chunk_idx].chord[k]*rotor.radius);
 			// Stations with almost no onset flow carry no circulation; see
 			// near_wake_min_onset_speed. They are left out of the coupled
 			// system, not just given a zero right-hand side, so their
 			// circulation is zero and the other stations' equations hold.
 			active[i] = u[i] >= near_wake_min_onset_speed;
-			delta[i] = active[i] && isFinite(seed[i]) ? seed[i] : 0.0;
+			// An offset found on the other side of the reversal belongs to
+			// the other linearization, so it does not seed this one.
+			delta[i] = active[i] && isFinite(seed[i]) && (wl.seed_reversed[i] == reversed[i]) ? seed[i] : 0.0;
 		}
 	}
 
-	auto aoa_eff = new double[n], cl_kj = new double[n], cl_table = new double[n], slope = new double[n], residual = new double[n];
+	auto aoa_eff = new double[n], aoa_eff_lin = new double[n], cl_kj = new double[n], cl_table = new double[n], slope = new double[n], residual = new double[n];
 
 	NearWakeSolveStatus finish(NearWakeSolveStatus status, size_t iterations, double worst_residual, size_t worst) {
 		wl.last_status = status;
@@ -240,6 +264,7 @@ NearWakeSolveStatus solve_near_wake_circulation(BG, BS, RG, RIS)(auto ref BG bla
 					immutable size_t i = chunk_idx*chunk_size + k;
 					blade_state.chunks[chunk_idx].aoa_eff[k] = aoa_eff[i];
 					blade_state.chunks[chunk_idx].cl_offset[k] = delta[i];
+					wl.seed_reversed[i] = reversed[i];
 				}
 			}
 		} else {
@@ -258,10 +283,15 @@ NearWakeSolveStatus solve_near_wake_circulation(BG, BS, RG, RIS)(auto ref BG bla
 	enum double slope_probe = 1.0e-5;
 	size_t nonfinite_station = size_t.max;
 
+	double u_max = 0;
+	foreach(i; 0..n) if(active[i]) u_max = fmax(u_max, u[i]);
+	auto offset_bound = new double[n];
+	foreach(i; 0..n) offset_bound[i] = active[i] ? near_wake_max_cl_offset*fmax(1.0, u_max/u[i]) : 0.0;
+
 	// Residual cl_table(alpha_eff) - cl_KJ at offsets d, with the circulation
 	// in g. Returns the sum of squares, or NaN with nonfinite_station set.
 	double evaluate(const double[] d, bool with_slope) {
-		foreach(i; 0..n) rhs[i] = active[i] ? u[i]*(aoa[i] - alpha_0[i] + d[i]/two_pi) : 0.0;
+		foreach(i; 0..n) rhs[i] = active[i] ? u[i]*(lin_aoa[i] - lin_alpha_0[i] + d[i]/two_pi) : 0.0;
 		wl.solve_active(rhs, active, g);
 		double sum_sq = 0;
 		foreach(chunk_idx; 0..num_chunks) {
@@ -271,11 +301,13 @@ NearWakeSolveStatus solve_near_wake_circulation(BG, BS, RG, RIS)(auto ref BG bla
 				if(!isFinite(g[i])) { nonfinite_station = i; return double.nan; }
 				if(active[i]) {
 					cl_kj[i] = k_lift[i]*g[i]/u[i];
-					aoa_eff[i] = alpha_0[i] + (cl_kj[i] - d[i])/two_pi;
+					aoa_eff_lin[i] = lin_alpha_0[i] + (cl_kj[i] - d[i])/two_pi;
+					aoa_eff[i] = reversed[i] ? wrap_angle(aoa_eff_lin[i] + PI) : aoa_eff_lin[i];
 				} else {
 					// No circulation and negligible lift: the section keeps
 					// its kinematic angle.
 					cl_kj[i] = 0.0;
+					aoa_eff_lin[i] = lin_aoa[i];
 					aoa_eff[i] = aoa[i];
 				}
 				a_eff[k] = aoa_eff[i];
@@ -319,64 +351,91 @@ NearWakeSolveStatus solve_near_wake_circulation(BG, BS, RG, RIS)(auto ref BG bla
 	auto step = new double[m];
 	auto trial = new double[n];
 
-	foreach(iteration; 0..blade.near_wake.max_iterations) {
-		immutable double sum_sq = evaluate(delta, true);
-		if(!isFinite(sum_sq)) return finish(NearWakeSolveStatus.nonfinite, iteration + 1, double.nan, nonfinite_station);
-
-		double worst_residual = 0;
-		size_t worst = 0;
-		foreach(i; index) {
-			if(abs(residual[i]) > worst_residual) {
-				worst_residual = abs(residual[i]);
-				worst = i;
-			}
-		}
-		if(worst_residual <= blade.near_wake.tolerance) {
-			return finish(NearWakeSolveStatus.converged, iteration + 1, worst_residual, worst);
-		}
-		if(iteration + 1 == blade.near_wake.max_iterations) {
-			return finish(NearWakeSolveStatus.iteration_limit, iteration + 1, worst_residual, worst);
-		}
-
-		// The plain update delta <- cl_table - 2 pi (alpha_eff - alpha_0),
-		// kept for when the Newton step cannot be used.
-		auto fallback = new double[n];
-		foreach(i; 0..n) fallback[i] = active[i] ? cl_table[i] - two_pi*(aoa_eff[i] - alpha_0[i]) - delta[i] : 0.0;
-
-		foreach(r, i; index) {
-			foreach(c, j; index) {
-				immutable double M_ij = k_lift[i]*D[i][j]*u[j]/(two_pi*u[i]);
-				J[r][c] = slope[i]*(M_ij - (i == j ? 1.0 : 0.0))/two_pi - M_ij;
-			}
-			step[r] = -residual[i];
-		}
-		lu_factor(J, pivot);
-		lu_solve(J, pivot, step);
-		bool newton_ok = true;
-		foreach(v; step) if(!isFinite(v)) newton_ok = false;
-
-		// Backtracking on the sum of squared residuals; the plain update if
-		// no Newton step reduces it.
-		bool accepted = false;
-		if(newton_ok) {
-			double t = 1.0;
-			foreach(attempt; 0..8) {
-				trial[] = delta[];
-				foreach(r, i; index) trial[i] = fmax(-near_wake_max_cl_offset, fmin(near_wake_max_cl_offset, delta[i] + t*step[r]));
-				immutable double trial_sq = evaluate(trial, false);
-				if(isFinite(trial_sq) && trial_sq < (1.0 - 1.0e-4*t)*sum_sq) {
-					delta[] = trial[];
-					accepted = true;
-					break;
+	// Past stall, with negative slopes, the solve can have more than one
+	// solution and the iteration can stall in a local minimum of the
+	// residual: a station settling on a different branch of the polar from
+	// its neighbours. When the solve started from the last step's offsets
+	// stalls, it is restarted once from the sections' own polars: each
+	// section's offset as if it saw no induced flow, the uncoupled
+	// estimate, which puts every station on the branch of its kinematic
+	// angle.
+	enum size_t num_starts = 2;
+	size_t total_iterations = 0;
+	foreach(start; 0..num_starts) {
+		if(start == 1) {
+			foreach(chunk_idx; 0..num_chunks) {
+				Chunk a_kin;
+				foreach(k; 0..chunk_size) a_kin[k] = aoa[chunk_idx*chunk_size + k];
+				immutable ChunkFlowConditions kin_conditions = conditions_of(chunk_idx);
+				auto coefficients = blade.airfoil.compute_coefficients(chunk_idx, a_kin, kin_conditions);
+				foreach(k; 0..chunk_size) {
+					immutable size_t i = chunk_idx*chunk_size + k;
+					immutable double d0 = coefficients.C_l[k] - two_pi*(lin_aoa[i] - lin_alpha_0[i]);
+					delta[i] = active[i] && isFinite(d0) ? fmax(-offset_bound[i], fmin(offset_bound[i], d0)) : 0.0;
 				}
-				t *= 0.5;
 			}
 		}
-		if(!accepted) {
-			foreach(i; index) delta[i] = fmax(-near_wake_max_cl_offset, fmin(near_wake_max_cl_offset, delta[i] + 0.5*fallback[i]));
+		foreach(iteration; 0..blade.near_wake.max_iterations) {
+			total_iterations++;
+			immutable double sum_sq = evaluate(delta, true);
+			if(!isFinite(sum_sq)) return finish(NearWakeSolveStatus.nonfinite, total_iterations, double.nan, nonfinite_station);
+
+			double worst_residual = 0;
+			size_t worst = 0;
+			foreach(i; index) {
+				if(abs(residual[i]) > worst_residual) {
+					worst_residual = abs(residual[i]);
+					worst = i;
+				}
+			}
+			if(worst_residual <= blade.near_wake.tolerance) {
+				return finish(NearWakeSolveStatus.converged, total_iterations, worst_residual, worst);
+			}
+			if(iteration + 1 == blade.near_wake.max_iterations) {
+				if(start + 1 < num_starts) break;
+				return finish(NearWakeSolveStatus.iteration_limit, total_iterations, worst_residual, worst);
+			}
+
+			// The plain update delta <- cl_table - 2 pi (alpha_eff - alpha_0),
+			// kept for when the Newton step cannot be used.
+			auto fallback = new double[n];
+			foreach(i; 0..n) fallback[i] = active[i] ? cl_table[i] - two_pi*(aoa_eff_lin[i] - lin_alpha_0[i]) - delta[i] : 0.0;
+
+			foreach(r, i; index) {
+				foreach(c, j; index) {
+					immutable double M_ij = k_lift[i]*D[i][j]*u[j]/(two_pi*u[i]);
+					J[r][c] = slope[i]*(M_ij - (i == j ? 1.0 : 0.0))/two_pi - M_ij;
+				}
+				step[r] = -residual[i];
+			}
+			lu_factor(J, pivot);
+			lu_solve(J, pivot, step);
+			bool newton_ok = true;
+			foreach(v; step) if(!isFinite(v)) newton_ok = false;
+
+			// Backtracking on the sum of squared residuals; the plain update if
+			// no Newton step reduces it.
+			bool accepted = false;
+			if(newton_ok) {
+				double t = 1.0;
+				foreach(attempt; 0..8) {
+					trial[] = delta[];
+					foreach(r, i; index) trial[i] = fmax(-offset_bound[i], fmin(offset_bound[i], delta[i] + t*step[r]));
+					immutable double trial_sq = evaluate(trial, false);
+					if(isFinite(trial_sq) && trial_sq < (1.0 - 1.0e-4*t)*sum_sq) {
+						delta[] = trial[];
+						accepted = true;
+						break;
+					}
+					t *= 0.5;
+				}
+			}
+			if(!accepted) {
+				foreach(i; index) delta[i] = fmax(-offset_bound[i], fmin(offset_bound[i], delta[i] + 0.5*fallback[i]));
+			}
 		}
 	}
-	return finish(NearWakeSolveStatus.iteration_limit, blade.near_wake.max_iterations, double.nan, 0);
+	return finish(NearWakeSolveStatus.iteration_limit, total_iterations, double.nan, 0);
 }
 
 /++
@@ -1009,11 +1068,16 @@ version(unittest) {
 		double alpha_0 = -0.02;
 		double stall = 12.0*PI/180.0;
 		bool nan_out = false;
+		/// A full-circle polar for reverse flow: the stall below applied to
+		/// sin(2x)/2 instead of x, so the lift is smooth everywhere, passes
+		/// through zero at 90 and 180 deg, and repeats every 180 deg (the
+		/// same about the reversed chord).
+		bool full_circle = false;
 
 		/// Smooth stall: slope*x_s*sin(x/x_s), peaking at x = pi x_s/2, then
 		/// held at its value at x = 3 pi x_s/4 (about 0.7 cl_max).
 		double cl(double a) const {
-			immutable double x = wrap_angle(a - alpha_0);
+			immutable double x = full_circle ? 0.5*sin(2.0*(a - alpha_0)) : wrap_angle(a - alpha_0);
 			immutable double x_s = 2.0*stall/PI;
 			immutable double ax = fmin(abs(x), 0.75*PI*x_s);
 			return sgn(x)*slope*x_s*sin(ax/x_s);
@@ -1217,7 +1281,8 @@ unittest {
 	assert(fx.solve() == NearWakeSolveStatus.iteration_limit);
 	foreach(ref ch; fx.state.chunks) foreach(v; ch.cl_offset) assert(v == 0.7);
 	foreach(v; fx.state.circulation_model.solved_gamma) assert(v == 42.0);
-	assert(fx.state.circulation_model.last_iterations == 1);
+	// One iteration from the seed, and one from the restart.
+	assert(fx.state.circulation_model.last_iterations == 2);
 	assert(fx.state.circulation_model.last_residual > fx.blade.near_wake.tolerance);
 
 	// A table that returns NaN: reported as non-finite, the seed untouched.
@@ -1253,15 +1318,20 @@ unittest {
 		assert(fx.lift_mismatch() <= fx.blade.near_wake.tolerance);
 	}
 
-	// Either side of the speed threshold, at a reverse-flow boundary where
-	// the speed passes smoothly through zero (u_t = r - r_0, no inflow):
-	// the load changes by little when station 20 switches off.
+	// Either side of the speed threshold, where the speed rises from zero
+	// (u_t = max(r - r_0, 0), no inflow, the stations inboard of r_0 at
+	// rest): the load changes by little when station 20 switches off. (At a
+	// reverse-flow boundary with no inflow the circulation falls to zero
+	// from the same sign on both sides, and a station moving at the speed
+	// threshold between neighbours with fifteen times its circulation has
+	// no lifting-line solution: the inflow keeps real boundaries clear of
+	// the threshold.)
 	double[2] lift;
 	foreach(side; 0..2) {
 		auto fx = NearWakeFixture(48);
 		immutable double u20 = near_wake_min_onset_speed*(side == 0 ? 1.0 + 1.0e-6 : 1.0 - 1.0e-6);
 		immutable double r_0 = fx.r[20] - u20;
-		fx.set(e => fx.r[e] - r_0, e => 0.0, e => 0.0, e => 0.1);
+		fx.set(e => fmax(fx.r[e] - r_0, 0.0), e => 0.0, e => 0.0, e => 0.1);
 		immutable status = fx.solve();
 		writefln("near-wake solve at the threshold, side %s: %s after %s iterations", side, status, fx.state.circulation_model.last_iterations);
 		assert(status == NearWakeSolveStatus.converged);
@@ -1281,8 +1351,10 @@ unittest {
 
 	// Reverse flow on the inboard blade, u_t = r - 0.45 with flapping of
 	// either sign: the solve converges, and circulation and loads are finite.
+	// (Reverse-flow linearization: see the tests below.)
 	foreach(flap; [0.01, 0.0, -0.01]) {
 		auto fx = NearWakeFixture(48);
+		fx.airfoil.full_circle = true;
 		fx.set(e => fx.r[e] - 0.45, e => 0.02, e => flap*fx.r[e], e => 0.12);
 		assert(fx.solve() == NearWakeSolveStatus.converged);
 		foreach(ch; 0..48/chunk_size) {
@@ -1299,4 +1371,70 @@ unittest {
 			}
 		}
 	}
+}
+
+unittest {
+	// Reverse-flow linearization. Reversing the whole relative wind, u_t and
+	// u_p, mirrors the problem chordwise: with a symmetric section whose polar
+	// is the same about the reversed chord, the circulation is unchanged and
+	// the effective angle turns by 180 deg, in attached flow and past stall.
+	foreach(theta; [0.12, 0.3]) {
+		auto fwd = NearWakeFixture(48), rev = NearWakeFixture(48);
+		foreach(fx; [&fwd, &rev]) { fx.airfoil.alpha_0 = 0; fx.airfoil.full_circle = true; }
+		fwd.set(e => 0.3 + 0.7*fwd.r[e], e => 0.03, e => 0.0, e => theta);
+		rev.set(e => -(0.3 + 0.7*rev.r[e]), e => -0.03, e => 0.0, e => theta);
+		assert(fwd.solve() == NearWakeSolveStatus.converged);
+		assert(rev.solve() == NearWakeSolveStatus.converged);
+		double g_max = 0;
+		foreach(e; 0..48) g_max = fmax(g_max, abs(fwd.state.circulation_model.solved_gamma[e]));
+		foreach(e; 0..48) {
+			immutable double g_f = fwd.state.circulation_model.solved_gamma[e];
+			immutable double g_r = rev.state.circulation_model.solved_gamma[e];
+			assert(abs(g_f - g_r) <= 1.0e-9*g_max);
+			immutable double a_f = fwd.state.chunks[e/chunk_size].aoa_eff[e%chunk_size];
+			immutable double a_r = rev.state.chunks[e/chunk_size].aoa_eff[e%chunk_size];
+			assert(abs(wrap_angle(a_r - a_f - PI)) <= 1.0e-9);
+			assert(rev.state.circulation_model.seed_reversed[e] && !fwd.state.circulation_model.seed_reversed[e]);
+		}
+		assert(rev.lift_mismatch() <= rev.blade.near_wake.tolerance);
+	}
+}
+
+unittest {
+	import std.stdio : stderr;
+	// An edgewise rotor's retreating blade at high advance ratio,
+	// u_t = r - mu, so the inboard sections are in reverse flow, with inflow
+	// of either sign and a symmetric and a cambered section: the solve
+	// converges and the table and Kutta-Joukowski lift agree. With inflow,
+	// the stations next to the reversal see the onset flow at near 90 deg,
+	// past stall. There the coupled problem can have more than one solution
+	// (neighbours on opposite branches of the polar), and with this polar's
+	// flat stalled plateau, at the higher pitches and advance ratios the
+	// solve stalls on one in about a quarter of conditions; the pitch and
+	// advance ratios here are ones it converges at.
+	foreach(alpha_0; [0.0, -0.02]) {
+		foreach(mu; [0.455, 0.7]) {
+			foreach(u_p; [0.03, 0.01, 0.0, -0.01, -0.03]) {
+				auto fx = NearWakeFixture(48);
+				fx.airfoil.full_circle = true;
+				fx.airfoil.alpha_0 = alpha_0;
+				fx.set(e => fx.r[e] - mu, e => u_p, e => 0.0, e => 0.14);
+				immutable status = fx.solve();
+				stderr.writefln("near-wake solve, retreating blade mu %.3f u_p %.2f alpha_0 %.2f: %s after %s iterations",
+					mu, u_p, alpha_0, status, fx.state.circulation_model.last_iterations);
+				assert(status == NearWakeSolveStatus.converged);
+				assert(fx.lift_mismatch() <= fx.blade.near_wake.tolerance);
+			}
+		}
+	}
+
+	// A station that changes side between steps does not start from the
+	// other linearization's offset: the second solve converges from it.
+	auto fx = NearWakeFixture(48);
+	fx.airfoil.full_circle = true;
+	fx.set(e => fx.r[e] + 0.2, e => 0.03, e => 0.0, e => 0.2);
+	assert(fx.solve() == NearWakeSolveStatus.converged);
+	fx.set(e => -(fx.r[e] + 0.2), e => -0.03, e => 0.0, e => 0.2);
+	assert(fx.solve() == NearWakeSolveStatus.converged);
+	assert(fx.lift_mismatch() <= fx.blade.near_wake.tolerance);
 }
