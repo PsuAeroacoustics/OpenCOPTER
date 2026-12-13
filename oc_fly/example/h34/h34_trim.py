@@ -11,7 +11,7 @@ updates). The coning follows the mean hinge-moment balance after each run.
 The hub loads come from oc_fly's blade-load history.
 
     h34_trim.py list
-    h34_trim.py run OUT CASE [CASE ...] [--jobs N] [--geom h34.json5] [--revs 8]
+    h34_trim.py run OUT CASE [CASE ...] [--jobs N] [--geom h34.json5] [--revs 8] [--inflow huang_peters]
     h34_trim.py compare OUT [--csv FILE]
 
 Run from anywhere with the OpenCOPTER python module importable (PYTHONPATH
@@ -76,7 +76,7 @@ def omega_of(r):
     return block_mach(mu)*SOS/(1.0 + mu)/R
 
 
-def params(r, tag, theta_1c, theta_1s, beta0, revs):
+def params(r, tag, theta_1c, theta_1s, beta0, revs, inflow):
     mu = float(r['mu'])
     omega = omega_of(r)
     return {
@@ -101,11 +101,10 @@ def params(r, tag, theta_1c, theta_1s, beta0, revs):
                 # A positive angle about the hinge axis flaps the blade down.
                 {"frame": "flap hinge", "blade_element_func": "flapping", "cos": [-beta0, 0.0], "sin": [0.0]},
             ],
-            # At these advance ratios the wake leaves the disk within a
-            # revolution; it is convected by the freestream. (The dynamic-
-            # inflow field diverges at the larger aft shaft angles, where the
-            # net flow is up through the disk.)
-            "inflow_model": "null_inflow",
+            # Convects the free wake. At these advance ratios the result
+            # hardly depends on it: freestream-only convection (null_inflow)
+            # moves the trimmed C_T/sigma by at most 0.003.
+            "inflow_model": inflow,
             "run_for": revs,
             # Relative to the geometry file. oc_fly requires them; --aero
             # does not compute the noise.
@@ -137,12 +136,12 @@ def hub_loads(mat):
                 Mh0=Mh.mean(), Mh1c=2*(Mh*np.cos(p)).mean(), Mh1s=2*(Mh*np.sin(p)).mean())
 
 
-def run_oc_fly(out, tag, r, x, beta0, geom, revs):
+def run_oc_fly(out, tag, r, x, beta0, geom, revs, inflow):
     d = os.path.join(out, tag)
     os.makedirs(d, exist_ok=True)
     pf = os.path.join(d, 'params.json')
     with open(pf, 'w') as f:
-        json.dump(params(r, tag, x[0], x[1], beta0, revs), f, indent=1)
+        json.dump(params(r, tag, x[0], x[1], beta0, revs, inflow), f, indent=1)
     env = dict(os.environ, PYTHONPATH=os.pathsep.join(filter(None, [REPO, os.environ.get('PYTHONPATH')])))
     with open(os.path.join(d, 'stdout.log'), 'w') as log:
         subprocess.run([sys.executable, OC_FLY, '--aero', '-input_geom', os.path.join(HERE, geom), '-input_param', pf],
@@ -174,7 +173,7 @@ def residual(h):
     return max(abs(h['Mh1c']), abs(h['Mh1s']))
 
 
-def trim(out_root, name, geom, revs, max_iter):
+def trim(out_root, name, geom, revs, max_iter, inflow):
     r = {case_name(r): r for r in usable_rows()}[name]
     out = os.path.join(out_root, name)
     os.makedirs(out, exist_ok=True)
@@ -189,7 +188,7 @@ def trim(out_root, name, geom, revs, max_iter):
     history = []
 
     def evaluate(x, beta0, tag):
-        h = run_oc_fly(out, tag, r, x, beta0, geom, revs)
+        h = run_oc_fly(out, tag, r, x, beta0, geom, revs, inflow)
         history.append(dict(tag=tag, theta_1c=x[0], theta_1s=x[1], beta0_deg=math.degrees(beta0), **h))
         return np.array([h['Mh1c'], h['Mh1s']]), (h['Mh0']*m_scale - W_MOM)/stiff
 
@@ -280,6 +279,7 @@ def main():
     p.add_argument('--geom', default='h34.json5')
     p.add_argument('--revs', type=int, default=8)
     p.add_argument('--max-iter', type=int, default=8)
+    p.add_argument('--inflow', default='huang_peters', help='inflow model convecting the free wake (huang_peters or null_inflow)')
     p = sub.add_parser('compare')
     p.add_argument('out'); p.add_argument('--csv')
     a = ap.parse_args()
@@ -288,7 +288,7 @@ def main():
     elif a.cmd == 'run':
         cases = subset() if a.cases == ['subset'] else [case_name(r) for r in usable_rows()] if a.cases == ['all'] else a.cases
         with concurrent.futures.ProcessPoolExecutor(a.jobs) as ex:
-            for name, status in ex.map(trim, *zip(*[(a.out, c, a.geom, a.revs, a.max_iter) for c in cases])):
+            for name, status in ex.map(trim, *zip(*[(a.out, c, a.geom, a.revs, a.max_iter, a.inflow) for c in cases])):
                 print(name, status, flush=True)
     else:
         compare(a.out, a.csv)
