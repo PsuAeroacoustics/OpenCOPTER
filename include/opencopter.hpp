@@ -1221,6 +1221,8 @@ Mat3 mat3_identity();
 Mat4 mat4_identity();
 std::vector<double> generate_radius_points(size_t n_sections, double root_cutout);
 
+/// Advance one step. Throws std::runtime_error when the step fails (see
+/// oc_simulation_step); the wake and inflow are then not updated.
 void simulation_step(const AircraftState& ac_state, const Aircraft& aircraft,
                      const AircraftInputState& ac_input_state,
                      const WakeHistory& wake_history,

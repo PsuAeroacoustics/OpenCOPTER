@@ -488,10 +488,20 @@ void oc_wing_set_vortex_geometry(OC_WingLiftSurf* lift_surf, OC_WingGeometry* wi
 //  Simulation API
 // ========================================================================
 
-void oc_simulation_step(OC_AircraftState* ac_state, OC_Aircraft* aircraft,
-                        OC_AircraftInputState* ac_input_state, OC_WakeHistory* wake_history,
-                        const OC_Atmosphere* atmo, size_t iteration, double dt,
-                        int track_bwi_events, int converged);
+/*
+ * Advance the simulation one step. Returns 0 on success, -1 for a null
+ * argument, and 1 when the step failed, for instance a near-wake circulation
+ * solve that did not converge or produced a non-finite value;
+ * oc_simulation_last_error() then describes it (rotor, blade, step, worst
+ * station, residual, iterations). A failed step has not updated the wake
+ * history or the inflow, and its blade and rotor loads must not be used.
+ */
+int oc_simulation_step(OC_AircraftState* ac_state, OC_Aircraft* aircraft,
+                       OC_AircraftInputState* ac_input_state, OC_WakeHistory* wake_history,
+                       const OC_Atmosphere* atmo, size_t iteration, double dt,
+                       int track_bwi_events, int converged);
+/* Description of the last oc_simulation_step failure on this thread; "" after a success. */
+const char* oc_simulation_last_error(void);
 void oc_basic_aircraft_rotor_dynamics(OC_AircraftInputState* input, double dt);
 double oc_basic_single_rotor_dynamics(OC_RotorInputState* input, double dt);
 

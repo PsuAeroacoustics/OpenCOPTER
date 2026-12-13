@@ -139,9 +139,10 @@ void simulation_step(const AircraftState& ac_state, const Aircraft& aircraft,
                      bool track_bwi_events, bool converged) {
     OC_Atmosphere oca{atmo.density, atmo.dynamic_viscosity,
                       atmo.kinematic_viscosity, atmo.speed_of_sound};
-    oc_simulation_step(ast(ac_state), ap(aircraft), ais(ac_input_state), wh(wake_history),
-                       &oca, iteration, dt,
-                       track_bwi_events ? 1 : 0, converged ? 1 : 0);
+    const int rc = oc_simulation_step(ast(ac_state), ap(aircraft), ais(ac_input_state), wh(wake_history),
+                                      &oca, iteration, dt,
+                                      track_bwi_events ? 1 : 0, converged ? 1 : 0);
+    if (rc != 0) throw std::runtime_error(oc_simulation_last_error());
 }
 
 void basic_aircraft_rotor_dynamics(AircraftInputState& input, double dt) {

@@ -90,6 +90,20 @@ struct WeissingerL(ArrayContainer AC) {
 	size_t last_iterations = 0;
 	/// Scratch for the near_wake solve.
 	double[] scratch_rhs, scratch_g;
+	/// Outcome of the last near_wake solve, and its worst station (element index).
+	NearWakeSolveStatus last_status = NearWakeSolveStatus.converged;
+	/// ditto
+	size_t last_worst_station = 0;
+
+	/// The influence matrix itself, for solves with inactive elements.
+	private double[][] influence_dense;
+	/// LU factors of the active-element submatrix last used by solve_active.
+	private bool[] active_mask;
+	private size_t[] active_index;
+	private double[][] active_lu;
+	private size_t[] active_pivot;
+	private bool[] active_inverse_mask;
+	private double[][] active_inverse_dense;
 
 	/// The model the matrix was built for.
 	BoundCirculationModel model;
@@ -128,6 +142,82 @@ struct WeissingerL(ArrayContainer AC) {
 				build(blade, _model, angle);
 			}
 		}
+	}
+
+	/++
+	 +	Solve A g = rhs with g held at zero at the inactive elements: the
+	 +	equations and unknowns of the active elements only, so the active
+	 +	equations hold exactly with the inactive circulation zero. With every
+	 +	element active this is solve(). The factorization of the reduced
+	 +	matrix is kept until the active set or the matrix changes.
+	 +/
+	void solve_active(const double[] rhs, const bool[] active, double[] result) {
+		assert(rhs.length == elements && active.length == elements && result.length == elements);
+		immutable size_t num_active = count_active(active);
+		if(num_active == elements) {
+			solve(rhs, result);
+			return;
+		}
+		result[] = 0;
+		if(num_active == 0) return;
+		factor_active(active);
+		auto x = new double[num_active];
+		foreach(row; 0..num_active) x[row] = rhs[active_index[row]];
+		lu_solve(active_lu, active_pivot, x);
+		foreach(row; 0..num_active) result[active_index[row]] = x[row];
+	}
+
+	/++
+	 +	The inverse of the active-element system, d g_i/d rhs_j for
+	 +	solve_active with the same active set, row-major; zero in the rows
+	 +	and columns of inactive elements. Kept until the active set changes.
+	 +/
+	const(double[][]) active_inverse(const bool[] active) {
+		assert(active.length == elements);
+		immutable size_t num_active = count_active(active);
+		if(num_active == elements) return influence_inv_dense;
+		if(active_inverse_dense.length != 0 && active_inverse_mask == active) return active_inverse_dense;
+		active_inverse_mask = active.dup;
+		active_inverse_dense = new double[][](elements, elements);
+		foreach(ref row; active_inverse_dense) row[] = 0;
+		if(num_active == 0) return active_inverse_dense;
+		factor_active(active);
+		auto e = new double[num_active];
+		foreach(col; 0..num_active) {
+			e[] = 0;
+			e[col] = 1;
+			lu_solve(active_lu, active_pivot, e);
+			foreach(row; 0..num_active) active_inverse_dense[active_index[row]][active_index[col]] = e[row];
+		}
+		return active_inverse_dense;
+	}
+
+	/// The influence matrix A, row-major.
+	const(double[][]) influence_matrix() const {
+		return influence_dense;
+	}
+
+	private static size_t count_active(const bool[] active) {
+		size_t n = 0;
+		foreach(a; active) if(a) n++;
+		return n;
+	}
+
+	private void factor_active(const bool[] active) {
+		if(active_lu.length != 0 && active_mask == active) return;
+		immutable size_t num_active = count_active(active);
+		active_mask = active.dup;
+		active_index = new size_t[num_active];
+		size_t n = 0;
+		foreach(i, a; active) if(a) active_index[n++] = i;
+		active_lu = new double[][](num_active, num_active);
+		foreach(row; 0..num_active) {
+			foreach(col; 0..num_active) {
+				active_lu[row][col] = influence_dense[active_index[row]][active_index[col]];
+			}
+		}
+		active_pivot = new size_t[num_active];
+		lu_factor(active_lu, active_pivot);
 	}
 
 	/// out = A^-1 rhs, where A is the influence matrix.
@@ -292,6 +382,13 @@ struct WeissingerL(ArrayContainer AC) {
 			}
 		}
 
+		influence_dense = new double[][](elements, elements);
+		foreach(r; 0..elements) influence_dense[r][] = influence[r][0..elements];
+		active_lu = null;
+		active_mask = null;
+		active_inverse_dense = null;
+		active_inverse_mask = null;
+
 		invert_checked(_influence_inv, influence, "Weissinger-L influence matrix");
 
 		influence_inv = allocate_dense_chunk_aliased(elements, elements);
@@ -325,6 +422,44 @@ struct WeissingerL(ArrayContainer AC) {
 			gamma[c1] *= sgn(direction_multiplier);
 		}
 		return gamma;
+	}
+}
+
+/// Outcome of a near_wake circulation solve.
+enum NearWakeSolveStatus : int {
+	/// The table and Kutta-Joukowski lift agree to the tolerance at every active station.
+	converged = 0,
+	/// The iteration limit was reached first.
+	iteration_limit = 1,
+	/// A non-finite value appeared in the inputs, the circulation or the table lift.
+	nonfinite = 2,
+}
+
+/// In-place LU factorization with partial pivoting; pivot[k] is the row swapped into k.
+void lu_factor(double[][] a, size_t[] pivot) {
+	immutable size_t n = a.length;
+	foreach(k; 0..n) {
+		size_t p = k;
+		foreach(i; k + 1..n) if(abs(a[i][k]) > abs(a[p][k])) p = i;
+		pivot[k] = p;
+		if(p != k) swap(a[p], a[k]);
+		if(a[k][k] == 0.0) continue;
+		foreach(i; k + 1..n) {
+			immutable double f = a[i][k]/a[k][k];
+			a[i][k] = f;
+			foreach(j; k + 1..n) a[i][j] -= f*a[k][j];
+		}
+	}
+}
+
+/// Solve with lu_factor's factors, in place.
+void lu_solve(const double[][] a, const size_t[] pivot, double[] x) {
+	immutable size_t n = a.length;
+	foreach(k; 0..n) if(pivot[k] != k) swap(x[k], x[pivot[k]]);
+	foreach(i; 0..n) foreach(j; 0..i) x[i] -= a[i][j]*x[j];
+	foreach_reverse(i; 0..n) {
+		foreach(j; i + 1..n) x[i] -= a[i][j]*x[j];
+		x[i] /= a[i][i];
 	}
 }
 
@@ -377,4 +512,47 @@ unittest {
 	// ends, so the tip stays loaded only as much as its trailers allow.
 	assert(isClose(nw0[0], 1.0, 2.0e-2), "no near wake is two-dimensional at mid-span");
 	assert(isClose(nw40[1], ar13[1], 5.0e-2), "the tip is set by the trailers nearest the blade");
+}
+
+unittest {
+	import std.math : abs;
+	// solve_active: inactive circulation is exactly zero and the active
+	// equations of A hold; all-active matches solve(); all-inactive is zero.
+	enum size_t N = 24;
+	immutable double R = 2.0, r_c = 0.22, c = 0.06;
+	auto blade = BladeGeometryT!(ArrayContainer.none)(N, 0.0, c, null, r_c);
+	blade.blade_length = R*(1.0 - r_c);
+	blade.near_wake.model = BoundCirculationModel.near_wake;
+	foreach(ref ch; blade.chunks) { ch.chord[] = c; ch.xi[] = 0; ch.xi_p[] = 0; ch.twist[] = 0; }
+	auto wl = WeissingerL!(ArrayContainer.none)(N, blade, R, 1.0);
+	auto A = wl.influence_matrix;
+	auto rhs = new double[N];
+	foreach(i; 0..N) rhs[i] = 0.05 + 0.01*i;
+
+	void check(bool[] active) {
+		auto g = new double[N];
+		wl.solve_active(rhs, active, g);
+		foreach(i; 0..N) {
+			if(!active[i]) { assert(g[i] == 0.0); continue; }
+			double ag = 0;
+			foreach(j; 0..N) ag += A[i][j]*g[j];
+			assert(abs(ag - rhs[i]) < 1.0e-10*abs(rhs[i]), "active equation");
+		}
+	}
+	auto active = new bool[N];
+	active[] = true;
+	auto g_all = new double[N], g_ref = new double[N];
+	wl.solve_active(rhs, active, g_all);
+	wl.solve(rhs, g_ref);
+	assert(g_all == g_ref);
+	active[10] = false;                     // one station between loaded neighbours
+	check(active);
+	active[3..7] = false;                   // several, including a run of them
+	active[N - 1] = false;
+	check(active);
+	active[] = false;                       // the whole blade
+	auto g0 = new double[N];
+	g0[] = 1;
+	wl.solve_active(rhs, active, g0);
+	foreach(v; g0) assert(v == 0.0);
 }

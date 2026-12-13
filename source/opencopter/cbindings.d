@@ -1164,16 +1164,40 @@ extern(C) void oc_wing_set_vortex_geometry(OC_WingLiftSurf* lift_surf, OC_WingGe
 //  Simulation API
 // ========================================================================
 
-extern(C) void oc_simulation_step(OC_AircraftState* ac_state, OC_Aircraft* aircraft,
+// Thread-local, NUL-terminated; empty after a successful step.
+private string simulation_last_error = "\0";
+
+/**
+ * Advance the simulation one step. Returns 0 on success, -1 for a null
+ * argument, and 1 when the step failed, for instance a near-wake circulation
+ * solve that did not converge; oc_simulation_last_error() then describes it.
+ * A failed step has not updated the wake history or the inflow, and its
+ * blade and rotor loads must not be used.
+ */
+extern(C) int oc_simulation_step(OC_AircraftState* ac_state, OC_Aircraft* aircraft,
                                     OC_AircraftInputState* ac_input_state, OC_WakeHistory* wake_history,
                                     const OC_Atmosphere* atmo, size_t iteration, double dt,
                                     int track_bwi_events, int converged) {
     auto s = cast(AircraftState*)ac_state; auto a = cast(Aircraft*)aircraft;
     auto i = cast(AircraftInputState*)ac_input_state; auto h = cast(WakeHistory*)wake_history;
-    if (s !is null && a !is null && i !is null && h !is null && atmo !is null) {
-        immutable Atmosphere atmo_val = Atmosphere(atmo.density, atmo.dynamic_viscosity, atmo.speed_of_sound);
-        step(*s, *a, *i, *h, atmo_val, iteration, dt, track_bwi_events != 0, converged != 0);
+    if (s is null || a is null || i is null || h is null || atmo is null) {
+        simulation_last_error = "oc_simulation_step: null argument\0";
+        return -1;
     }
+    immutable Atmosphere atmo_val = Atmosphere(atmo.density, atmo.dynamic_viscosity, atmo.speed_of_sound);
+    try {
+        step(*s, *a, *i, *h, atmo_val, iteration, dt, track_bwi_events != 0, converged != 0);
+    } catch (Exception ex) {
+        simulation_last_error = ex.msg.idup ~ "\0";
+        return 1;
+    }
+    simulation_last_error = "\0";
+    return 0;
+}
+
+/// Description of the last oc_simulation_step failure on this thread; empty if it succeeded.
+extern(C) const(char)* oc_simulation_last_error() {
+    return simulation_last_error.ptr;
 }
 
 extern(C) void oc_basic_aircraft_rotor_dynamics(OC_AircraftInputState* input, double dt) {
