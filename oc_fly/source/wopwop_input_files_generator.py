@@ -411,7 +411,8 @@ def write_wopwop_geometry(airfoil_xsection, output_path, rotor, blade, include_t
 	else:
 		twist = [-t for t in get_twist(blade)]
 
-	real_chord = [c*R*(1.0 - blade.r_c) for c in get_chord(blade)]
+	# The blade chord is stored over the rotor radius, as in the aerodynamics.
+	real_chord = [c*R for c in get_chord(blade)]
 	thickness = get_thickness(blade)
 
 	if omega > 0:
