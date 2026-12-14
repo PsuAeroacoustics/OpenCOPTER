@@ -892,11 +892,14 @@ def compute_aero(log_file, args, output_base, do_compute, case, result_queue):
 		
 		print("wing vortex geometry is set")
 
-	# Radial order 4 for any number of blades: with order 2 the axisymmetric
-	# inflow has only the sqrt(1 - r^2) shape, which vanishes at the tip, and
-	# a two-bladed rotor in hover gave a third more thrust than with 4 or 6.
+	# Order (4, 2), or (2, 1) for a two-bladed rotor. The wake convects with
+	# this field, and with two blades the higher states are forced at the
+	# blade-passage frequency and give tip vortices off-disk kicks of 15-80 m/s:
+	# at mu 0.164 the 1/7-scale AH-1/OLS wake is smooth with (2, 1) but jumps
+	# by up to several chords with (2, 2), (4, 1), (4, 2) or (6, 4).
 	def huang_peters(rotor_idx):
-		return HuangPeters(4, 2, rotorcraft_system.rotors[rotor_idx], rotorcraft_input_state.rotor_inputs[rotor_idx], dt)
+		order = (2, 1) if num_blades[rotor_idx] == 2 else (4, 2)
+		return HuangPeters(*order, rotorcraft_system.rotors[rotor_idx], rotorcraft_input_state.rotor_inputs[rotor_idx], dt)
 
 	if "inflow_model" in flight_condition:
 		if isinstance(flight_condition["inflow_model"], list):
