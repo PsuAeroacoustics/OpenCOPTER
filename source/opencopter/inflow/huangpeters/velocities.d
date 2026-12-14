@@ -210,6 +210,21 @@ package auto compute_velocities_bl(ArrayContainer AC, T)(HuangPetersInflowT!AC i
 	return V;
 }
 
+/// The fitted weight of the downstream blend, a function of the cosine of the
+/// wake's inclination to the disk.
+@nogc private double blend_weight(double cos_incl) {
+	return 1.84*sqrt(cos_incl) - 4.06*cos_incl + 11.84*cos_incl^^(1.5);
+}
+
+/// Takes each delayed time back by whole revolutions to no later than t_now.
+@nogc private void wrap_to_past(ref Chunk t_delay, double t_now) {
+	foreach(ref t_d; t_delay) {
+		while(t_d > t_now) {
+			t_d -= 2.0*PI;
+		}
+	}
+}
+
 @nogc package auto final_blend(double cos_chi, double sin_chi, immutable Chunk y, immutable Chunk sigma, immutable Chunk z, immutable Chunk x, immutable Chunk s_0) {
 
 	// The blend is fitted for a wake leaving the disk downward, a skew
@@ -219,7 +234,7 @@ package auto compute_velocities_bl(ArrayContainer AC, T)(HuangPetersInflowT!AC i
 	// written for cos chi < 0 the root is NaN, and so is every off-disk
 	// velocity the blend touches, the free wake's convection among them.
 	immutable double cos_incl = std.math.abs(cos_chi);
-	immutable g = 1.84*sqrt(cos_incl) - 4.06*cos_incl + 11.84*cos_incl^^(1.5);
+	immutable g = blend_weight(cos_incl);
 	immutable double sin_xi_2 = sin_chi*sin_chi;
 
 	immutable Chunk f =
@@ -655,8 +670,8 @@ package Chunk[2] compute_velocities_md_in_plane(ArrayContainer AC, T)(HuangPeter
 
 	Chunk eta_bounded = coords.eta;
 	foreach(i; 0..eta_bounded.length) {
-		if(eta_bounded[i] > 1.0e15) {
-			eta_bounded[i] = 1.0e15;
+		if(eta_bounded[i] > Q_eta_max) {
+			eta_bounded[i] = Q_eta_max;
 		}
 	}
 	immutable Chunk eta = eta_bounded;
@@ -718,7 +733,7 @@ package Chunk[2] compute_velocities_md_in_plane(ArrayContainer AC, T)(HuangPeter
 				immutable Chunk dQ_num = eta[]*Q[]*kd - Q_lower[]*inv_K;
 				dQ[] = inv_ope[]*dQ_num[];
 			} else {
-				immutable double inv_K = 1.0/infl.K_diagonal_ip[m];
+				immutable double inv_K = 1.0/K(m, m);
 				immutable Chunk Q_upper = infl.Q_ip[m][k + 1];
 				immutable Chunk dQ_num = eta[]*Q[]*(kd + 1.0) + Q_upper[]*inv_K;
 				dQ[] = -inv_ope[]*dQ_num[];
@@ -769,21 +784,21 @@ package Chunk[2] compute_velocities_final_in_plane(ArrayContainer AC, T)(HuangPe
 
 	immutable auto coords = to_eliptical(ccoords);
 
-	// The known point b lies on a sphere of radius rho = sqrt(cos chi), not
-	// on the unit sphere of the axial form: that keeps it off the disk rim,
+	// cos_chi is of the mirrored skew past 90 deg, so not negative. The
+	// known point b lies on a sphere of radius rho = sqrt(cos chi), not on
+	// the unit sphere of the axial form: that keeps it off the disk rim,
 	// where the in-plane gradient is singular.
-	immutable double cos_incl = abs(infl.cos_chi);
-	immutable double rho_sq = cos_incl;
+	immutable double cos_incl = infl.cos_chi;
 	immutable double sin_chi_sq = infl.sin_chi*infl.sin_chi;
-	immutable double g = 1.84*sqrt(cos_incl) - 4.06*cos_incl + 11.84*cos_incl^^1.5;
+	immutable double g = blend_weight(cos_incl);
 	immutable double f_0 = (1.0 - cos_incl)^^(5.0/3.0)*sin_chi_sq;
 
 	Chunk s_0_m, sigma_m, f_m;
 	foreach(c_idx; 0..chunk_size) {
 		immutable double x = ccoords.x[c_idx];
 		immutable double y2z2 = ccoords.y[c_idx]*ccoords.y[c_idx] + ccoords.z[c_idx]*ccoords.z[c_idx];
-		immutable bool inside = y2z2 < rho_sq;
-		s_0_m[c_idx] = inside ? sqrt(rho_sq - y2z2) : 0.0;
+		immutable bool inside = y2z2 < cos_incl;
+		s_0_m[c_idx] = inside ? sqrt(cos_incl - y2z2) : 0.0;
 		sigma_m[c_idx] = -x - s_0_m[c_idx];
 
 		// The distance the blend is measured over, eq. (4.17).
@@ -823,12 +838,7 @@ package Chunk[2] compute_velocities_final_in_plane(ArrayContainer AC, T)(HuangPe
 		immutable double delay_sign = adjoint ? 1.0 : -1.0;
 		Chunk t_delay = t[] + sigma[]*(delay_sign*infl.sin_chi);
 
-		immutable double t_now = infl.times[infl.get_circular_index(infl.curr_state)];
-		foreach(ref t_d; t_delay) {
-			while(t_d > t_now) {
-				t_d -= 2.0*PI;
-			}
-		}
+		wrap_to_past(t_delay, infl.times[infl.get_circular_index(infl.curr_state)]);
 
 		infl.interpolate_to_time(t_delay, infl.time_delay_alpha_2, infl.time_delay_a_2, infl.time_delay_beta_2, infl.time_delay_b_2);
 
@@ -841,16 +851,10 @@ package Chunk[2] compute_velocities_final_in_plane(ArrayContainer AC, T)(HuangPe
 		auto b_delayed = infl.time_delay_b_2[0..infl.total_sin_states];
 		auto delta_s_delayed = infl.time_delay_b_2[infl.total_sin_states..$];
 
-		Chunk[2] v_b, v_Rb, v_Ra;
-		if(adjoint) {
-			v_b = compute_velocities_md_in_plane(infl, delta_delayed, delta_s_delayed, c_b, to_eliptical(c_b));
-			v_Rb = compute_velocities_md_in_plane(infl, a_delayed, b_delayed, c_Rb, to_eliptical(c_Rb));
-			v_Ra = compute_velocities_md_in_plane(infl, a, b, c_Ra, to_eliptical(c_Ra));
-		} else {
-			v_b = compute_velocities_md_in_plane(infl, a_delayed, b_delayed, c_b, to_eliptical(c_b));
-			v_Rb = compute_velocities_md_in_plane(infl, delta_delayed, delta_s_delayed, c_Rb, to_eliptical(c_Rb));
-			v_Ra = compute_velocities_md_in_plane(infl, delta, delta_s, c_Ra, to_eliptical(c_Ra));
-		}
+		// The adjoint field takes the two coefficient sets the other way round.
+		immutable Chunk[2] v_b = compute_velocities_md_in_plane(infl, adjoint ? delta_delayed : a_delayed, adjoint ? delta_s_delayed : b_delayed, c_b, to_eliptical(c_b));
+		immutable Chunk[2] v_Rb = compute_velocities_md_in_plane(infl, adjoint ? a_delayed : delta_delayed, adjoint ? b_delayed : delta_s_delayed, c_Rb, to_eliptical(c_Rb));
+		immutable Chunk[2] v_Ra = compute_velocities_md_in_plane(infl, adjoint ? a : delta, adjoint ? b : delta_s, c_Ra, to_eliptical(c_Ra));
 
 		immutable Chunk one_m_f = 1.0 - f[];
 		foreach(k; 0..2) {
@@ -902,11 +906,7 @@ package Chunk[2] in_plane_inflow_at_impl(ArrayContainer AC, C)(HuangPetersInflow
 		immutable Chunk s_sq = z[]*z[] + x_offset[]*x_offset[];
 		immutable Chunk s = sqrt(s_sq);
 		Chunk t_delay = t[] - s[];
-		foreach(ref t_d; t_delay) {
-			while(t_d > t_now) {
-				t_d -= 2.0*PI;
-			}
-		}
+		wrap_to_past(t_delay, t_now);
 
 		infl.interpolate_to_time(t_delay, infl.time_delay_alpha, infl.time_delay_a, infl.time_delay_beta, infl.time_delay_b);
 

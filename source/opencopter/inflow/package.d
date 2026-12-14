@@ -34,16 +34,12 @@ class InflowT(ArrayContainer AC = ArrayContainer.none) {
 	double wake_skew() { assert(0); };
 	@nogc Frame* frame() { assert(0); };
 
-	/// Whether the wake is to be convected by in_plane_inflow_at as well as
-	/// by inflow_at.
-	bool in_plane_enabled() { return false; }
-
-	/// The x and y components of the induced velocity at xyz, in the frame
-	/// inflow_at works in. Zero for a model that has none.
-	Chunk[2] in_plane_inflow_at(immutable Vector!(4, Chunk) xyz) {
-		Chunk[2] v;
-		v[0][] = 0.0;
-		v[1][] = 0.0;
+	/// The induced velocity that convects the wake at xyz, in the frame
+	/// inflow_at works in: inflow_at's axial component, and in-plane ones for
+	/// a model that supplies them.
+	Vector!(4, Chunk) induced_velocity_at(immutable Vector!(4, Chunk) xyz) {
+		auto v = Vector!(4, Chunk)(0);
+		v[2][] = inflow_at(xyz)[];
 		return v;
 	}
 }
