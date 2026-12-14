@@ -230,9 +230,25 @@ int oc_nf_evaluate_grid(const void* model, const double* upper, const double* lo
     if (threads == 0) threads = 1;
     if (threads > n_re) threads = n_re;
     std::vector<std::thread> pool;
-    for (size_t t = 1; t < threads; ++t) pool.emplace_back(worker);
-    worker();
-    for (auto& th : pool) th.join();
+    pool.reserve(threads - 1);
+    struct JoinWorkers {
+      std::vector<std::thread>& workers;
+      ~JoinWorkers() {
+        for (auto& thread : workers) {
+          if (thread.joinable()) thread.join();
+        }
+      }
+    };
+    {
+      JoinWorkers join{pool};
+      try {
+        for (size_t t = 1; t < threads; ++t) pool.emplace_back(worker);
+      } catch (...) {
+        failed = true;
+        throw;
+      }
+      worker();
+    }
 
     if (failed) {
       set_error(first_error.c_str());

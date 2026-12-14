@@ -221,3 +221,28 @@ TEST(CppNeuralFoil, Naca4) {
         EXPECT_NE(std::string(e.what()).find("four digits"), std::string::npos);
     }
 }
+
+TEST(NeuralFoil, NonDivisorAngleSpacingIsPeriodic) {
+    REQUIRE_NEURALFOIL();
+    for (double spacing : {0.7, 1.3}) {
+        auto options = quick_options();
+        options.table_alpha_step_deg = spacing;
+        auto* af = oc_neuralfoil_create_naca4("0012", &options);
+        ASSERT_NE(af, nullptr) << oc_airfoil_last_error();
+        const double alpha = -175.0*PI/180.0;
+        EXPECT_NEAR(oc_airfoil_get_Cl(af, alpha, 0.0), oc_airfoil_get_Cl(af, alpha + 2*PI, 0.0), 1e-12);
+        EXPECT_NEAR(oc_airfoil_get_Cd(af, alpha, 0.0), oc_airfoil_get_Cd(af, alpha - 2*PI, 0.0), 1e-12);
+        oc_airfoil_model_destroy(af);
+    }
+}
+
+TEST(NeuralFoil, InvalidAngleGridsAreRejected) {
+    REQUIRE_NEURALFOIL();
+    for (double spacing : {200.0, 1e-20, HUGE_VAL}) {
+        auto options = quick_options();
+        options.table_viterna_post_stall = 0;
+        options.table_alpha_step_deg = spacing;
+        EXPECT_EQ(oc_neuralfoil_create_naca4("0012", &options), nullptr);
+        EXPECT_NE(std::string(oc_airfoil_last_error()).find("table"), std::string::npos);
+    }
+}

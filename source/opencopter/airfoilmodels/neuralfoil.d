@@ -623,10 +623,27 @@ class NeuralFoil : AirfoilModel {
 
 	private void build_table() {
 		const spec = options.table;
-		enforce(spec.alpha_step_deg > 0.0 && spec.alpha_max_deg > spec.alpha_min_deg
-			&& spec.n_re >= 2 && spec.re_min > 0.0 && spec.re_max > spec.re_min,
+		import std.math : ceil;
+		enforce(isFinite(spec.alpha_step_deg) && spec.alpha_step_deg > 0.0
+			&& isFinite(spec.alpha_min_deg) && isFinite(spec.alpha_max_deg) && spec.alpha_max_deg > spec.alpha_min_deg
+			&& spec.n_re >= 2 && isFinite(spec.re_min) && isFinite(spec.re_max)
+			&& spec.re_min > 0.0 && spec.re_max > spec.re_min,
 			"Invalid NeuralFoil table specification.");
-		enforce(spec.viterna_cd_max > 0.0, "The Viterna cd_max must be positive.");
+		enforce(isFinite(spec.viterna_cd_max) && spec.viterna_cd_max > 0.0,
+			"The Viterna cd_max must be finite and positive.");
+
+		immutable raw_intervals = floor((spec.alpha_max_deg - spec.alpha_min_deg)/spec.alpha_step_deg);
+		immutable full_intervals = spec.viterna_post_stall ? ceil(360.0/spec.alpha_step_deg) : raw_intervals;
+		enforce(raw_intervals >= 1.0 && raw_intervals < int.max && full_intervals >= 1.0 && full_intervals < int.max,
+			"NeuralFoil table needs at least two angle samples and its grid dimensions must fit in an int.");
+		immutable n_alpha_raw = cast(int)raw_intervals + 1;
+		immutable n_alpha_out = cast(int)full_intervals + 1;
+		immutable size_t max_alpha_samples = size_t.max/double.sizeof/spec.n_re;
+		enforce(n_alpha_raw <= max_alpha_samples && n_alpha_out <= max_alpha_samples,
+			"NeuralFoil table size exceeds the addressable range.");
+		immutable log_re_min = log(spec.re_min);
+		immutable log_re_step = (log(spec.re_max) - log_re_min)/(spec.n_re - 1);
+		enforce(log_re_step > 0.0, "NeuralFoil table Reynolds bounds coincide on the logarithmic grid.");
 
 		// The CST fit, the network options and the grid determine every value in
 		// the table, so together they identify it. A blade asks for one model per
@@ -650,15 +667,12 @@ class NeuralFoil : AirfoilModel {
 
 		auto t = new NeuralFoilTable;
 		immutable deg2rad = PI/180.0;
-		immutable n_alpha_raw = cast(int)floor((spec.alpha_max_deg - spec.alpha_min_deg)/spec.alpha_step_deg) + 1;
 		t.n_re = spec.n_re;
-		t.log_re_min = log(spec.re_min);
-		t.log_re_step = (log(spec.re_max) - t.log_re_min)/(spec.n_re - 1);
-
-		immutable n_alpha_full = cast(int)floor(360.0/spec.alpha_step_deg) + 1;
-		immutable n_alpha_out = spec.viterna_post_stall ? n_alpha_full : n_alpha_raw;
+		t.log_re_min = log_re_min;
+		t.log_re_step = log_re_step;
 		t.n_alpha = n_alpha_out;
-		t.alpha_step_rad = spec.alpha_step_deg*deg2rad;
+		immutable output_step_deg = spec.viterna_post_stall ? 360.0/full_intervals : spec.alpha_step_deg;
+		t.alpha_step_rad = output_step_deg*deg2rad;
 		t.alpha_min_rad = spec.viterna_post_stall ? -PI : spec.alpha_min_deg*deg2rad;
 		t.cl = new double[cast(size_t)n_alpha_out*spec.n_re];
 		t.cd = new double[t.cl.length];
@@ -668,7 +682,7 @@ class NeuralFoil : AirfoilModel {
 		// C++ threads: druntime threads (std.parallelism) fail with SyncError
 		// when a C host loads libopencopter without initializing the D runtime.
 		auto alphas_rad = new double[n_alpha_raw];
-		foreach(ia; 0..n_alpha_raw) alphas_rad[ia] = spec.alpha_min_deg*deg2rad + t.alpha_step_rad*ia;
+		foreach(ia; 0..n_alpha_raw) alphas_rad[ia] = spec.alpha_min_deg*deg2rad + spec.alpha_step_deg*deg2rad*ia;
 		auto reynolds = new double[spec.n_re];
 		foreach(jr; 0..spec.n_re) reynolds[jr] = exp(t.log_re_min + t.log_re_step*jr);
 		auto raw_cl = new double[cast(size_t)n_alpha_raw*spec.n_re];
@@ -703,8 +717,8 @@ class NeuralFoil : AirfoilModel {
 			} catch(Exception e) {
 				throw new Exception(format("NeuralFoil table post-stall extension failed at Re = %.4g: %s", re, e.msg));
 			}
-			foreach(ia; 0..n_alpha_full) {
-				immutable a_deg = -180.0 + spec.alpha_step_deg*ia;
+			foreach(ia; 0..n_alpha_out) {
+				immutable a_deg = ia == n_alpha_out - 1 ? 180.0 : -180.0 + output_step_deg*ia;
 				immutable k = t.at(ia, jr);
 				t.cl[k] = sample_piecewise_linear(col_alpha, col_cl, a_deg);
 				t.cd[k] = sample_piecewise_linear(col_alpha, col_cd, a_deg);
