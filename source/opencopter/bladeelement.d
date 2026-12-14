@@ -552,7 +552,9 @@ NearWakeSolveStatus solve_near_wake_circulation(BG, BS, RG, RIS)(auto ref BG bla
 	//    failing slow stations instead (see near_wake_slow_fraction): next
 	//    to the reverse-flow boundary, once their separated neighbours are
 	//    out. When only attached stations fail, the round instead restarts
-	//    them once from their polar offsets, with the decoupled set kept.
+	//    them once from their polar offsets, with the decoupled set kept;
+	//    after that, or with none decoupled, the rounds that remain go on
+	//    from the last offsets.
 	//    A station can separate during the last round itself; further rounds
 	//    like the last go on while they find a station to decouple. A solve
 	//    that still fails is reported.
@@ -616,6 +618,13 @@ NearWakeSolveStatus solve_near_wake_circulation(BG, BS, RG, RIS)(auto ref BG bla
 				restarted_free = true;
 				changed = true;
 				foreach(i; 0..n) if(active[i] && !fixed[i]) delta[i] = polar_offset[i];
+			} else if(!last_round) {
+				// Only attached stations fail and there is nothing left to
+				// decouple or restart. On a breakpoint of a tabulated polar
+				// the Newton step can fail there, and the plain update closes
+				// in at its slower rate: go on from the last offsets for the
+				// rounds that remain.
+				changed = true;
 			}
 			if(!changed) break;
 		}
@@ -1552,8 +1561,10 @@ unittest {
 	assert(fx.solve() == NearWakeSolveStatus.iteration_limit);
 	foreach(ref ch; fx.state.chunks) foreach(v; ch.cl_offset) assert(v == 0.7);
 	foreach(v; fx.state.circulation_model.solved_gamma) assert(v == 42.0);
-	// One iteration from the seed, and one from the restart.
-	assert(fx.state.circulation_model.last_iterations == 2);
+	// One iteration from the seed, one from the restart, and, with only
+	// attached stations failing, one in each of the decoupling rounds that go
+	// on from the last offsets: all but the last of the eight.
+	assert(fx.state.circulation_model.last_iterations == 2 + 7);
 	assert(fx.state.circulation_model.last_residual > fx.blade.near_wake.tolerance);
 
 	// A table that returns NaN: reported as non-finite, the seed untouched.
