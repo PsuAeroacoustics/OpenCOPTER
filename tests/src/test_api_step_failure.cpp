@@ -37,7 +37,7 @@ struct SmallRotor {
     OC_WakeHistory* wake = nullptr;
     OC_Atmosphere atmo{1.125, 18.03e-6, 0.0, 343.0};
 
-    SmallRotor(double alpha_0, bool compressible, size_t max_iterations) {
+    SmallRotor(double alpha_0, bool compressible, size_t max_iterations, bool profile_drag = false) {
         dt = (M_PI/180.0)/std::fabs(omega);
         r = oc_generate_radius_points(&elements, r_c);
         const double chord = 1.0/16.5;
@@ -46,10 +46,15 @@ struct SmallRotor {
 
         aircraft = oc_aircraft_create(1, 0);
         OC_AirfoilModel* af = oc_thin_airfoil_create(alpha_0);
-        if (compressible) {
+        if (compressible || profile_drag) {
             OC_CompressibilityOptions o;
             oc_compressibility_options_default(&o);
-            o.prandtl_glauert = 1;
+            o.prandtl_glauert = compressible;
+            if (profile_drag) {
+                o.m_dd0 = 0.1;
+                o.m_dd_floor = 0.1;
+                o.k_dd = 1.0;
+            }
             o.reference_mach = 0.0;
             o.stall_pos_deg = 30.0;
             o.stall_neg_deg = -30.0;
@@ -187,4 +192,38 @@ TEST(StepFailure, NonfiniteTableReachesCaller) {
 TEST(StepFailure, NullArgument) {
     EXPECT_EQ(oc_simulation_step(nullptr, nullptr, nullptr, nullptr, nullptr, 0, 0.0, 0, 0), -1);
     EXPECT_NE(std::string(oc_simulation_last_error()).find("null"), std::string::npos);
+}
+
+TEST(BladeLoads, LateralFlowChangesTangentialLoading) {
+    auto thrust = [](double lateral_velocity) {
+        SmallRotor rotor(0.0, false, 50);
+        OC_Vec4 flow{};
+        flow.y = lateral_velocity;
+        oc_aircraft_state_set_freestream(rotor.state, &flow);
+        EXPECT_EQ(oc_simulation_step(rotor.state, rotor.aircraft, rotor.input, rotor.wake,
+                                     &rotor.atmo, 0, rotor.dt, 0, 0), 0) << oc_simulation_last_error();
+        auto* state = oc_aircraft_state_get_rotor_state(rotor.state, 0);
+        return oc_blade_state_get_C_T(oc_rotor_state_get_blade_state(state, 0));
+    };
+    EXPECT_LT(thrust(20.0), thrust(-20.0));
+}
+
+TEST(BladeLoads, SpanwiseForceProjectsOntoShaft) {
+    SmallRotor rotor(0.0, false, 50, true);
+    const double cone = 0.2;
+    oc_frame_set_rotation(rotor.frames[0], v3(0, 1, 0), cone);
+    oc_blade_airfoil_set_yawed_flow(rotor.airfoil, 2);
+    ASSERT_EQ(oc_simulation_step(rotor.state, rotor.aircraft, rotor.input, rotor.wake,
+                                 &rotor.atmo, 0, rotor.dt, 0, 0), 0) << oc_simulation_last_error();
+    auto* state = oc_aircraft_state_get_rotor_state(rotor.state, 0);
+    auto* coned = oc_rotor_state_get_blade_state(state, 0);
+    const double radial = oc_blade_state_get_C_R(coned);
+    ASSERT_GT(std::abs(radial), 1e-10);
+    double expected = oc_blade_state_get_C_T(coned)*std::cos(cone) - radial*std::sin(cone);
+    for (size_t b = 1; b < rotor.num_blades; ++b) {
+        expected += oc_blade_state_get_C_T(oc_rotor_state_get_blade_state(state, b));
+    }
+    double thrust;
+    oc_rotor_state_get_C_T(state, &thrust);
+    EXPECT_NEAR(thrust, expected, 1e-12);
 }

@@ -150,6 +150,13 @@ struct SectionForces {
 	Chunk dC_T, dC_Db;
 }
 
+// Direction of rotation along the aerodynamic frame's chordwise axis.
+double chordwise_rotation_sign(const AerodynamicFrame frame, const Mat4 rotor_to_global, const Mat4 global_to_rotor, double omega) {
+	immutable span = global_to_rotor*(frame.to_global*Vec4(1, 0, 0, 0));
+	immutable tangent = frame.to_local*(rotor_to_global*Vec4(-span[1], span[0], 0, 0));
+	return omega*tangent[1] < 0.0 ? -1.0 : 1.0;
+}
+
 /// The section drag coefficient and spanwise force of yawed flow (see yawed_flow_terms).
 struct YawedFlowTerms {
 	/// Drag coefficient to resolve with the flow normal to the span.
@@ -758,12 +765,14 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 	immutable AerodynamicFrame aero_frame = aerodynamic_frame(blade.frame.global_matrix, blade.frame.inverse_global_matrix, rotor.frame.global_matrix);
 	
 	//writeln("blade_idx = ", blade_idx);
-	foreach(chunk_idx; 0..blade.chunks.length) {
+	immutable rotor_to_global = rotor.frame.global_matrix;
+	immutable global_to_rotor = rotor.frame.inverse_global_matrix;
+	immutable omega = rotor_input.angular_velocity;
+	immutable tip_speed = rotor.radius*abs(omega);
+	immutable rotation_sign = chordwise_rotation_sign(aero_frame, rotor_to_global, global_to_rotor, omega);
 
-		immutable Chunk effective_azimuth = blade_state.azimuth - std.math.sgn(rotor_input.angular_velocity)*blade.chunks[chunk_idx].sweep[];
+	foreach(chunk_idx; 0..blade.chunks.length) {
 		immutable Chunk cos_sweep = cos(blade.chunks[chunk_idx].sweep);
-		immutable Chunk cos_azimuth = cos(effective_azimuth);
-		immutable Chunk sin_azimuth = sin(effective_azimuth);
 		//writeln("\t Chunk idx = ", chunk_idx);
 		auto wake_velocities = wake.compute_wake_induced_velocities(blade_state.chunks[chunk_idx].x, blade_state.chunks[chunk_idx].y, blade_state.chunks[chunk_idx].z, ac_state, rotor_idx, blade_idx, chunk_idx, false, false, true, trackBWIevents, own_trailer_skip);
 		//writeln("wake_velocities calculated");
@@ -827,32 +836,28 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 
 		blade_state.chunks[chunk_idx].blade_local_vel = total_vel_vec;
 
-		immutable vel_dot = total_vel_vec.dot(blade.chunks[chunk_idx].af_norm);
-		immutable projected_vel = total_vel_vec - blade.chunks[chunk_idx].af_norm*vel_dot;
+		// Shaft rotation gives the section velocity Omega cross r about the hub.
+		auto section_position = Vector!(4, Chunk)(1);
+		section_position[0][] = blade_state.chunks[chunk_idx].x[];
+		section_position[1][] = blade_state.chunks[chunk_idx].y[];
+		section_position[2][] = blade_state.chunks[chunk_idx].z[];
+		immutable lever = global_to_rotor*section_position;
+		auto rotational_velocity = Vector!(4, Chunk)(0);
+		rotational_velocity[0][] = -omega*lever[1][];
+		rotational_velocity[1][] = omega*lever[0][];
+		immutable relative_vel = total_vel_vec + shed_vel_vec - aero_frame.to_local*(rotor_to_global*rotational_velocity);
 
-		immutable shed_vel_dot = shed_vel_vec.dot(blade.chunks[chunk_idx].af_norm);
-		immutable shed_projected_vel = shed_vel_vec - blade.chunks[chunk_idx].af_norm*shed_vel_dot;
+		immutable span = blade.chunks[chunk_idx].af_norm;
+		immutable projected_vel = relative_vel - span*relative_vel.dot(span);
+		immutable shed_projected_vel = shed_vel_vec - span*shed_vel_vec.dot(span);
+		blade_state.chunks[chunk_idx].projected_vel = projected_vel;
 
-		blade_state.chunks[chunk_idx].projected_vel = /+blade.frame.global_matrix*+/projected_vel;
+		// The swept chord component is positive for rotation in still air.
+		immutable Chunk sin_sweep = sin(blade.chunks[chunk_idx].sweep);
+		immutable Chunk u_t = -rotation_sign*(cos_sweep[]*projected_vel[1][] - sin_sweep[]*projected_vel[0][])/tip_speed;
+		immutable Chunk u_p_air = -projected_vel[2][]/tip_speed;
+		blade_state.chunks[chunk_idx].shed_u_p[] = shed_projected_vel[2][]/tip_speed;
 
-		immutable Chunk wake_z = -projected_vel[2][];
-
-		// Perpendicular velocity of the air through the section, positive
-		// down through the disk, without the blade's own flapping motion.
-		immutable Chunk u_p_air = (wake_z[] - shed_projected_vel[2][])/(rotor.radius*abs(rotor_input.angular_velocity));//*cos_sweep[];
-
-		blade_state.chunks[chunk_idx].shed_u_p[] = shed_projected_vel[2][]/(rotor.radius*abs(rotor_input.angular_velocity));
-
-		immutable Chunk mu_sin_azimuth = -rotor_state.advance_ratio*sin_azimuth[];
-
-		immutable wing_inflow_on_blade = aero_frame.to_local * wing_global_infow;
-		immutable Chunk ut_blade_due_to_wake = (total_vel_vec[1][] + shed_vel_vec[1][])/(rotor.radius*abs(rotor_input.angular_velocity));
-		immutable Chunk ut_blade_due_to_wing = wing_inflow_on_blade[1][]/(rotor.radius*abs(rotor_input.angular_velocity));
-
-		immutable Chunk u_t = (blade.chunks[chunk_idx].r[] + std.math.sgn(rotor_input.angular_velocity)*mu_sin_azimuth[] - ut_blade_due_to_wing[])*cos_sweep[];
-		//immutable Chunk u_t = (-blade.chunks[chunk_idx].r[]*std.math.sgn(rotor_input.angular_velocity) - ut_blade_due_to_wake[])*cos_sweep[];
-		//immutable Chunk u_t = (blade.chunks[chunk_idx].r[] - total_vel_vec[1][]) * cos_sweep[];
-		
 		// The section's flapping velocity, r beta_dot, moves the blade up
 		// through the air, which adds to the downward relative flow.
 		immutable Chunk u_p_flap = (rotor_input.blade_flapping_rate[blade_idx]/abs(rotor_input.angular_velocity))*blade.chunks[chunk_idx].r[];
@@ -863,7 +868,7 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 
 		blade_state.chunks[chunk_idx].u_p[] = u_p[];
 		blade_state.chunks[chunk_idx].u_t[] = u_t[];
-		blade_state.chunks[chunk_idx].u_r[] = total_vel_vec[0][]/(rotor.radius*abs(rotor_input.angular_velocity));
+		blade_state.chunks[chunk_idx].u_r[] = relative_vel.dot(span)[]/tip_speed;
 		blade_state.chunks[chunk_idx].theta[] = theta[];
 		blade_state.chunks[chunk_idx].inflow_angle[] = kinematics.inflow_angle[];
 		blade_state.chunks[chunk_idx].aoa[] = kinematics.aoa[];
@@ -1170,11 +1175,18 @@ void compute_rotor_properties(RG, RS, RIS, AS, WIS, WG, W)(auto ref RG rotor, au
 			// for, would otherwise tilt the thrust moment into the torque.
 			immutable AerodynamicFrame aero_frame = aerodynamic_frame(rotor.blades[blade_idx].frame.global_matrix, rotor.blades[blade_idx].frame.inverse_global_matrix, rotor.frame.global_matrix);
 
-			auto blade_frame_forces = Vec4(0, 0, rotor_state.blade_states[blade_idx].C_T, 0);
+			immutable rotation_sign = chordwise_rotation_sign(aero_frame, rotor.frame.global_matrix, rotor.frame.inverse_global_matrix, rotor_input.angular_velocity);
+			// Indexing returns an rvalue for the array container, so read the fields directly.
+			auto blade_frame_forces = Vec4(
+				rotor_state.blade_states[blade_idx].C_R,
+				-rotation_sign*rotor_state.blade_states[blade_idx].C_Db,
+				rotor_state.blade_states[blade_idx].C_T,
+				0
+			);
 			auto blade_frame_moments = Vec4(0.0, rotor_state.blade_states[blade_idx].C_My, rotor_state.blade_states[blade_idx].C_Mz, 0.0);
 			
 			auto global_frame_forces = aero_frame.to_global*blade_frame_forces; //back corrected!!
-			auto rotor_frame_forces = rotor.frame.parent.inverse_global_matrix*global_frame_forces; //back corrected!!
+			auto rotor_frame_forces = rotor.frame.inverse_global_matrix*global_frame_forces;
 
 			auto global_frame_moments = aero_frame.to_global*blade_frame_moments; //corrected!!
 			auto rotor_frame_moments = rotor.frame.parent.inverse_global_matrix*global_frame_moments; //corrected!!
