@@ -266,6 +266,17 @@ class BladeAirfoil {
     TipRelief tip_relief;
 
     /++
+     +	Yawed flow: the flow along the span adds skin friction, which the
+     +	section's tables, for flow normal to the span, leave out. By the
+     +	independence principle lift and the table drag come from the flow
+     +	normal to the span; friction acts along the whole in-plane velocity,
+     +	with the zero-lift drag coefficient as its friction coefficient. It
+     +	adds a spanwise drag and raises the chordwise drag to the total speed.
+     +	Off by default.
+     +/
+    bool yawed_flow = false;
+
+    /++
      +	Tip-relief Mach decrement for each element of a chunk.
      +
      +	Params:

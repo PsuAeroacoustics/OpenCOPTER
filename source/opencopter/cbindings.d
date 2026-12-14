@@ -689,6 +689,12 @@ extern(C) void oc_blade_state_fill_dynamic_u_p(const OC_BladeState* bs, double* 
 extern(C) void oc_blade_state_fill_u_t(const OC_BladeState* bs, double* data, size_t len) {
     auto b = cast(const(BladeState)*)bs; if (b !is null && data !is null) (*b).get_state_array!"u_t"(data[0..len]);
 }
+extern(C) void oc_blade_state_fill_u_r(const OC_BladeState* bs, double* data, size_t len) {
+    auto b = cast(const(BladeState)*)bs; if (b !is null && data !is null) (*b).get_state_array!"u_r"(data[0..len]);
+}
+extern(C) void oc_blade_state_fill_dC_R(const OC_BladeState* bs, double* data, size_t len) {
+    auto b = cast(const(BladeState)*)bs; if (b !is null && data !is null) (*b).get_state_array!"dC_R"(data[0..len]);
+}
 extern(C) void oc_blade_state_fill_aoa(const OC_BladeState* bs, double* data, size_t len) {
     auto b = cast(const(BladeState)*)bs; if (b !is null && data !is null) (*b).get_state_array!"aoa"(data[0..len]);
 }
@@ -2016,6 +2022,16 @@ extern(C) void oc_blade_airfoil_fill_coefficients(OC_BladeAirfoil* blade_af, siz
 extern(C) void oc_blade_airfoil_set_tip_relief(OC_BladeAirfoil* blade_af, double dmach, double chords) {
     auto b = cast(BladeAirfoil)blade_af;
     if (b !is null) b.tip_relief = TipRelief(dmach, chords);
+}
+
+extern(C) void oc_blade_airfoil_set_yawed_flow(OC_BladeAirfoil* blade_af, int enabled) {
+    auto b = cast(BladeAirfoil)blade_af;
+    if (b !is null) b.yawed_flow = enabled != 0;
+}
+
+extern(C) int oc_blade_airfoil_get_yawed_flow(const OC_BladeAirfoil* blade_af) {
+    auto b = cast(BladeAirfoil)blade_af;
+    return b !is null && b.yawed_flow ? 1 : 0;
 }
 
 extern(C) void oc_blade_airfoil_get_tip_relief(OC_BladeAirfoil* blade_af, double* dmach_out, double* chords_out) {

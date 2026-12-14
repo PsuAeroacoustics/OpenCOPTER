@@ -96,6 +96,10 @@ CompressibleAirfoil create_compressible_airfoil_prandtl_glauert_drag_divergence(
 	return new CompressibleAirfoil(base, PrandtlGlauertOptions(), CompressibleDragModel.standard);
 }
 
+void set_yawed_flow(BladeAirfoil blade_airfoil, bool enabled) {
+	blade_airfoil.yawed_flow = enabled;
+}
+
 void set_tip_relief(BladeAirfoil blade_airfoil, double dmach, double chords = 1.0) {
 	blade_airfoil.tip_relief = TipRelief(dmach, chords);
 }
@@ -583,6 +587,14 @@ void fill_aoa_effd(ref PyBladeState blade, double[] data) {
 
 void fill_aoaf(ref PyBladeState blade, float[] data) {
 	return blade.get_state_array!"aoa"(data);
+}
+
+void fill_u_rd(ref PyBladeState blade, double[] data) {
+	return blade.get_state_array!"u_r"(data);
+}
+
+void fill_dC_R(ref PyBladeState blade, double[] data) {
+	return blade.get_state_array!"dC_R"(data);
 }
 
 void fill_u_td(ref PyBladeState blade, double[] data) {
@@ -1607,6 +1619,19 @@ extern(C) void PydMain() {
 		:param data: numpy slice to fill with :math:`dC_T` values
 	});
 
+	def!(fill_u_rd, void function(ref PyBladeState, double[]), Docstring!q{
+		Extract the spanwise (radial) air velocity of the blade, outward, over the tip speed.
+
+		:param blade_state: the :class:`BladeState` to extract it from
+		:param data: numpy slice to fill
+	});
+	def!(fill_dC_R, void function(ref PyBladeState, double[]), Docstring!q{
+		Extract the spanwise in-plane force of the blade, outward, normalised as :math:`dC_T`: the
+		yawed-flow skin friction of the radial flow (zero unless yawed flow is set).
+
+		:param blade_state: the :class:`BladeState` to extract it from
+		:param data: numpy slice to fill
+	});
 	def!(fill_u_td, void function(ref PyBladeState, double[]), Docstring!q{
 		Extract blade spanwise tangential velocity component to a linear double precision floating point array.
 
@@ -2127,6 +2152,15 @@ extern(C) void PydMain() {
 	def!(create_neuralfoil_from_selig_file);
 	def!(create_compressible_airfoil);
 	def!(create_compressible_airfoil_prandtl_glauert_drag_divergence);
+	def!(set_yawed_flow, Docstring!q{
+		Set whether a :class:`BladeAirfoil` includes yawed-flow skin friction: the flow along the span
+		adds a spanwise drag and raises the chordwise drag to the whole in-plane speed, with the
+		zero-lift drag of the section as the friction coefficient. Lift and the table drag still come from
+		the flow normal to the span. Off by default.
+
+		:param blade_airfoil: :class:`BladeAirfoil` to configure.
+		:param enabled: Whether to include it.
+	});
 	def!(set_tip_relief, Docstring!q{
 		Set the transonic tip relief of a :class:`BladeAirfoil`: an effective-Mach decrement for drag,
 		ramping from zero, `chords` local chords inboard of the tip, to `dmach` at the tip. Drag is

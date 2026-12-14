@@ -382,6 +382,12 @@ public:
     void set_tip_relief(double dmach, double chords = 1.0);
     /** @brief Current (dmach, chords). */
     std::pair<double, double> tip_relief() const;
+    /** @brief Yawed-flow skin friction: the flow along the span adds a
+     *  spanwise drag and raises the chordwise drag to the whole in-plane
+     *  speed, with the zero-lift drag as the friction coefficient. Off by
+     *  default. */
+    void set_yawed_flow(bool enabled);
+    bool yawed_flow() const;
 
     operator bool() const { return ptr_ != nullptr; }
 };
@@ -806,6 +812,10 @@ public:
     std::vector<double> u_p(size_t len) const;
     std::vector<double> dynamic_u_p(size_t len) const;
     std::vector<double> u_t(size_t len) const;
+    /** @brief Spanwise air velocity, outward, over the tip speed. */
+    std::vector<double> u_r(size_t len) const;
+    /** @brief Spanwise in-plane force, outward, normalised as dC_T (zero without yawed flow). */
+    std::vector<double> dC_R(size_t len) const;
     std::vector<double> aoa(size_t len) const;
     std::vector<double> aoa_eff(size_t len) const;
     std::vector<double> gamma(size_t len) const;
@@ -828,6 +838,8 @@ public:
     void fill_dC_Q(double* data, size_t len) const;
     void fill_u_p(double* data, size_t len) const;
     void fill_u_t(double* data, size_t len) const;
+    void fill_u_r(double* data, size_t len) const;
+    void fill_dC_R(double* data, size_t len) const;
     void fill_aoa(double* data, size_t len) const;
     void fill_gamma(double* data, size_t len) const;
     void fill_x(double* data, size_t len) const;

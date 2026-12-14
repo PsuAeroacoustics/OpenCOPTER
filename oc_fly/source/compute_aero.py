@@ -227,6 +227,11 @@ def build_blade(blade_object, requested_elements, geom_directory, R, frame):
 
 	blade_airfoil = BladeAirfoil(airfoils, extents)
 	apply_tip_relief(blade_airfoil, blade_object.get('tip_relief'))
+	yawed_flow = blade_object.get('yawed_flow', False)
+	if not isinstance(yawed_flow, bool):
+		raise ValueError(f"yawed_flow must be true or false, not {yawed_flow!r}")
+	if yawed_flow:
+		set_yawed_flow(blade_airfoil, True)
 
 	x = np.zeros(elements)
 

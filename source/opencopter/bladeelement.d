@@ -151,6 +151,66 @@ struct SectionForces {
 }
 
 /++
+ +	Yawed-flow skin friction (see BladeAirfoil.yawed_flow), added to the
+ +	section forces f. With U_n = sqrt(u_t^2 + u_p^2) the speed normal to the
+ +	span and U = sqrt(U_n^2 + u_r^2) the whole speed, friction with
+ +	coefficient C_d0 acts along the whole velocity: a spanwise force
+ +	dC_R = (1/2)(c/pi) C_d0 U u_r, and along the drag direction
+ +	(1/2)(c/pi) C_d0 (U - U_n) U_n more than the table drag, whose friction
+ +	is at U_n. Returns dC_R.
+ +/
+Chunk add_yawed_flow_friction(ref SectionForces f, const Chunk u_p, const Chunk u_t, const Chunk u_r, const Chunk C_d0, const Chunk chord) {
+	Chunk dC_R;
+	foreach(k; 0..chunk_size) {
+		immutable double U_n = sqrt(u_t[k]*u_t[k] + u_p[k]*u_p[k]);
+		immutable double U = sqrt(U_n*U_n + u_r[k]*u_r[k]);
+		immutable double friction = 0.5*(chord[k]/PI)*C_d0[k];
+		dC_R[k] = friction*U*u_r[k];
+		immutable double dD = friction*(U - U_n)*U_n;
+		f.dC_D[k] += dD;
+		f.dC_T[k] -= dD*f.sin_inflow[k];
+		f.dC_Db[k] += dD*f.cos_inflow[k];
+	}
+	return dC_R;
+}
+
+unittest {
+	// No radial flow, no change; with it, the spanwise force and the
+	// chordwise increment of friction along the whole in-plane velocity.
+	immutable Chunk u_t = 0.6, u_p = 0.05, chord = 0.05, C_d0 = 0.008, theta = 0.1, aoa = 0.04;
+	immutable Chunk C_l = 0.4, C_d = 0.01;
+	immutable base = section_forces(u_p, u_t, C_l, C_d, chord, theta, aoa);
+
+	SectionForces f = base;
+	immutable Chunk none = 0.0;
+	immutable Chunk dC_R0 = add_yawed_flow_friction(f, u_p, u_t, none, C_d0, chord);
+	foreach(k; 0..chunk_size) {
+		assert(dC_R0[k] == 0.0);
+		assert(f.dC_T[k] == base.dC_T[k] && f.dC_Db[k] == base.dC_Db[k] && f.dC_D[k] == base.dC_D[k]);
+	}
+
+	immutable Chunk u_r = -0.3;
+	f = base;
+	immutable Chunk dC_R = add_yawed_flow_friction(f, u_p, u_t, u_r, C_d0, chord);
+	immutable double U_n = sqrt(0.6*0.6 + 0.05*0.05);
+	immutable double U = sqrt(U_n*U_n + 0.09);
+	immutable double q = 0.5*0.05/PI*0.008;
+	foreach(k; 0..chunk_size) {
+		// Along the radial flow, inward here.
+		assert(isClose(dC_R[k], q*U*-0.3));
+		// The friction vector is along the in-plane velocity: its spanwise and
+		// normal-plane parts are in the ratio u_r/U_n.
+		immutable double dD = f.dC_D[k] - base.dC_D[k];
+		assert(isClose(dD + q*U_n*U_n, q*U*U_n));
+		assert(isClose((dD + q*U_n*U_n)*(-0.3/U_n), dC_R[k]));
+		// The increment is resolved like the drag; lift is untouched.
+		assert(isClose(f.dC_Db[k] - base.dC_Db[k], dD*base.cos_inflow[k]));
+		assert(isClose(f.dC_T[k] - base.dC_T[k], -dD*base.sin_inflow[k]));
+		assert(f.dC_L[k] == base.dC_L[k]);
+	}
+}
+
+/++
  +	Resolve the section's lift and drag coefficients C_l, C_d into thrust
  +	and in-plane force. Lift is normal and drag parallel to the effective
  +	relative wind, at theta - aoa_eff from the hub plane; the dynamic
@@ -721,6 +781,7 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 
 		blade_state.chunks[chunk_idx].u_p[] = u_p[];
 		blade_state.chunks[chunk_idx].u_t[] = u_t[];
+		blade_state.chunks[chunk_idx].u_r[] = total_vel_vec[0][]/(rotor.radius*abs(rotor_input.angular_velocity));
 		blade_state.chunks[chunk_idx].theta[] = theta[];
 		blade_state.chunks[chunk_idx].inflow_angle[] = kinematics.inflow_angle[];
 		blade_state.chunks[chunk_idx].aoa[] = kinematics.aoa[];
@@ -824,7 +885,14 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 		blade_state.chunks[chunk_idx].d_gamma[] = blade_state.chunks[chunk_idx].gamma[] - gamma[];
 		blade_state.chunks[chunk_idx].gamma[] = gamma[];
 
-		immutable SectionForces forces = section_forces(u_p, u_t, af_coefficients.C_l, af_coefficients.C_d, blade.chunks[chunk_idx].chord, blade_state.chunks[chunk_idx].theta, blade_state.chunks[chunk_idx].aoa_eff);
+		SectionForces forces = section_forces(u_p, u_t, af_coefficients.C_l, af_coefficients.C_d, blade.chunks[chunk_idx].chord, blade_state.chunks[chunk_idx].theta, blade_state.chunks[chunk_idx].aoa_eff);
+		if(blade.airfoil.yawed_flow) {
+			// The friction coefficient is the section's drag at zero lift.
+			immutable zero_lift = blade.airfoil.compute_coefficients(chunk_idx, blade.airfoil.zero_lift_aoa(chunk_idx), section_conditions);
+			blade_state.chunks[chunk_idx].dC_R[] = add_yawed_flow_friction(forces, u_p, u_t, blade_state.chunks[chunk_idx].u_r, zero_lift.C_d, blade.chunks[chunk_idx].chord)[];
+		} else {
+			blade_state.chunks[chunk_idx].dC_R[] = 0.0;
+		}
 		immutable Chunk dC_L = forces.dC_L;
 		immutable Chunk dC_D = forces.dC_D;
 

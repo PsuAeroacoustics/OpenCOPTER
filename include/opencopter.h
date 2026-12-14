@@ -400,6 +400,10 @@ void oc_blade_state_fill_dC_My(const OC_BladeState* bs, double* data, size_t len
 void oc_blade_state_fill_u_p(const OC_BladeState* bs, double* data, size_t len);
 void oc_blade_state_fill_dynamic_u_p(const OC_BladeState* bs, double* data, size_t len);
 void oc_blade_state_fill_u_t(const OC_BladeState* bs, double* data, size_t len);
+/* Spanwise air velocity (outward, over the tip speed) and spanwise in-plane
+ * force (outward, normalised as dC_T; zero without yawed flow). */
+void oc_blade_state_fill_u_r(const OC_BladeState* bs, double* data, size_t len);
+void oc_blade_state_fill_dC_R(const OC_BladeState* bs, double* data, size_t len);
 void oc_blade_state_fill_aoa(const OC_BladeState* bs, double* data, size_t len);
 void oc_blade_state_fill_aoa_eff(const OC_BladeState* bs, double* data, size_t len);
 void oc_blade_state_fill_gamma(const OC_BladeState* bs, double* data, size_t len);
@@ -660,6 +664,11 @@ void oc_blade_airfoil_fill_coefficients(const OC_BladeAirfoil* blade_af, size_t 
  * default) disables it. */
 void oc_blade_airfoil_set_tip_relief(OC_BladeAirfoil* blade_af, double dmach, double chords);
 void oc_blade_airfoil_get_tip_relief(const OC_BladeAirfoil* blade_af, double* dmach_out, double* chords_out);
+/* Yawed-flow skin friction: the flow along the span adds a spanwise drag and
+ * raises the chordwise drag to the whole in-plane speed, with the section's
+ * zero-lift drag as the friction coefficient. Off (0) by default. */
+void oc_blade_airfoil_set_yawed_flow(OC_BladeAirfoil* blade_af, int enabled);
+int oc_blade_airfoil_get_yawed_flow(const OC_BladeAirfoil* blade_af);
 
 #ifdef __cplusplus
 }

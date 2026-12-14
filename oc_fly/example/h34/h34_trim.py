@@ -131,8 +131,10 @@ def hub_loads(mat):
     Mh = np.trapezoid(dT*(r - e), r, axis=-1)       # hinge moment, per blade
     Fd = np.trapezoid(dD, r, axis=-1)               # in-plane, against the rotation
     Q = np.trapezoid(dD*r, r, axis=-1)
+    # Spanwise force, outward (the yawed-flow friction; absent or zero without it).
+    Fr = np.trapezoid(a['blade_load_dC_R'][0][:, :n], r, axis=-1) if 'blade_load_dC_R' in a else 0.0*Fd
     return dict(C_T=T.sum(0).mean(), C_Q=Q.sum(0).mean(),
-                C_H=(Fd*np.sin(p)).sum(0).mean(), C_Y=(-Fd*np.cos(p)).sum(0).mean(),
+                C_H=(Fd*np.sin(p) + Fr*np.cos(p)).sum(0).mean(), C_Y=(-Fd*np.cos(p) + Fr*np.sin(p)).sum(0).mean(),
                 Mh0=Mh.mean(), Mh1c=2*(Mh*np.cos(p)).mean(), Mh1s=2*(Mh*np.sin(p)).mean())
 
 

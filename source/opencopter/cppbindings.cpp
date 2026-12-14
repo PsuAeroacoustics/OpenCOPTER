@@ -609,6 +609,15 @@ void BladeAirfoil::set_tip_relief(double dmach, double chords) {
     oc_blade_airfoil_set_tip_relief(bap(*this), dmach, chords);
 }
 
+void BladeAirfoil::set_yawed_flow(bool enabled) {
+    OC_CHECK(ptr_, "BladeAirfoil::set_yawed_flow called on null object");
+    oc_blade_airfoil_set_yawed_flow(bap(*this), enabled ? 1 : 0);
+}
+
+bool BladeAirfoil::yawed_flow() const {
+    return ptr_ && oc_blade_airfoil_get_yawed_flow(bap(*this)) != 0;
+}
+
 std::pair<double, double> BladeAirfoil::tip_relief() const {
     double dmach = 0.0, chords = 0.0;
     if (ptr_) oc_blade_airfoil_get_tip_relief(bap(*this), &dmach, &chords);
@@ -844,7 +853,7 @@ BS_VEC(dC_T); BS_VEC(dC_Db); BS_VEC(dC_Db_profile); BS_VEC(dC_Db_induced);
 BS_VEC(dynamic_dC_Db_profile); BS_VEC(dynamic_dC_Db_induced); BS_VEC(dC_N);
 BS_VEC(dC_c); BS_VEC(dC_D); BS_VEC(dC_T_dot); BS_VEC(dC_Q); BS_VEC(dC_L);
 BS_VEC(dC_l); BS_VEC(dC_Mz); BS_VEC(dC_My); BS_VEC(u_p); BS_VEC(dynamic_u_p);
-BS_VEC(u_t); BS_VEC(aoa); BS_VEC(aoa_eff); BS_VEC(gamma); BS_VEC(r_c);
+BS_VEC(u_t); BS_VEC(u_r); BS_VEC(dC_R); BS_VEC(aoa); BS_VEC(aoa_eff); BS_VEC(gamma); BS_VEC(r_c);
 BS_VEC(x); BS_VEC(y); BS_VEC(z);
 #undef BS_VEC
 
@@ -857,7 +866,7 @@ BS_VECF(dC_Df); BS_VECF(dC_Nf); BS_VECF(dC_cf); BS_VECF(dC_Tf); BS_VECF(dC_Qf);
     OC_CHECK(ptr_, "BladeState::fill_" #name " called on null object"); \
     oc_blade_state_fill_##name(bst(*this),data,len); }
 BS_FILL(dC_T); BS_FILL(dC_Db); BS_FILL(dC_N); BS_FILL(dC_D); BS_FILL(dC_L);
-BS_FILL(dC_Q); BS_FILL(u_p); BS_FILL(u_t); BS_FILL(aoa); BS_FILL(gamma);
+BS_FILL(dC_Q); BS_FILL(u_p); BS_FILL(u_t); BS_FILL(u_r); BS_FILL(dC_R); BS_FILL(aoa); BS_FILL(gamma);
 BS_FILL(x); BS_FILL(y); BS_FILL(z); BS_FILL(r_c);
 #undef BS_FILL
 

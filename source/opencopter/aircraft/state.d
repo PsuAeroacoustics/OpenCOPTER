@@ -274,6 +274,12 @@ extern (C++) struct BladeStateChunk {
 	 +/
 	Chunk dC_Db;
 	/++
+	 +	Spanwise in-plane force, along the blade's span axis and positive
+	 +	outward, normalised as dC_T: the yawed-flow skin friction of the
+	 +	radial flow (see BladeAirfoil.yawed_flow). Zero without it.
+	 +/
+	Chunk dC_R;
+	/++
 	 +  Spanwise drag coefficient distribution in blade frame
 	 +/
 	Chunk dC_Db_induced;
@@ -333,6 +339,11 @@ extern (C++) struct BladeStateChunk {
 	Chunk dynamic_u_p;
 	Chunk shed_u_p;
 	Chunk u_t;
+	/++
+	 +	Spanwise (radial) velocity of the air past the section, along the
+	 +	blade's span axis, positive outward, over the tip speed.
+	 +/
+	Chunk u_r;
 	/++
 	 +	Spanwise angle of attack
 	 +/
