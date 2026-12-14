@@ -1218,11 +1218,17 @@ void compute_rotor_properties(RG, RS, RIS, AS, WIS, WG, W)(auto ref RG rotor, au
 			);
 			auto blade_frame_moments = Vec4(0.0, rotor_state.blade_states[blade_idx].C_My, rotor_state.blade_states[blade_idx].C_Mz, 0.0);
 			
-			auto global_frame_forces = aero_frame.to_global*blade_frame_forces; //back corrected!!
-			auto rotor_frame_forces = rotor.frame.inverse_global_matrix*global_frame_forces;
+			// Hub loads are resolved in the non-rotating hub frame, the rotor
+			// frame's parent: the rotor frame spins about the shaft (its z
+			// axis, which it shares with the parent), so thrust and torque are
+			// the same in either, but the in-plane moments must not rotate
+			// with the blades.
+			immutable Mat4 global_to_hub = rotor.frame.parent.inverse_global_matrix;
+			auto global_frame_forces = aero_frame.to_global*blade_frame_forces;
+			auto rotor_frame_forces = global_to_hub*global_frame_forces;
 
-			auto global_frame_moments = aero_frame.to_global*blade_frame_moments; //corrected!!
-			auto rotor_frame_moments = rotor.frame.parent.inverse_global_matrix*global_frame_moments; //corrected!!
+			auto global_frame_moments = aero_frame.to_global*blade_frame_moments;
+			auto rotor_frame_moments = global_to_hub*global_frame_moments;
 
 			C_T += rotor_frame_forces[2];
 			rotor_state.C_Q += rotor_frame_moments[2];
