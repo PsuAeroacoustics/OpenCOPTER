@@ -1131,16 +1131,18 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 									wake_element_found[rotor_idx][t_idx] = True
 									wake_element_blade[rotor_idx, t_idx] = blade_idx
 
-						z_loading = z_loading.astype(np.float32)
+						# WOPWOP takes the force on the blade (not on the fluid), per
+						# unit span, in the patch frame: x along the span, y the
+						# direction of rotation for positive omega, z normal to the
+						# rotor plane. The patch frame carries no blade pitch, so
+						# the loads are thrust and the in-plane force resisting
+						# rotation.
+						fill_dC_Tf(blade, z_loading)
+						fill_dC_Dbf(blade, y_loading)
 
-						fill_dC_Nf(blade, z_loading)
-						fill_dC_cf(blade, x_loading)
-
-						z_loading = -z_loading*atmo.density*math.pi*radii[rotor_idx]**3.0*abs(omegas[rotor_idx])**2.0
-						#x_loading = -x_loading*atmo.density*math.pi*radii[rotor_idx]**3.0*abs(omegas[rotor_idx])**2.0
-
-						loading_data.set_z_loading_array(z_loading.astype(np.float32))
-						loading_data.set_y_loading_array(y_loading)
+						load_scale = atmo.density*math.pi*radii[rotor_idx]**3.0*abs(omegas[rotor_idx])**2.0
+						loading_data.set_z_loading_array((z_loading*load_scale).astype(np.float32))
+						loading_data.set_y_loading_array((-math.copysign(1.0, omegas[rotor_idx])*load_scale*y_loading).astype(np.float32))
 						loading_data.set_x_loading_array(x_loading)
 						append_loading_data(loading_files[rotor_idx][blade_idx], loading_data)
 
