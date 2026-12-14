@@ -27,6 +27,38 @@ import std.range;
 import std.stdio;
 import std.typecons;
 
+/// The mass flow parameters (Peters and He, 1991) from the in-plane advance
+/// ratio mu, the freestream's through-flow lambda_f (positive down through the
+/// disk, as the wake skew angle takes it) and the mean inflow lambda_m:
+/// V_T = sqrt(mu^2 + (lambda_f + lambda_m)^2) for the mean state and
+/// V = (mu^2 + (lambda_f + lambda_m)(lambda_f + 2 lambda_m))/V_T for the
+/// others. They keep the sign of the flow through the disk: the momentum
+/// relation they come from holds in the windmill state as written.
+@nogc Tuple!(double, "V_T", double, "V") mass_flow_parameters(double mu, double lambda_f, double lambda_m) {
+	immutable double through_flow = lambda_f + lambda_m;
+	immutable double V_T = sqrt(mu*mu + through_flow*through_flow);
+	return typeof(return)(V_T, (mu*mu + through_flow*(lambda_f + 2.0*lambda_m))/V_T);
+}
+
+unittest {
+	// Edgewise flight with no freestream through-flow: V_T is the resultant,
+	// and V tends to 2 lambda_m in hover.
+	auto mf = mass_flow_parameters(0.3, 0.0, 0.02);
+	assert(isClose(mf.V_T, sqrt(0.09 + 0.0004)));
+	assert(isClose(mf.V, (0.09 + 0.02*0.04)/sqrt(0.09 + 0.0004)));
+	mf = mass_flow_parameters(0.0, 0.0, 0.05);
+	assert(isClose(mf.V_T, 0.05) && isClose(mf.V, 0.1));
+	// Axial climb enters both, with no in-plane flow: momentum theory's
+	// lambda_c + lambda_m and lambda_c + 2 lambda_m.
+	mf = mass_flow_parameters(0.0, 0.05, 0.03);
+	assert(isClose(mf.V_T, 0.08) && isClose(mf.V, 0.11));
+	// The in-plane advance ratio enters as itself, whatever the through-flow
+	// (it used to be scaled by the sine of the wake skew).
+	mf = mass_flow_parameters(0.4, -0.1, 0.01);
+	assert(isClose(mf.V_T, sqrt(0.16 + 0.0081)));
+	assert(isClose(mf.V, (0.16 + (-0.09)*(-0.08))/sqrt(0.16 + 0.0081)));
+}
+
 void build_vlm_matrix(ArrayContainer AC)(HuangPetersInflowT!AC infl, double advance_ratio, double axial_advance_ratio) {
 	
 	if(infl.average_inflow != 0) {
@@ -193,13 +225,9 @@ void build_vlm_matrix(ArrayContainer AC)(HuangPetersInflowT!AC infl, double adva
 
 	
 
-	// The mass flow parameters keep the sign of the flow through the disk
-	// (the true skew angle): the momentum relation they come from holds in
-	// the windmill state as written.
-	immutable v_inf_sin_squared = (advance_ratio*sin(infl.chi))^^2.0;
-	immutable v_inf_cos = advance_ratio*cos(infl.chi);
-	immutable double Vt = sqrt(v_inf_sin_squared + (v_inf_cos + infl.average_inflow)^^2.0);
-	immutable double V = (v_inf_sin_squared + (v_inf_cos + infl.average_inflow)*(v_inf_cos + 2.0*infl.average_inflow))/Vt;
+	immutable mass_flow = mass_flow_parameters(advance_ratio, axial_advance_ratio, infl.average_inflow);
+	immutable double Vt = mass_flow.V_T;
+	immutable double V = mass_flow.V;
 
 	infl.LM_c_scratch[] = infl.VLM_c[0][];// * alpha[];
 
@@ -1961,30 +1989,32 @@ unittest {
 	// Skewed flow (60 deg), thrust and fore-aft moment loadings: the in-plane
 	// velocity against an independent evaluation of the same series and
 	// compositions, at points above the disk, on it and its axis, in the
-	// downstream blend, and below the disk inside and outside the wake.
+	// downstream blend, and below the disk inside and outside the wake. Each
+	// case has one load, so its states, and these velocities, scale with the
+	// reciprocal of that load's mass flow parameter.
 	// [x, y, z, v_x, v_y]
 	immutable double[5][][2] reference = [[
-		[0.6, 0.5, -0.4, -5.069423332874e-01, -2.501735162982e-01],
-		[0.3, -0.4, 0.0, -1.098652671371e+00, 6.044582117104e-01],
-		[0.0, 0.0, 0.0, -1.201787787984e+00, 0.000000000000e+00],
-		[0.0, 0.0, -0.3, -5.979747155943e-01, 0.000000000000e+00],
-		[-1.8, 0.5, -0.2, 3.575642673303e-01, -1.876135350480e-01],
-		[-2.0, 0.5, 0.0, 3.285082149713e-01, -1.800167126369e-01],
-		[-0.9, 0.3, 0.5, -1.823925910095e+00, -1.250879650205e-01],
-		[1.3, 0.5, 0.4, -1.852244426964e-01, -1.388560644396e-01],
-		[-0.2, -0.6, 1.0, 5.650474394064e-01, -2.294705507474e-01],
-		[-1.5, 1.3, -0.1, 1.647470933219e-01, -2.411321592139e-01]
+		[0.6, 0.5, -0.4, -4.390249388807e-01, -2.166566204683e-01],
+		[0.3, -0.4, 0.0, -9.514611233430e-01, 5.234761668674e-01],
+		[0.0, 0.0, 0.0, -1.040778754352e+00, 0.000000000000e+00],
+		[0.0, 0.0, -0.3, -5.178612945255e-01, 0.000000000000e+00],
+		[-1.8, 0.5, -0.2, 3.096597389936e-01, -1.624780874454e-01],
+		[-2.0, 0.5, 0.0, 2.844964595170e-01, -1.558990462493e-01],
+		[-0.9, 0.3, 0.5, -1.579566172763e+00, -1.083293554155e-01],
+		[1.3, 0.5, 0.4, -1.604090727769e-01, -1.202528792742e-01],
+		[-0.2, -0.6, 1.0, 4.893454368693e-01, -1.987273263677e-01],
+		[-1.5, 1.3, -0.1, 1.426751680164e-01, -2.088265755486e-01]
 	], [
-		[0.6, 0.5, -0.4, -1.989907136505e-01, -2.062292535870e-01],
-		[0.3, -0.4, 0.0, -1.101775119182e-01, 6.187279219654e-01],
-		[0.0, 0.0, 0.0, 8.278823554829e-01, 0.000000000000e+00],
-		[0.0, 0.0, -0.3, 3.819826951375e-01, 0.000000000000e+00],
-		[-1.8, 0.5, -0.2, -2.586498530595e-02, 4.788581402189e-02],
-		[-2.0, 0.5, 0.0, -1.958341520548e-02, 5.731077550765e-02],
-		[-0.9, 0.3, 0.5, -2.998574469032e-02, -6.013091012656e-01],
-		[1.3, 0.5, 0.4, 7.449269372271e-03, -1.000702138427e-02],
-		[-0.2, -0.6, 1.0, 2.024453802846e-02, -1.501843866815e-01],
-		[-1.5, 1.3, -0.1, 5.289849637631e-04, 3.549218304121e-02]
+		[0.6, 0.5, -0.4, -1.723310131386e-01, -1.785997726099e-01],
+		[0.3, -0.4, 0.0, -9.541652424694e-02, 5.358340984529e-01],
+		[0.0, 0.0, 0.0, 7.169671511932e-01, 0.000000000000e+00],
+		[0.0, 0.0, -0.3, 3.308067177952e-01, 0.000000000000e+00],
+		[-1.8, 0.5, -0.2, -2.239973434347e-02, 4.147033142386e-02],
+		[-2.0, 0.5, 0.0, -1.695973506081e-02, 4.963258750022e-02],
+		[-0.9, 0.3, 0.5, -2.596841665322e-02, -5.207489572229e-01],
+		[1.3, 0.5, 0.4, 6.451256516021e-03, -8.666334734993e-03],
+		[-0.2, -0.6, 1.0, 1.753228422053e-02, -1.300634941180e-01],
+		[-1.5, 1.3, -0.1, 4.581144168389e-04, 3.073713214946e-02]
 	]];
 
 	immutable double chi = PI/3.0;
