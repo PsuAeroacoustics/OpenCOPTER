@@ -241,12 +241,31 @@ OC_AirfoilModel* airfoil = oc_compressible_airfoil_create(nf, &copt);
 
 ### Yawed Flow
 
-Section lift and the table drag come from the flow normal to the span, u<sub>t</sub> and u<sub>p</sub>, by the independence principle. The flow along the span, u<sub>r</sub> (about &mu; cos &psi; in edgewise flight), still drags the blade through skin friction, which the tables, measured with no spanwise flow, leave out. With yawed flow on, friction with the section's zero-lift drag coefficient c<sub>d0</sub> as its coefficient acts along the whole in-plane velocity, of speed U = (U<sub>n</sub><sup>2</sup> + u<sub>r</sub><sup>2</sup>)<sup>1/2</sup> with U<sub>n</sub> = (u<sub>t</sub><sup>2</sup> + u<sub>p</sub><sup>2</sup>)<sup>1/2</sup>. This adds two terms:
+Section lift and the table drag come from the flow normal to the span, u<sub>t</sub> and u<sub>p</sub>, by the independence principle. The flow along the span, u<sub>r</sub>, is about &mu; cos &psi; in edgewise flight. The tables were measured with no spanwise flow, so they leave out any force it causes. Writing U<sub>n</sub> = (u<sub>t</sub><sup>2</sup> + u<sub>p</sub><sup>2</sup>)<sup>1/2</sup> and U = (U<sub>n</sub><sup>2</sup> + u<sub>r</sub><sup>2</sup>)<sup>1/2</sup>, the yawed-flow setting chooses how that force is modelled:
 
-- a spanwise force dC<sub>R</sub> = &frac12;(c/&pi;) c<sub>d0</sub> U u<sub>r</sub>, outward along the span and normalised as dC<sub>T</sub>;
-- a drag increment &frac12;(c/&pi;) c<sub>d0</sub> (U &minus; U<sub>n</sub>) U<sub>n</sub>, because the table's friction is at U<sub>n</sub>. It is resolved into dC<sub>T</sub> and dC<sub>Db</sub> like the drag.
+- `off` (the default): no spanwise force.
+- `friction`: skin friction, with the section's zero-lift drag coefficient c<sub>d0</sub> as its coefficient, acts along the whole in-plane velocity. This adds a spanwise force dC<sub>R</sub> = &frac12;(c/&pi;) c<sub>d0</sub> U u<sub>r</sub>, and raises the drag by &frac12;(c/&pi;) c<sub>d0</sub> (U &minus; U<sub>n</sub>) U<sub>n</sub>, because the table's friction is at U<sub>n</sub>. Pressure drag stays with the flow normal to the span.
+- `full`: the whole section drag D acts along the whole in-plane velocity. The chordwise drag is unchanged, and the spanwise force is dC<sub>R</sub> = D u<sub>r</sub>/U<sub>n</sub>. Past stall this turns the pressure drag toward the spanwise flow too, so it gives the larger spanwise force of the two.
 
-The spanwise force acts on the hub as an in-plane force with no torque. At high advance ratio it is a large part of the rotor's H-force, which is aft at &psi; = 0 and 180&deg;, where the blade lies along the freestream. Yawed flow is off by default. It is set per blade with `set_yawed_flow(blade_airfoil, True)` (C: `oc_blade_airfoil_set_yawed_flow`, C++: `BladeAirfoil::set_yawed_flow`), or with `"yawed_flow": true` in an oc_fly blade. The section's u<sub>r</sub> and dC<sub>R</sub> are read with `fill_u_rd` and `fill_dC_R`.
+dC<sub>R</sub> points outward along the span and is normalised as dC<sub>T</sub>. It acts on the hub as an in-plane force with no torque. At high advance ratio it is a large part of the rotor's H-force, which is aft at &psi; = 0 and 180&deg;, where the blade lies along the freestream. The setting is per blade:
+
+- Python: `set_yawed_flow(blade_airfoil, "friction")`
+- C: `oc_blade_airfoil_set_yawed_flow` with `OC_YAWED_FLOW_FRICTION` or `OC_YAWED_FLOW_FULL`
+- C++: `BladeAirfoil::set_yawed_flow`
+- oc_fly: `"yawed_flow"` on a blade
+
+The section's u<sub>r</sub> and dC<sub>R</sub> are read with `fill_u_rd` and `fill_dC_R`, and the blade's total spanwise force is the blade state's `C_R`.
+
+### Root End Drag
+
+A blade is usually joined to the hub by a root end, such as a spar, cuff or shank, that is not an airfoil, and at high advance ratio its drag matters. The root-drag setting models it from `r_start` out to the first section as a non-lifting bluff body with no circulation and no wake. Its drag uses coefficient c<sub>d</sub> on a reference chord (the first section's by default), on the velocity normal to the span (the cross-flow principle): dD = &frac12;(c/&pi;) c<sub>d</sub> U<sub>n</sub> (u<sub>t</sub>, u<sub>p</sub>). Along the root end, u<sub>t</sub> changes with radius as the rotation does, and u<sub>p</sub> is the first section's. Its loads are included in the blade state's totals: thrust `C_T`, in-plane force against the rotation `C_Db`, and the moments `C_My` and `C_Mz` about the hub. Through these they reach the rotor's thrust and torque. The setting is part of the blade geometry:
+
+- Python: `blade.set_root_drag(r_start, c_d, chord)` on a `BladeGeometry`
+- C: `oc_blade_geometry_set_root_drag`
+- C++: `BladeGeometry::set_root_drag`
+- oc_fly: `"root_drag"` on a blade
+
+A zero c<sub>d</sub>, the default, disables it.
 
 ## Bound Circulation and Near Wake
 
@@ -370,7 +389,8 @@ Each ```Blade``` object has the following fields:
 | ```theta_tw``` | Linear twist slope of the blade |
 | ```airfoils``` | Array of ```Airfoil``` objects, each covering a spanwise extent of the blade |
 | ```tip_relief``` | Optional. Transonic tip relief for drag, used by the drag-divergence correction and by C81 drag lookups: ```true``` for the standard relief (a Mach decrement of 0.08 at the tip, over one chord), or ```{"dmach": 0.08, "chords": 1.0}``` |
-| ```yawed_flow``` | Optional, default ```false```. Skin friction of the spanwise flow (see [Yawed Flow](#yawed-flow)): a spanwise drag, and chordwise drag at the whole in-plane speed |
+| ```yawed_flow``` | Optional, default ```"off"```. How the spanwise flow acts on the sections (see [Yawed Flow](#yawed-flow)): ```"friction"``` (or ```true```), skin friction along the whole in-plane velocity; ```"full"```, the whole section drag along it |
+| ```root_drag``` | Optional. Non-lifting root end from ```r_start``` (over R) to the first section (see [Root End Drag](#root-end-drag)): ```{"r_start": 0.08, "c_d": 0.04}```, with an optional ```chord``` over R (default the first section's) |
 | ```near_wake``` | Optional. Bound-circulation model (see [Bound Circulation and Near Wake](#bound-circulation-and-near-wake)): ```{"model": "near_wake", "angle_deg": 40, "num_trailers": 2, "inboard_core_radius": 1.5}```, every key optional, or ```{"model": "legacy"}``` |
 
 Each ```Airfoil``` object has an ```extent``` (```[r_start, r_end]```, non-dimensional radius), a ```thickness```, a ```type``` and the fields that type needs:
@@ -461,7 +481,7 @@ The ```flight_conditions``` field is an array of ```flight_condition``` objects 
 
 If multiple ```flight_condition```s are specified, oc_fly will simulate each one.
 
-Setting `results: {blade_load_history: true}` adds every blade's spanwise loads over the output revolutions to `results.mat`: `blade_load_dC_T` and `blade_load_dC_Db` (rotor &times; blade &times; step &times; element; the normal force and the in-plane force, positive against the rotation, per unit r/R, normalised by &rho;&pi;R<sup>2</sup>(&Omega;R)<sup>2</sup>), `blade_load_azimuth` (rotor &times; blade &times; step, radians), `blade_load_r` (rotor &times; element), `blade_load_dC_R` (the spanwise force, outward, normalised as dC<sub>T</sub>; zero without [yawed flow](#yawed-flow)), and the section velocities `blade_load_u_t`, `blade_load_u_p` and `blade_load_u_r` (on &Omega;R, u<sub>p</sub> positive down through the disk, u<sub>r</sub> outward along the span) with the effective angle of attack the polar is read at, `blade_load_aoa_eff` (radians). From them a script can form hub loads the rotor state does not carry, such as the in-plane H and Y forces or the flap-hinge moments.
+Setting `results: {blade_load_history: true}` adds every blade's spanwise loads over the output revolutions to `results.mat`: `blade_load_dC_T` and `blade_load_dC_Db` (rotor &times; blade &times; step &times; element; the normal force and the in-plane force, positive against the rotation, per unit r/R, normalised by &rho;&pi;R<sup>2</sup>(&Omega;R)<sup>2</sup>), `blade_load_azimuth` (rotor &times; blade &times; step, radians), `blade_load_r` (rotor &times; element), `blade_load_dC_R` (the spanwise force, outward, normalised as dC<sub>T</sub>; zero without [yawed flow](#yawed-flow)), `blade_load_totals` (rotor &times; blade &times; step &times; 5: each blade's C<sub>T</sub>, in-plane force against the rotation, spanwise force, and moments about the hub of the normal and in-plane forces, including the [root end](#root-end-drag), which the spanwise arrays leave out), and the section velocities `blade_load_u_t`, `blade_load_u_p` and `blade_load_u_r` (on &Omega;R, u<sub>p</sub> positive down through the disk, u<sub>r</sub> outward along the span) with the effective angle of attack the polar is read at, `blade_load_aoa_eff` (radians). From them a script can form hub loads the rotor state does not carry, such as the in-plane H and Y forces or the flap-hinge moments.
 
 ### In-Plane Inflow
 

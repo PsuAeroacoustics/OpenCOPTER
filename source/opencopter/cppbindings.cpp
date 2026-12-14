@@ -399,6 +399,10 @@ void BladeGeometry::set_near_wake(const NearWakeSettings& s) {
     OC_NearWakeSettings c{static_cast<int>(s.model), s.angle, s.num_trailers, s.inboard_core_radius, s.tolerance, s.max_iterations};
     if (oc_blade_geometry_set_near_wake(bgp(*this), &c) != 0) throw std::invalid_argument("BladeGeometry::set_near_wake: invalid settings");
 }
+void BladeGeometry::set_root_drag(double r_start, double c_d, double chord) {
+    OC_CHECK(ptr_, "BladeGeometry::set_root_drag called on null object");
+    if (oc_blade_geometry_set_root_drag(bgp(*this), r_start, c_d, chord) != 0) throw std::invalid_argument("BladeGeometry::set_root_drag: invalid settings");
+}
 NearWakeSettings BladeGeometry::near_wake() const {
     OC_NearWakeSettings c = ptr_ ? oc_blade_geometry_get_near_wake(bgp(*this)) : oc_near_wake_settings_default();
     NearWakeSettings s;
@@ -609,13 +613,13 @@ void BladeAirfoil::set_tip_relief(double dmach, double chords) {
     oc_blade_airfoil_set_tip_relief(bap(*this), dmach, chords);
 }
 
-void BladeAirfoil::set_yawed_flow(bool enabled) {
+void BladeAirfoil::set_yawed_flow(YawedFlow model) {
     OC_CHECK(ptr_, "BladeAirfoil::set_yawed_flow called on null object");
-    oc_blade_airfoil_set_yawed_flow(bap(*this), enabled ? 1 : 0);
+    oc_blade_airfoil_set_yawed_flow(bap(*this), static_cast<int>(model));
 }
 
-bool BladeAirfoil::yawed_flow() const {
-    return ptr_ && oc_blade_airfoil_get_yawed_flow(bap(*this)) != 0;
+BladeAirfoil::YawedFlow BladeAirfoil::yawed_flow() const {
+    return static_cast<YawedFlow>(ptr_ ? oc_blade_airfoil_get_yawed_flow(bap(*this)) : 0);
 }
 
 std::pair<double, double> BladeAirfoil::tip_relief() const {
@@ -846,6 +850,8 @@ double BladeState::C_T() const { return ptr_ ? oc_blade_state_get_C_T(bst(*this)
 double BladeState::C_Q() const { return ptr_ ? oc_blade_state_get_C_Q(bst(*this)) : 0; }
 double BladeState::C_L() const { return ptr_ ? oc_blade_state_get_C_L(bst(*this)) : 0; }
 double BladeState::C_D() const { return ptr_ ? oc_blade_state_get_C_D(bst(*this)) : 0; }
+double BladeState::C_Db() const { return ptr_ ? oc_blade_state_get_C_Db(bst(*this)) : 0; }
+double BladeState::C_R() const { return ptr_ ? oc_blade_state_get_C_R(bst(*this)) : 0; }
 
 #define BS_VEC(name) std::vector<double> BladeState::name(size_t len) const { \
     std::vector<double> d(len); if(ptr_) oc_blade_state_fill_##name(bst(*this),d.data(),len); return d; }

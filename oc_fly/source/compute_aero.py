@@ -165,6 +165,27 @@ def apply_tip_relief(blade_airfoil, settings):
 		raise ValueError(f"Unrecognized tip_relief setting: {settings!r}")
 	set_tip_relief(blade_airfoil, float(settings['dmach']), float(settings.get('chords', 1.0)))
 
+def apply_yawed_flow(blade_airfoil, settings):
+	"""Set how the flow along the span acts on a blade's sections: "friction" (or true), "full", or "off" (or false/None, the default)."""
+	if settings is None or settings is False or settings == 'off':
+		return
+	if settings is True:
+		settings = 'friction'
+	if settings not in ('friction', 'full'):
+		raise ValueError(f"yawed_flow must be true, false, \"off\", \"friction\" or \"full\", not {settings!r}")
+	set_yawed_flow(blade_airfoil, settings)
+
+def apply_root_drag(blade, settings):
+	"""Set a blade's non-lifting root end from its "root_drag" object: r_start (over R), c_d (on the chord, on the velocity normal to the span) and optionally chord (over R; default the first section's)."""
+	if settings is None:
+		return
+	if not isinstance(settings, dict):
+		raise ValueError(f"root_drag must be an object, not {settings!r}")
+	unknown = set(settings) - {'r_start', 'c_d', 'chord'}
+	if unknown:
+		raise ValueError(f"Unrecognized root_drag keys: {sorted(unknown)}")
+	blade.set_root_drag(float(settings['r_start']), float(settings['c_d']), float(settings.get('chord', 0.0)))
+
 def apply_near_wake(blade, settings):
 	"""Set a blade's bound-circulation and trailed-wake model from its "near_wake" object.
 
@@ -227,11 +248,7 @@ def build_blade(blade_object, requested_elements, geom_directory, R, frame):
 
 	blade_airfoil = BladeAirfoil(airfoils, extents)
 	apply_tip_relief(blade_airfoil, blade_object.get('tip_relief'))
-	yawed_flow = blade_object.get('yawed_flow', False)
-	if not isinstance(yawed_flow, bool):
-		raise ValueError(f"yawed_flow must be true or false, not {yawed_flow!r}")
-	if yawed_flow:
-		set_yawed_flow(blade_airfoil, True)
+	apply_yawed_flow(blade_airfoil, blade_object.get('yawed_flow'))
 
 	x = np.zeros(elements)
 
@@ -325,6 +342,7 @@ def build_blade(blade_object, requested_elements, geom_directory, R, frame):
 	blade.blade_length = R*(1.0 - r_c)
 	blade.frame = frame
 	apply_near_wake(blade, blade_object.get('near_wake'))
+	apply_root_drag(blade, blade_object.get('root_drag'))
 
 	# if omega < 0:
 	#     # neg_twist = -twist

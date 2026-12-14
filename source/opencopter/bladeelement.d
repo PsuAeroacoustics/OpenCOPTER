@@ -1,7 +1,7 @@
 module opencopter.bladeelement;
 
 import opencopter.aircraft;
-import opencopter.airfoilmodels : ChunkFlowConditions;
+import opencopter.airfoilmodels : ChunkFlowConditions, YawedFlow;
 import opencopter.atmosphere;
 import opencopter.inflow;
 import opencopter.liftmodels;
@@ -150,64 +150,137 @@ struct SectionForces {
 	Chunk dC_T, dC_Db;
 }
 
-/++
- +	Yawed-flow skin friction (see BladeAirfoil.yawed_flow), added to the
- +	section forces f. With U_n = sqrt(u_t^2 + u_p^2) the speed normal to the
- +	span and U = sqrt(U_n^2 + u_r^2) the whole speed, friction with
- +	coefficient C_d0 acts along the whole velocity: a spanwise force
- +	dC_R = (1/2)(c/pi) C_d0 U u_r, and along the drag direction
- +	(1/2)(c/pi) C_d0 (U - U_n) U_n more than the table drag, whose friction
- +	is at U_n. Returns dC_R.
- +/
-Chunk add_yawed_flow_friction(ref SectionForces f, const Chunk u_p, const Chunk u_t, const Chunk u_r, const Chunk C_d0, const Chunk chord) {
+/// The section drag coefficient and spanwise force of yawed flow (see yawed_flow_terms).
+struct YawedFlowTerms {
+	/// Drag coefficient to resolve with the flow normal to the span.
+	Chunk C_d;
+	/// Spanwise force, outward, normalised as dC_T.
 	Chunk dC_R;
+}
+
+/++
+ +	Yawed flow (see BladeAirfoil.yawed_flow) for a section with table drag
+ +	C_d. With U_n = sqrt(u_t^2 + u_p^2) the speed normal to the span and
+ +	U = sqrt(U_n^2 + u_r^2) the whole speed:
+ +
+ +	friction: friction with coefficient C_d0 acts along the whole velocity,
+ +	so the drag along the normal flow is (1/2)(c/pi) C_d0 (U - U_n) U_n more
+ +	than the table's, whose friction is at U_n (C_d gains C_d0 (U - U_n)/U_n),
+ +	and dC_R = (1/2)(c/pi) C_d0 U u_r.
+ +	full: the section drag acts along the whole velocity, chordwise drag
+ +	unchanged, so dC_R = (1/2)(c/pi) C_d U_n u_r.
+ +	off: C_d unchanged and no spanwise force.
+ +
+ +	C_d0 is read only for friction.
+ +/
+YawedFlowTerms yawed_flow_terms(YawedFlow model, const Chunk C_d, const Chunk C_d0, const Chunk u_p, const Chunk u_t, const Chunk u_r, const Chunk chord) {
+	YawedFlowTerms terms;
+	terms.C_d[] = C_d[];
+	terms.dC_R[] = 0.0;
+	if(model == YawedFlow.off) return terms;
 	foreach(k; 0..chunk_size) {
 		immutable double U_n = sqrt(u_t[k]*u_t[k] + u_p[k]*u_p[k]);
-		immutable double U = sqrt(U_n*U_n + u_r[k]*u_r[k]);
-		immutable double friction = 0.5*(chord[k]/PI)*C_d0[k];
-		dC_R[k] = friction*U*u_r[k];
-		immutable double dD = friction*(U - U_n)*U_n;
-		f.dC_D[k] += dD;
-		f.dC_T[k] -= dD*f.sin_inflow[k];
-		f.dC_Db[k] += dD*f.cos_inflow[k];
+		immutable double q = 0.5*(chord[k]/PI);
+		if(model == YawedFlow.friction) {
+			immutable double U = sqrt(U_n*U_n + u_r[k]*u_r[k]);
+			if(U_n > 0.0) terms.C_d[k] += C_d0[k]*(U - U_n)/U_n;
+			terms.dC_R[k] = q*C_d0[k]*U*u_r[k];
+		} else {
+			terms.dC_R[k] = q*C_d[k]*U_n*u_r[k];
+		}
 	}
-	return dC_R;
+	return terms;
 }
 
 unittest {
-	// No radial flow, no change; with it, the spanwise force and the
-	// chordwise increment of friction along the whole in-plane velocity.
 	immutable Chunk u_t = 0.6, u_p = 0.05, chord = 0.05, C_d0 = 0.008, theta = 0.1, aoa = 0.04;
 	immutable Chunk C_l = 0.4, C_d = 0.01;
+	immutable double U_n = sqrt(0.6*0.6 + 0.05*0.05);
+	immutable double q = 0.5*0.05/PI;
 	immutable base = section_forces(u_p, u_t, C_l, C_d, chord, theta, aoa);
 
-	SectionForces f = base;
-	immutable Chunk none = 0.0;
-	immutable Chunk dC_R0 = add_yawed_flow_friction(f, u_p, u_t, none, C_d0, chord);
-	foreach(k; 0..chunk_size) {
-		assert(dC_R0[k] == 0.0);
-		assert(f.dC_T[k] == base.dC_T[k] && f.dC_Db[k] == base.dC_Db[k] && f.dC_D[k] == base.dC_D[k]);
+	// Off, or no spanwise flow: no change.
+	immutable Chunk none = 0.0, u_r = -0.3;
+	foreach(model; [YawedFlow.off, YawedFlow.friction, YawedFlow.full]) {
+		immutable t = yawed_flow_terms(model, C_d, C_d0, u_p, u_t, model == YawedFlow.off ? u_r : none, chord);
+		foreach(k; 0..chunk_size) assert(t.C_d[k] == C_d[k] && t.dC_R[k] == 0.0);
 	}
 
-	immutable Chunk u_r = -0.3;
-	f = base;
-	immutable Chunk dC_R = add_yawed_flow_friction(f, u_p, u_t, u_r, C_d0, chord);
-	immutable double U_n = sqrt(0.6*0.6 + 0.05*0.05);
+	// Friction: the friction vector q C_d0 U (U_n, u_r) is along the whole
+	// in-plane velocity, its normal part the table friction plus the increment.
 	immutable double U = sqrt(U_n*U_n + 0.09);
-	immutable double q = 0.5*0.05/PI*0.008;
+	immutable fr = yawed_flow_terms(YawedFlow.friction, C_d, C_d0, u_p, u_t, u_r, chord);
+	immutable f = section_forces(u_p, u_t, C_l, fr.C_d, chord, theta, aoa);
 	foreach(k; 0..chunk_size) {
-		// Along the radial flow, inward here.
-		assert(isClose(dC_R[k], q*U*-0.3));
-		// The friction vector is along the in-plane velocity: its spanwise and
-		// normal-plane parts are in the ratio u_r/U_n.
+		assert(isClose(fr.dC_R[k], q*0.008*U*-0.3));
 		immutable double dD = f.dC_D[k] - base.dC_D[k];
-		assert(isClose(dD + q*U_n*U_n, q*U*U_n));
-		assert(isClose((dD + q*U_n*U_n)*(-0.3/U_n), dC_R[k]));
-		// The increment is resolved like the drag; lift is untouched.
+		assert(isClose(dD + q*0.008*U_n*U_n, q*0.008*U*U_n));
 		assert(isClose(f.dC_Db[k] - base.dC_Db[k], dD*base.cos_inflow[k]));
-		assert(isClose(f.dC_T[k] - base.dC_T[k], -dD*base.sin_inflow[k]));
 		assert(f.dC_L[k] == base.dC_L[k]);
 	}
+
+	// Full: spanwise over chordwise drag is u_r over U_n.
+	immutable fu = yawed_flow_terms(YawedFlow.full, C_d, C_d0, u_p, u_t, u_r, chord);
+	foreach(k; 0..chunk_size) {
+		assert(fu.C_d[k] == C_d[k]);
+		assert(isClose(fu.dC_R[k], base.dC_D[k]*-0.3/U_n));
+	}
+}
+
+/// Loads of a blade's non-lifting root end (see root_end_loads).
+struct RootEndLoads {
+	double C_T = 0.0;
+	double C_Db = 0.0;
+	double C_My = 0.0;
+	double C_Mz = 0.0;
+}
+
+/++
+ +	Loads of a blade's non-lifting root end, from root.r_start out to the
+ +	first section at r0: drag only, on the velocity normal to the span
+ +	(cross-flow principle), dD = (1/2)(c/pi) c_d U_n (u_t, u_p), resolved
+ +	into a normal force -dD_p and an in-plane force dD_t against the rotation,
+ +	normalised as dC_T. Along the root end u_t changes with radius as the
+ +	rotation does, u_t0 + (r - r0) cos_sweep, and u_p is the first section's.
+ +/
+RootEndLoads root_end_loads(const RootDrag root, double r0, double u_t0, double u_p0, double chord0, double cos_sweep) {
+	RootEndLoads loads;
+	if(!root.active() || root.r_start >= r0) return loads;
+	// Eight-point Gauss-Legendre rule on [r_start, r0].
+	static immutable double[8] x = [-0.9602898564975363, -0.7966664774136267, -0.5255324099163290, -0.1834346424956498, 0.1834346424956498, 0.5255324099163290, 0.7966664774136267, 0.9602898564975363];
+	static immutable double[8] w = [0.1012285362903763, 0.2223810344533745, 0.3137066458778873, 0.3626837833783620, 0.3626837833783620, 0.3137066458778873, 0.2223810344533745, 0.1012285362903763];
+	immutable double half = 0.5*(r0 - root.r_start);
+	immutable double mid = 0.5*(r0 + root.r_start);
+	immutable double q = 0.5*((root.chord > 0.0 ? root.chord : chord0)/PI)*root.c_d;
+	foreach(i; 0..8) {
+		immutable double r = mid + half*x[i];
+		immutable double u_t = u_t0 + (r - r0)*cos_sweep;
+		immutable double U_n = sqrt(u_t*u_t + u_p0*u_p0);
+		immutable double dT = -q*U_n*u_p0;
+		immutable double dDb = q*U_n*u_t;
+		loads.C_T += half*w[i]*dT;
+		loads.C_Db += half*w[i]*dDb;
+		loads.C_My += half*w[i]*dT*r;
+		loads.C_Mz += half*w[i]*dDb*r;
+	}
+	return loads;
+}
+
+unittest {
+	// With no inflow, D = (1/2)(c/pi) c_d u_t^2 integrated over the root end;
+	// u_t = r here, so C_Db = (1/2)(c/pi) c_d (r0^3 - r1^3)/3.
+	immutable root = RootDrag(0.08, 0.04, 0.05);
+	immutable loads = root_end_loads(root, 0.16, 0.16, 0.0, 0.07, 1.0);
+	immutable double q = 0.5*(0.05/PI)*0.04;
+	assert(isClose(loads.C_Db, q*(0.16^^3 - 0.08^^3)/3.0));
+	assert(isClose(loads.C_Mz, q*(0.16^^4 - 0.08^^4)/4.0));
+	assert(loads.C_T == 0.0);
+	// Reversed flow pushes the blade forward; downward flow pushes it down.
+	immutable rev = root_end_loads(root, 0.16, -0.5, 0.02, 0.07, 1.0);
+	assert(rev.C_Db < 0.0 && rev.C_T < 0.0);
+	// Off, or with no length, nothing.
+	assert(root_end_loads(RootDrag(0.08, 0.0, 0.05), 0.16, 0.16, 0.0, 0.07, 1.0).C_Db == 0.0);
+	assert(root_end_loads(root, 0.05, 0.16, 0.0, 0.07, 1.0).C_Db == 0.0);
 }
 
 /++
@@ -885,14 +958,11 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 		blade_state.chunks[chunk_idx].d_gamma[] = blade_state.chunks[chunk_idx].gamma[] - gamma[];
 		blade_state.chunks[chunk_idx].gamma[] = gamma[];
 
-		SectionForces forces = section_forces(u_p, u_t, af_coefficients.C_l, af_coefficients.C_d, blade.chunks[chunk_idx].chord, blade_state.chunks[chunk_idx].theta, blade_state.chunks[chunk_idx].aoa_eff);
-		if(blade.airfoil.yawed_flow) {
-			// The friction coefficient is the section's drag at zero lift.
-			immutable zero_lift = blade.airfoil.compute_coefficients(chunk_idx, blade.airfoil.zero_lift_aoa(chunk_idx), section_conditions);
-			blade_state.chunks[chunk_idx].dC_R[] = add_yawed_flow_friction(forces, u_p, u_t, blade_state.chunks[chunk_idx].u_r, zero_lift.C_d, blade.chunks[chunk_idx].chord)[];
-		} else {
-			blade_state.chunks[chunk_idx].dC_R[] = 0.0;
-		}
+		// The friction coefficient of yawed flow is the section's drag at zero lift.
+		immutable Chunk C_d0 = blade.airfoil.yawed_flow == YawedFlow.friction ? blade.airfoil.zero_lift_drag(chunk_idx, section_conditions) : af_coefficients.C_d;
+		immutable YawedFlowTerms yawed = yawed_flow_terms(blade.airfoil.yawed_flow, af_coefficients.C_d, C_d0, u_p, u_t, blade_state.chunks[chunk_idx].u_r, blade.chunks[chunk_idx].chord);
+		blade_state.chunks[chunk_idx].dC_R[] = yawed.dC_R[];
+		immutable SectionForces forces = section_forces(u_p, u_t, af_coefficients.C_l, yawed.C_d, blade.chunks[chunk_idx].chord, blade_state.chunks[chunk_idx].theta, blade_state.chunks[chunk_idx].aoa_eff);
 		immutable Chunk dC_L = forces.dC_L;
 		immutable Chunk dC_D = forces.dC_D;
 
@@ -934,6 +1004,17 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 	blade_state.C_T = integrate_trapaziodal!"dC_T"(blade_state, blade);
 	blade_state.C_Mz = integrate_trapaziodal!"dC_Mz"(blade_state, blade);
 	blade_state.C_My = integrate_trapaziodal!"dC_My"(blade_state, blade);
+
+	blade_state.C_Db = integrate_trapaziodal!"dC_Db"(blade_state, blade);
+	blade_state.C_R = integrate_trapaziodal!"dC_R"(blade_state, blade);
+
+	{
+		immutable root = root_end_loads(blade.root_drag, blade.chunks[0].r[0], blade_state.chunks[0].u_t[0], blade_state.chunks[0].u_p[0], blade.chunks[0].chord[0], cos(blade.chunks[0].sweep[0]));
+		blade_state.C_T += root.C_T;
+		blade_state.C_Db += root.C_Db;
+		blade_state.C_My += root.C_My;
+		blade_state.C_Mz += root.C_Mz;
+	}
 
 	// Nitya, 09.14
 	

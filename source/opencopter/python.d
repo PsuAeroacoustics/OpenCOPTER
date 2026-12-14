@@ -96,8 +96,9 @@ CompressibleAirfoil create_compressible_airfoil_prandtl_glauert_drag_divergence(
 	return new CompressibleAirfoil(base, PrandtlGlauertOptions(), CompressibleDragModel.standard);
 }
 
-void set_yawed_flow(BladeAirfoil blade_airfoil, bool enabled) {
-	blade_airfoil.yawed_flow = enabled;
+void set_yawed_flow(BladeAirfoil blade_airfoil, string model) {
+	import std.conv : to;
+	blade_airfoil.yawed_flow = model.to!YawedFlow;
 }
 
 void set_tip_relief(BladeAirfoil blade_airfoil, double dmach, double chords = 1.0) {
@@ -1627,7 +1628,7 @@ extern(C) void PydMain() {
 	});
 	def!(fill_dC_R, void function(ref PyBladeState, double[]), Docstring!q{
 		Extract the spanwise in-plane force of the blade, outward, normalised as :math:`dC_T`: the
-		yawed-flow skin friction of the radial flow (zero unless yawed flow is set).
+		force of the flow along the span (zero unless yawed flow is set).
 
 		:param blade_state: the :class:`BladeState` to extract it from
 		:param data: numpy slice to fill
@@ -2153,13 +2154,14 @@ extern(C) void PydMain() {
 	def!(create_compressible_airfoil);
 	def!(create_compressible_airfoil_prandtl_glauert_drag_divergence);
 	def!(set_yawed_flow, Docstring!q{
-		Set whether a :class:`BladeAirfoil` includes yawed-flow skin friction: the flow along the span
-		adds a spanwise drag and raises the chordwise drag to the whole in-plane speed, with the
-		zero-lift drag of the section as the friction coefficient. Lift and the table drag still come from
-		the flow normal to the span. Off by default.
+		Set how the flow along the span acts on the sections of a :class:`BladeAirfoil`. Lift and the
+		table drag come from the flow normal to the span in every model.
 
 		:param blade_airfoil: :class:`BladeAirfoil` to configure.
-		:param enabled: Whether to include it.
+		:param model: "off" (the default); "friction", skin friction with the zero-lift drag as its
+			coefficient along the whole in-plane velocity (a spanwise drag, and chordwise drag at the
+			whole speed); or "full", the whole section drag along the whole in-plane velocity (a
+			spanwise drag of the drag times u_r/U_n, chordwise drag unchanged).
 	});
 	def!(set_tip_relief, Docstring!q{
 		Set the transonic tip relief of a :class:`BladeAirfoil`: an effective-Mach decrement for drag,
@@ -2575,6 +2577,15 @@ extern(C) void PydMain() {
 			:param tolerance: Convergence tolerance of the section lift coefficient.
 			:param max_iterations: Iteration limit of the near-wake solve.
 		}),
+		Def!(PyBladeGeometry.set_root_drag, void function(double, double, double), Docstring!q{
+			Set the drag of the non-lifting root end of a :class:`BladeGeometry`, from r_start out to the
+			first section: drag only, on the velocity normal to the span, with no circulation or wake. Its
+			loads are in the blade loads of :class:`BladeState`.
+
+			:param r_start: Inner end, over the rotor radius.
+			:param c_d: Drag coefficient on the chord; 0 disables it.
+			:param chord: Reference chord over the rotor radius; 0 for the chord of the first section.
+		}),
 		Member!("blade_length", Docstring!q{The dimensional actual length of the blade not accounting for root cutout}),
 		Member!"frame"
 	);
@@ -2728,7 +2739,9 @@ extern(C) void PydMain() {
 		Member!("C_L", Docstring!q{The current lift coefficient contribution from this blade}),
 		Member!("C_D", Docstring!q{The current drag coefficient contribution from this blade}),
 		Member!("C_Mz", Docstring!q{The current z moment coefficient contribution from this blade in the blade frame of reference}),
-		Member!("C_My", Docstring!q{The current y moment coefficient contribution from this blade in the blade frame of reference})
+		Member!("C_My", Docstring!q{The current y moment coefficient contribution from this blade in the blade frame of reference}),
+		Member!("C_Db", Docstring!q{The in-plane force of this blade, against the rotation, root end included}),
+		Member!("C_R", Docstring!q{The spanwise in-plane force of this blade, outward (zero without yawed flow)})
 	);
 
 	wrap_struct!(

@@ -382,12 +382,13 @@ public:
     void set_tip_relief(double dmach, double chords = 1.0);
     /** @brief Current (dmach, chords). */
     std::pair<double, double> tip_relief() const;
-    /** @brief Yawed-flow skin friction: the flow along the span adds a
-     *  spanwise drag and raises the chordwise drag to the whole in-plane
-     *  speed, with the zero-lift drag as the friction coefficient. Off by
-     *  default. */
-    void set_yawed_flow(bool enabled);
-    bool yawed_flow() const;
+    /** @brief Yawed flow, how the flow along the span acts on the sections:
+     *  off (the default); friction, skin friction with the zero-lift drag as
+     *  its coefficient along the whole in-plane velocity; full, the whole
+     *  section drag along the whole in-plane velocity. */
+    enum class YawedFlow { off = 0, friction = 1, full = 2 };
+    void set_yawed_flow(YawedFlow model);
+    YawedFlow yawed_flow() const;
 
     operator bool() const { return ptr_ != nullptr; }
 };
@@ -454,6 +455,11 @@ public:
     /// Bound-circulation and trailed-wake model; throws std::invalid_argument for invalid settings.
     void set_near_wake(const NearWakeSettings& settings);
     NearWakeSettings near_wake() const;
+    /** @brief Drag of the non-lifting root end, from r_start (over R) out to
+     *  the first section, coefficient c_d on the normal velocity and on chord
+     *  (over R; 0 for the first section's). c_d = 0 disables it. Throws
+     *  std::invalid_argument for invalid settings. */
+    void set_root_drag(double r_start, double c_d, double chord = 0.0);
 
     operator bool() const { return ptr_ != nullptr; }
 };
@@ -793,6 +799,9 @@ public:
     double C_Q() const;
     double C_L() const;
     double C_D() const;
+    /** @brief In-plane forces, against the rotation and spanwise outward; root end included. */
+    double C_Db() const;
+    double C_R() const;
 
     std::vector<double> dC_T(size_t len) const;
     std::vector<double> dC_Db(size_t len) const;

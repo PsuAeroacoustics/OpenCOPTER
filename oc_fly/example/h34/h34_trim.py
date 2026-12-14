@@ -127,12 +127,17 @@ def hub_loads(mat):
     # 90 deg advancing).
     p = psi + math.pi
     e = E/R
-    T = np.trapezoid(dT, r, axis=-1)
-    Mh = np.trapezoid(dT*(r - e), r, axis=-1)       # hinge moment, per blade
-    Fd = np.trapezoid(dD, r, axis=-1)               # in-plane, against the rotation
-    Q = np.trapezoid(dD*r, r, axis=-1)
-    # Spanwise force, outward (the yawed-flow friction; absent or zero without it).
-    Fr = np.trapezoid(a['blade_load_dC_R'][0][:, :n], r, axis=-1) if 'blade_load_dC_R' in a else 0.0*Fd
+    if 'blade_load_totals' in a:
+        # Each blade's totals, root end included: C_T, in-plane against the
+        # rotation, spanwise outward, and moments about the hub.
+        T, Fd, Fr, My, Q = np.moveaxis(a['blade_load_totals'][0][:, :n], -1, 0)
+        Mh = My - e*T                                # hinge moment, per blade
+    else:                                            # results from before the totals were recorded
+        T = np.trapezoid(dT, r, axis=-1)
+        Mh = np.trapezoid(dT*(r - e), r, axis=-1)
+        Fd = np.trapezoid(dD, r, axis=-1)
+        Q = np.trapezoid(dD*r, r, axis=-1)
+        Fr = np.trapezoid(a['blade_load_dC_R'][0][:, :n], r, axis=-1) if 'blade_load_dC_R' in a else 0.0*Fd
     return dict(C_T=T.sum(0).mean(), C_Q=Q.sum(0).mean(),
                 C_H=(Fd*np.sin(p) + Fr*np.cos(p)).sum(0).mean(), C_Y=(-Fd*np.cos(p) + Fr*np.sin(p)).sum(0).mean(),
                 Mh0=Mh.mean(), Mh1c=2*(Mh*np.cos(p)).mean(), Mh1s=2*(Mh*np.sin(p)).mean())

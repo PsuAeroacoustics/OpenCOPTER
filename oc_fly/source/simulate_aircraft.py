@@ -423,6 +423,7 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 		blade_load_u_t = np.zeros((num_rotors, max(num_blades), blade_load_steps, elements))
 		blade_load_u_r = np.zeros((num_rotors, max(num_blades), blade_load_steps, elements))
 		blade_load_dC_R = np.zeros((num_rotors, max(num_blades), blade_load_steps, elements))
+		blade_load_totals = np.zeros((num_rotors, max(num_blades), blade_load_steps, 5))
 		blade_load_u_p = np.zeros((num_rotors, max(num_blades), blade_load_steps, elements))
 		blade_load_aoa_eff = np.zeros((num_rotors, max(num_blades), blade_load_steps, elements))
 	cos_pitch_array = np.zeros((num_rotors, max(num_blades), int(round(post_conv_revolutions*iter_per_rev)) + 1))
@@ -1089,21 +1090,13 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 						blade_twist_array[rotor_idx, blade_idx, acoustic_iteration] = get_blade_pitch(vehicle.input_state, rotor_idx, blade_idx)
 
 						if track_blade_loads:
-							fill_dC_Td(vehicle.ac_state.rotor_states[rotor_idx].blade_states[blade_idx], temp_buffer)
-							blade_load_dC_T[rotor_idx, blade_idx, acoustic_iteration, :] = temp_buffer
-							fill_dC_Db(vehicle.ac_state.rotor_states[rotor_idx].blade_states[blade_idx], temp_buffer)
-							blade_load_dC_Db[rotor_idx, blade_idx, acoustic_iteration, :] = temp_buffer
+							bs = vehicle.ac_state.rotor_states[rotor_idx].blade_states[blade_idx]
 							blade_load_azimuth[rotor_idx, blade_idx, acoustic_iteration] = blade_azimuth
-							fill_u_td(vehicle.ac_state.rotor_states[rotor_idx].blade_states[blade_idx], temp_buffer)
-							blade_load_u_t[rotor_idx, blade_idx, acoustic_iteration, :] = temp_buffer
-							fill_u_rd(vehicle.ac_state.rotor_states[rotor_idx].blade_states[blade_idx], temp_buffer)
-							blade_load_u_r[rotor_idx, blade_idx, acoustic_iteration, :] = temp_buffer
-							fill_dC_R(vehicle.ac_state.rotor_states[rotor_idx].blade_states[blade_idx], temp_buffer)
-							blade_load_dC_R[rotor_idx, blade_idx, acoustic_iteration, :] = temp_buffer
-							fill_u_pd(vehicle.ac_state.rotor_states[rotor_idx].blade_states[blade_idx], temp_buffer)
-							blade_load_u_p[rotor_idx, blade_idx, acoustic_iteration, :] = temp_buffer
-							fill_aoa_effd(vehicle.ac_state.rotor_states[rotor_idx].blade_states[blade_idx], temp_buffer)
-							blade_load_aoa_eff[rotor_idx, blade_idx, acoustic_iteration, :] = temp_buffer
+							for fill, history in ((fill_dC_Td, blade_load_dC_T), (fill_dC_Db, blade_load_dC_Db), (fill_dC_R, blade_load_dC_R),
+												  (fill_u_td, blade_load_u_t), (fill_u_pd, blade_load_u_p), (fill_u_rd, blade_load_u_r), (fill_aoa_effd, blade_load_aoa_eff)):
+								fill(bs, temp_buffer)
+								history[rotor_idx, blade_idx, acoustic_iteration, :] = temp_buffer
+							blade_load_totals[rotor_idx, blade_idx, acoustic_iteration, :] = (bs.C_T, bs.C_Db, bs.C_R, bs.C_My, bs.C_Mz)
 						#blade_twist_array[rotor_idx, blade_idx, acoustic_iteration] = vehicle.input_state.rotor_inputs[rotor_idx].blade_pitches[blade_idx]
 
 						#if (blade_azimuth < (0.5*math.pi + 0.75*(math.pi/180.0))) and (blade_azimuth > (0.5*math.pi - 0.75*(math.pi/180.0))):
@@ -1556,9 +1549,13 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 		result_dictionary["blade_load_dC_T"] = blade_load_dC_T
 		result_dictionary["blade_load_dC_Db"] = blade_load_dC_Db
 		result_dictionary["blade_load_azimuth"] = blade_load_azimuth
-		# The spanwise force, outward, normalised as dC_T: the yawed-flow
-		# skin friction of the radial flow, zero without it.
+		# The spanwise force, outward, normalised as dC_T: the force of the
+		# flow along the span, zero without yawed flow.
 		result_dictionary["blade_load_dC_R"] = blade_load_dC_R
+		# Each blade's totals, root end included (rotor x blade x step x 5):
+		# C_T, C_Db, C_R, and the moments about the hub C_My (of the normal
+		# force) and C_Mz (of the in-plane force).
+		result_dictionary["blade_load_totals"] = blade_load_totals
 		# The section velocities, on Omega R (u_p positive down through the
 		# disk), and the effective angle of attack the polar is read at, rad.
 		result_dictionary["blade_load_u_t"] = blade_load_u_t

@@ -290,6 +290,11 @@ OC_NearWakeSettings oc_blade_geometry_get_near_wake(const OC_BladeGeometry* geom
 /** Set the near-wake settings of a BladeGeometry. Returns 0, or -1 (and
  *  changes nothing) for a null argument or an invalid setting. */
 int oc_blade_geometry_set_near_wake(OC_BladeGeometry* geom, const OC_NearWakeSettings* settings);
+/* Drag of the blade's non-lifting root end, from r_start (over R) out to the
+ * first section: drag only, coefficient c_d on the velocity normal to the span
+ * and on chord (over R; 0 for the first section's). c_d = 0 disables it.
+ * Returns 0, or -1 for invalid settings. */
+int oc_blade_geometry_set_root_drag(OC_BladeGeometry* geom, double r_start, double c_d, double chord);
 
 /** Get azimuth_offset from a BladeGeometry */
 double oc_blade_geometry_get_azimuth_offset(const OC_BladeGeometry* geom);
@@ -425,6 +430,10 @@ double oc_blade_state_get_C_T(const OC_BladeState* bs);
 double oc_blade_state_get_C_Q(const OC_BladeState* bs);
 double oc_blade_state_get_C_L(const OC_BladeState* bs);
 double oc_blade_state_get_C_D(const OC_BladeState* bs);
+/* In-plane forces of the blade: against the rotation, and spanwise outward
+ * (zero without yawed flow). Like C_T they include the root end. */
+double oc_blade_state_get_C_Db(const OC_BladeState* bs);
+double oc_blade_state_get_C_R(const OC_BladeState* bs);
 
 // ========================================================================
 //  Wake API
@@ -664,11 +673,16 @@ void oc_blade_airfoil_fill_coefficients(const OC_BladeAirfoil* blade_af, size_t 
  * default) disables it. */
 void oc_blade_airfoil_set_tip_relief(OC_BladeAirfoil* blade_af, double dmach, double chords);
 void oc_blade_airfoil_get_tip_relief(const OC_BladeAirfoil* blade_af, double* dmach_out, double* chords_out);
-/* Yawed-flow skin friction: the flow along the span adds a spanwise drag and
- * raises the chordwise drag to the whole in-plane speed, with the section's
- * zero-lift drag as the friction coefficient. Off (0) by default. */
-void oc_blade_airfoil_set_yawed_flow(OC_BladeAirfoil* blade_af, int enabled);
+/* Yawed flow, how the flow along the span acts on the sections (lift and the
+ * table drag come from the flow normal to the span in every model):
+ * OC_YAWED_FLOW_OFF (the default); OC_YAWED_FLOW_FRICTION, skin friction with
+ * the zero-lift drag as its coefficient along the whole in-plane velocity;
+ * OC_YAWED_FLOW_FULL, the whole section drag along the whole in-plane
+ * velocity. Other values are ignored. */
+enum { OC_YAWED_FLOW_OFF = 0, OC_YAWED_FLOW_FRICTION = 1, OC_YAWED_FLOW_FULL = 2 };
+void oc_blade_airfoil_set_yawed_flow(OC_BladeAirfoil* blade_af, int model);
 int oc_blade_airfoil_get_yawed_flow(const OC_BladeAirfoil* blade_af);
+
 
 #ifdef __cplusplus
 }
