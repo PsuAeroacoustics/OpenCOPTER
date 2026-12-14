@@ -10,7 +10,18 @@ import numpy as np
 
 
 def compute_acoustics(case_list, rank):
-	exec_wopwop3(case_list, './', 1, f'cases_{rank}')
+	"""Run PSU-WOPWOP on cases whose decks compute_aero has already written.
+
+	The parent process only knows each case's name and folder: the namelists
+	stay in the child that ran the aerodynamics. exec_wopwop3 rewrites every
+	case.nam from the in-memory namelist, which here is empty, so it would
+	replace the deck with one WOPWOP rejects. Write only the case list and
+	run wopwop3 on it.
+	"""
+	import subprocess
+	case_list_name = f'cases_{rank}_0.nam'
+	write_caselist_custom_name(case_list, './', case_list_name)
+	subprocess.run(['wopwop3', case_list_name], check=False)
 
 def l2_norm(_x1, _x2):
 

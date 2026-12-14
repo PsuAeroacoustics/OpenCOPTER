@@ -309,10 +309,13 @@ def generate_wopwop_namelist(atmo, dt, V_inf, iterations, aoa, t_min, t_max, nt,
 
 	elif observer_config["type"] == "points":
 		with open(f"{wopwop_data_path}/observers.dat", 'w') as observer_file:
+			# Like the other observer types, radii_relative gives the
+			# coordinates in rotor radii.
+			scale = R if observer_config.get("radii_relative", False) else 1.0
 			observer_file.write(f"{''.join([f'{l} ' for l in observer_config['layout']])}\n")
-			observer_file.write(f"{''.join([f'{l} ' for l in observer_config['x']])}\n")
-			observer_file.write(f"{''.join([f'{l} ' for l in observer_config['y']])}\n")
-			observer_file.write(f"{''.join([f'{l} ' for l in observer_config['z']])}\n")
+			observer_file.write(f"{''.join([f'{l*scale} ' for l in observer_config['x']])}\n")
+			observer_file.write(f"{''.join([f'{l*scale} ' for l in observer_config['y']])}\n")
+			observer_file.write(f"{''.join([f'{l*scale} ' for l in observer_config['z']])}\n")
 
 			observer.fileName = f"../data/observers.dat"
 

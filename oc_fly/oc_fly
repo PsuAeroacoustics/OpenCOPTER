@@ -21,6 +21,7 @@ import argparse
 from os import path, makedirs
 from mpi4py import MPI
 
+import multiprocessing
 from multiprocessing import Process, JoinableQueue, Queue
 
 def calculate_sound_power_level(oaspl_db,area):
@@ -690,8 +691,13 @@ def main():
 						#queue = Queue()
 						#wopwop_cases = compute_aero.compute_aero(log_file, args, f'{root_path}/', do_compute_aero, case, queue)
 
-						queue = JoinableQueue()
-						p = Process(target=compute_aero.compute_aero, args=(log_file, args, f'{root_path}/', do_compute_aero, case, queue))
+						# The child inherits the open log file and the case, which
+						# holds the D objects; neither can be pickled, so the
+						# child must be forked (the default on Linux, but not
+						# on macOS, where spawn is).
+						mp_context = multiprocessing.get_context("fork")
+						queue = mp_context.JoinableQueue()
+						p = mp_context.Process(target=compute_aero.compute_aero, args=(log_file, args, f'{root_path}/', do_compute_aero, case, queue))
 						p.start()
 						wopwop_cases = queue.get(block=True)
 						queue.task_done()
