@@ -77,6 +77,8 @@ set(TEST_SOURCES
   src/test_cpp_api.cpp
   # libNeuralFoil and compressibility corrections
   src/test_api_neuralfoil.cpp
+  # Phase 10: BladeInputState tests
+  src/test_blade_input_state.cpp
 )
 
 # Create single test executable

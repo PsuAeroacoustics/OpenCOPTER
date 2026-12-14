@@ -286,6 +286,26 @@ class CompressibleAirfoil : AirfoilModel {
 		return C_d;
 	}
 
+	/// The wrapped model's moment coefficient; no compressibility correction.
+	override double get_Cm_at(double alpha_query, FlowConditions conditions) {
+		return base.get_Cm_at(alpha_query, conditions);
+	}
+
+	/// ditto
+	override Chunk get_Cm_at(Chunk alpha_query, ref const ChunkFlowConditions conditions) {
+		return base.get_Cm_at(alpha_query, conditions);
+	}
+
+	override double get_Cm(double alpha_query, double mach_query) {
+		return get_Cm_at(alpha_query, FlowConditions(mach_query));
+	}
+
+	override Chunk get_Cm(Chunk alpha_query, Chunk mach_query) {
+		ChunkFlowConditions conditions;
+		conditions.mach[] = mach_query[];
+		return get_Cm_at(alpha_query, conditions);
+	}
+
 	override double get_Cl(double alpha_query, double mach_query) {
 		return get_Cl_at(alpha_query, FlowConditions(mach_query));
 	}

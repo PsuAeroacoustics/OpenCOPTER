@@ -209,6 +209,8 @@ public:
     void set_rotation(Vec3 axis, double angle);
     void rotate(Vec3 axis, double angle);
     void translate(Vec3 translation);
+    void set_local_position(Vec3 position);
+    void set_local_position(double x, double y, double z);
     void update(const Mat4& parent_global_mat);
 
     void set_children(std::span<const Frame*> children);
@@ -707,6 +709,27 @@ public:
     void set_blade_flapping_rate(const std::vector<double>& rate);
     std::vector<double> get_blade_flapping_rate(size_t len) const;
 
+    // --- BladeInputState per-blade scalars ---
+    void set_blade_input_pitch(size_t blade_idx, double pitch);
+    double get_blade_input_pitch(size_t blade_idx) const;
+    void set_blade_input_flapping(size_t blade_idx, double flapping);
+    double get_blade_input_flapping(size_t blade_idx) const;
+    void set_blade_input_flapping_rate(size_t blade_idx, double rate);
+    double get_blade_input_flapping_rate(size_t blade_idx) const;
+    void set_blade_input_r0(size_t blade_idx, double r0);
+    double get_blade_input_r0(size_t blade_idx) const;
+
+    // --- BladeInputState per-station arrays (zero-copy, writable spans) ---
+    // Returns a writable std::span<double> backed directly by D-internal
+    // Chunk[] storage. Valid for the lifetime of this RotorInputState.
+    // Writing through the span directly modifies the D-internal state.
+    // Returns an empty span if blade_idx is out of bounds.
+    std::span<double> blade_flap_deflection(size_t blade_idx);
+    std::span<double> blade_lag_deflection(size_t blade_idx);
+    std::span<double> blade_twist_deflection(size_t blade_idx);
+    std::span<double> blade_flap_velocity(size_t blade_idx);
+    std::span<double> blade_lag_velocity(size_t blade_idx);
+
     operator bool() const { return ptr_ != nullptr; }
 };
 
@@ -728,6 +751,11 @@ public:
     AircraftInputState(size_t num_rotors,
                       const std::vector<size_t>& num_blades,
                       size_t num_wings);
+
+    AircraftInputState(size_t num_rotors,
+                      const std::vector<size_t>& num_blades,
+                      size_t num_wings,
+                      const std::vector<size_t>& num_chunks);
 
     ~AircraftInputState();
 
@@ -768,6 +796,9 @@ public:
 
     double get_C_Q() const;
     void set_C_Q(double C_Q);
+
+    double get_C_Mx() const;
+    double get_C_My() const;
 
     /** Get all blade states. Returns non-owning BladeState wrappers. */
     std::vector<BladeState> get_blade_states() const;
@@ -818,6 +849,7 @@ public:
     std::vector<double> dC_l(size_t len) const;
     std::vector<double> dC_Mz(size_t len) const;
     std::vector<double> dC_My(size_t len) const;
+    std::vector<double> dC_M(size_t len) const;
     std::vector<double> u_p(size_t len) const;
     std::vector<double> dynamic_u_p(size_t len) const;
     std::vector<double> u_t(size_t len) const;

@@ -764,6 +764,12 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 	// aerodynamic_frame.
 	immutable AerodynamicFrame aero_frame = aerodynamic_frame(blade.frame.global_matrix, blade.frame.inverse_global_matrix, rotor.frame.global_matrix);
 	
+	// Optional per-blade inputs (blade deflection API) override the pitch and
+	// flapping rate and add elastic deflection velocities and twist.
+	immutable bool has_blade_input = rotor_input.blade_inputs.length > blade_idx;
+	immutable double pitch_val = (has_blade_input && rotor_input.blade_inputs[blade_idx].pitch != double.infinity)
+		? rotor_input.blade_inputs[blade_idx].pitch : rotor_input.blade_pitches[blade_idx];
+
 	//writeln("blade_idx = ", blade_idx);
 	immutable rotor_to_global = rotor.frame.global_matrix;
 	immutable global_to_rotor = rotor.frame.inverse_global_matrix;
@@ -781,6 +787,8 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 		//writeln("\n");
 		auto wing_global_infow = Vector!(4, Chunk)(0);
 
+		debug writeln("blade ", blade_idx, " x: ", blade_state.chunks[chunk_idx].x);
+		
 		foreach(ref wing_state ; ac_state.wing_states) {
 
 			auto xyz_chunk = Vector!(4, Chunk)(1);
@@ -854,15 +862,33 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 
 		// The swept chord component is positive for rotation in still air.
 		immutable Chunk sin_sweep = sin(blade.chunks[chunk_idx].sweep);
-		immutable Chunk u_t = -rotation_sign*(cos_sweep[]*projected_vel[1][] - sin_sweep[]*projected_vel[0][])/tip_speed;
+		Chunk u_t = -rotation_sign*(cos_sweep[]*projected_vel[1][] - sin_sweep[]*projected_vel[0][])/tip_speed;
+		// The elastic lag velocity of the section from a blade input (over
+		// Omega R, positive toward the leading edge) adds to the tangential flow.
+		if(has_blade_input && rotor_input.blade_inputs[blade_idx].lag_velocity.length > chunk_idx) {
+			u_t[] += rotor_input.blade_inputs[blade_idx].lag_velocity[chunk_idx][];
+		}
 		immutable Chunk u_p_air = -projected_vel[2][]/tip_speed;
 		blade_state.chunks[chunk_idx].shed_u_p[] = shed_projected_vel[2][]/tip_speed;
 
 		// The section's flapping velocity, r beta_dot, moves the blade up
-		// through the air, which adds to the downward relative flow.
-		immutable Chunk u_p_flap = (rotor_input.blade_flapping_rate[blade_idx]/abs(rotor_input.angular_velocity))*blade.chunks[chunk_idx].r[];
+		// through the air, which adds to the downward relative flow. A blade
+		// input may override the flapping rate and add the elastic flap
+		// velocity of the section (positive up, over Omega R).
+		immutable double flapping_rate = (has_blade_input && rotor_input.blade_inputs[blade_idx].flapping_rate != double.infinity)
+			? rotor_input.blade_inputs[blade_idx].flapping_rate : rotor_input.blade_flapping_rate[blade_idx];
+		Chunk u_p_flap = (flapping_rate/abs(rotor_input.angular_velocity))*blade.chunks[chunk_idx].r[];
+		if(has_blade_input && rotor_input.blade_inputs[blade_idx].flap_velocity.length > chunk_idx) {
+			u_p_flap[] += rotor_input.blade_inputs[blade_idx].flap_velocity[chunk_idx][];
+		}
 
-		immutable Chunk theta = (rotor_input.blade_pitches[blade_idx] + blade.chunks[chunk_idx].twist[])[]*cos_sweep[];
+		// Elastic twist from a blade input adds to the geometric twist.
+		Chunk twist = blade.chunks[chunk_idx].twist[];
+		if(has_blade_input && rotor_input.blade_inputs[blade_idx].twist_deflection.length > chunk_idx) {
+			twist[] += rotor_input.blade_inputs[blade_idx].twist_deflection[chunk_idx][];
+		}
+
+		immutable Chunk theta = (pitch_val + twist[])[]*cos_sweep[];
 		immutable SectionKinematics kinematics = section_kinematics(u_p_air, u_t, theta, u_p_flap);
 		immutable Chunk u_p = kinematics.u_p;
 
@@ -979,6 +1005,8 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 		immutable SectionForces forces = section_forces(u_p, u_t, af_coefficients.C_l, yawed.C_d, blade.chunks[chunk_idx].chord, blade_state.chunks[chunk_idx].theta, blade_state.chunks[chunk_idx].aoa_eff);
 		immutable Chunk dC_L = forces.dC_L;
 		immutable Chunk dC_D = forces.dC_D;
+		immutable Chunk dC_M = steady_sectional_model(u_p, u_t, af_coefficients.C_m, blade.chunks[chunk_idx].chord)[];
+		blade_state.chunks[chunk_idx].dC_M[] = dC_M[];
 
 		blade_state.chunks[chunk_idx].dC_l[] = af_coefficients.C_l[];
 		blade_state.chunks[chunk_idx].dC_d[] = af_coefficients.C_d[];
@@ -990,11 +1018,13 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 		immutable Chunk cos_inflow = forces.cos_inflow;
 		immutable Chunk sin_inflow = forces.sin_inflow;
 
-		immutable Chunk cos_collective = std.math.cos(rotor_input.blade_pitches[blade_idx]);
-		immutable Chunk sin_collective = std.math.sin(rotor_input.blade_pitches[blade_idx]);
-
-		immutable Chunk dC_N = blade_state.chunks[chunk_idx].dC_L[]*cos_collective[];
-		immutable Chunk dC_c = -blade_state.chunks[chunk_idx].dC_L[]*sin_collective[];
+		// Force normal to the chord and along it (positive toward the trailing
+		// edge): lift and drag act on the effective wind, which meets the chord
+		// at aoa_eff.
+		immutable Chunk cos_aoa_eff = cos(blade_state.chunks[chunk_idx].aoa_eff);
+		immutable Chunk sin_aoa_eff = sin(blade_state.chunks[chunk_idx].aoa_eff);
+		immutable Chunk dC_N = dC_L[]*cos_aoa_eff[] + dC_D[]*sin_aoa_eff[];
+		immutable Chunk dC_c = dC_D[]*cos_aoa_eff[] - dC_L[]*sin_aoa_eff[];
 
 		immutable Chunk dC_T = forces.dC_T;
 		immutable Chunk dC_Db = forces.dC_Db;
@@ -1085,8 +1115,11 @@ void compute_rotor_properties(RG, RS, RIS, AS, WIS, WG, W)(auto ref RG rotor, au
 
 	foreach(blade_idx; 0..rotor.blades.length) {
 		rotor_state.blade_states[blade_idx].azimuth = rotor_input.azimuth + rotor.blades[blade_idx].azimuth_offset;
+		debug writeln("blade ", blade_idx, " azimuth: ", rotor_state.blade_states[blade_idx].azimuth);
 		// Nitya: blade azimuth calculated here! 
 	}
+
+	
 
 	static if(isPointer!RS) {
 		auto dynWake = DynamicInflowWake!(PointerTarget!RS)(ac_state.rotor_states.data);
@@ -1219,17 +1252,7 @@ void print_frame(F)(F frame, int depth = 0) {
 	}
 }
 
-//void step(I, ArrayContainer AC = ArrayContainer.None)(ref AircraftStateT!AC ac_state, AircraftT!AC aircraft, ref AircraftInputStateT!AC ac_input_state, I[] inflows, ref WakeHistoryT!AC wake_history, immutable Atmosphere atmo, size_t iteration, double dt, bool trackBWIevents, bool converged) {
-void step(ArrayContainer AC = ArrayContainer.None)(ref AircraftStateT!AC ac_state, ref AircraftT!AC aircraft, ref AircraftInputStateT!AC ac_input_state, ref WakeHistoryT!AC wake_history, immutable Atmosphere atmo, size_t iteration, double dt, bool trackBWIevents, bool converged) {
-	
-	import opencopter.config : chunk_size;
-
-	import std.conv : to;
-	import std.math : PI, cos, sin;
-	import std.numeric : findRoot;
-	import std.stdio : writeln;
-
-	//GC.collect();
+void update_global_aircraft_state(ArrayContainer AC = ArrayContainer.None)(ref AircraftStateT!AC ac_state, ref AircraftT!AC aircraft, ref AircraftInputStateT!AC ac_input_state) {
 	
 	aircraft.root_frame.update(Mat4.identity);
 	debug aircraft.root_frame.print_frame;
@@ -1252,6 +1275,19 @@ void step(ArrayContainer AC = ArrayContainer.None)(ref AircraftStateT!AC ac_stat
 				local_blade_pos[1][] = blade.chunks[chunk_idx].xi[]*aircraft.rotors[rotor_idx].radius;
 				local_blade_pos[2][] = 0;
 				local_blade_pos[3][] = 1;
+				
+				// Blade deformation deflections (new API)
+				// Flap: z displacement in blade frame, Lag: x displacement in blade frame
+				// Both are non-dimensional deltas from base blade shape
+				if(ac_input_state.rotor_inputs[rotor_idx].blade_inputs.length > blade_idx) {
+					auto ref bi = ac_input_state.rotor_inputs[rotor_idx].blade_inputs[blade_idx];
+					if(bi.lag_deflection.length > chunk_idx) {
+						local_blade_pos[1][] += bi.lag_deflection[chunk_idx][] * aircraft.rotors[rotor_idx].radius;
+					}
+					if(bi.flap_deflection.length > chunk_idx) {
+						local_blade_pos[2][] += bi.flap_deflection[chunk_idx][] * aircraft.rotors[rotor_idx].radius;
+					}
+				}
 
 				//writeln("local_blade_pos: x = ", local_blade_pos[0][], " y = ", local_blade_pos[1][], " z = ", local_blade_pos[2][]);
 
@@ -1267,6 +1303,22 @@ void step(ArrayContainer AC = ArrayContainer.None)(ref AircraftStateT!AC ac_stat
 			}
 		}
 	}
+}
+
+//void step(I, ArrayContainer AC = ArrayContainer.None)(ref AircraftStateT!AC ac_state, AircraftT!AC aircraft, ref AircraftInputStateT!AC ac_input_state, I[] inflows, ref WakeHistoryT!AC wake_history, immutable Atmosphere atmo, size_t iteration, double dt, bool trackBWIevents, bool converged) {
+void step(ArrayContainer AC = ArrayContainer.None)(ref AircraftStateT!AC ac_state, ref AircraftT!AC aircraft, ref AircraftInputStateT!AC ac_input_state, ref WakeHistoryT!AC wake_history, immutable Atmosphere atmo, size_t iteration, double dt, bool trackBWIevents, bool converged) {
+	
+	import opencopter.config : chunk_size;
+
+	import std.conv : to;
+	import std.math : PI, cos, sin;
+	import std.numeric : findRoot;
+	import std.stdio : writeln;
+
+	//GC.collect();
+
+	update_global_aircraft_state(ac_state, aircraft, ac_input_state);
+	
 	//writeln("calculating rotor properties");
 	foreach(rotor_idx; 0..aircraft.rotors.length) {
 		//writeln("rotor properties for rotor ", rotor_idx);

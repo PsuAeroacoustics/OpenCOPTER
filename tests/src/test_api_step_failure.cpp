@@ -37,7 +37,7 @@ struct SmallRotor {
     OC_WakeHistory* wake = nullptr;
     OC_Atmosphere atmo{1.125, 18.03e-6, 0.0, 343.0};
 
-    SmallRotor(double alpha_0, bool compressible, size_t max_iterations, bool profile_drag = false) {
+    SmallRotor(double alpha_0, bool compressible, size_t max_iterations, bool profile_drag = false, bool blade_inputs = false) {
         dt = (M_PI/180.0)/std::fabs(omega);
         r = oc_generate_radius_points(&elements, r_c);
         const double chord = 1.0/16.5;
@@ -115,7 +115,10 @@ struct SmallRotor {
         oc_frame_update(root, &identity);
 
         size_t nb = num_blades;
-        input = oc_aircraft_input_state_create(1, &nb, 0);
+        // Per-blade inputs (blade deflection API) need storage per chunk.
+        size_t num_chunks = elements/8;
+        input = blade_inputs ? oc_aircraft_input_state_create_with_chunks(1, &nb, 0, &num_chunks)
+                             : oc_aircraft_input_state_create(1, &nb, 0);
         rotor_input = oc_aircraft_input_get_rotor_input(input, 0);
         oc_rotor_input_set_angular_velocity(rotor_input, omega);
         oc_rotor_input_set_angular_accel(rotor_input, 0.0);
@@ -226,4 +229,108 @@ TEST(BladeLoads, SpanwiseForceProjectsOntoShaft) {
     double thrust;
     oc_rotor_state_get_C_T(state, &thrust);
     EXPECT_NEAR(thrust, expected, 1e-12);
+}
+
+namespace {
+
+std::vector<double> blade_vector(SmallRotor& rotor, size_t blade,
+                                 void (*fill)(const OC_BladeState*, double*, size_t)) {
+    auto* state = oc_aircraft_state_get_rotor_state(rotor.state, 0);
+    std::vector<double> v(rotor.elements);
+    fill(oc_rotor_state_get_blade_state(state, blade), v.data(), v.size());
+    return v;
+}
+
+void expect_same_loads(SmallRotor& a, SmallRotor& b) {
+    for (size_t blade = 0; blade < a.num_blades; blade++) {
+        auto ta = blade_vector(a, blade, oc_blade_state_fill_dC_T);
+        auto tb = blade_vector(b, blade, oc_blade_state_fill_dC_T);
+        for (size_t i = 0; i < ta.size(); i++) EXPECT_NEAR(ta[i], tb[i], 1e-12) << "blade " << blade << " station " << i;
+    }
+}
+
+}  // namespace
+
+TEST(BladeDeflections, FlapVelocityMatchesFlappingRate) {
+    // An elastic flap velocity of beta_dot r/Omega at every station is the
+    // rigid flapping rate beta_dot: both enter the section's normal flow once.
+    const double beta_dot = 2.0;
+    SmallRotor rigid(0.0, false, 50, false, true);
+    std::vector<double> rates(rigid.num_blades, 0.0);
+    rates[0] = beta_dot;
+    oc_rotor_input_set_blade_flapping_rate(rigid.rotor_input, rates.data(), rates.size());
+
+    SmallRotor elastic(0.0, false, 50, false, true);
+    size_t len = 0;
+    double* flap = oc_rotor_input_get_blade_flap_velocity_ref(elastic.rotor_input, 0, &len);
+    ASSERT_NE(flap, nullptr);
+    ASSERT_EQ(len, elastic.elements);
+    for (size_t i = 0; i < len; i++) flap[i] = beta_dot/std::fabs(elastic.omega)*elastic.r[i];
+
+    ASSERT_EQ(rigid.step(0), 0) << oc_simulation_last_error();
+    ASSERT_EQ(elastic.step(0), 0) << oc_simulation_last_error();
+    expect_same_loads(rigid, elastic);
+
+    // Upward motion lowers the angle of attack and the load.
+    SmallRotor still(0.0, false, 50, false, true);
+    ASSERT_EQ(still.step(0), 0) << oc_simulation_last_error();
+    auto moving = blade_vector(elastic, 0, oc_blade_state_fill_dC_T);
+    auto fixed = blade_vector(still, 0, oc_blade_state_fill_dC_T);
+    EXPECT_LT(moving[elastic.elements/2], fixed[elastic.elements/2]);
+}
+
+TEST(BladeDeflections, TwistDeflectionMatchesPitch) {
+    // A uniform elastic twist adds to the section pitch like the blade pitch.
+    const double delta = 0.5*M_PI/180.0;
+    SmallRotor pitched(0.0, false, 50, false, true);
+    oc_rotor_input_set_blade_input_pitch(pitched.rotor_input, 0, 3.2*M_PI/180.0 + delta);
+
+    SmallRotor twisted(0.0, false, 50, false, true);
+    size_t len = 0;
+    double* twist = oc_rotor_input_get_blade_twist_deflection_ref(twisted.rotor_input, 0, &len);
+    ASSERT_NE(twist, nullptr);
+    for (size_t i = 0; i < len; i++) twist[i] = delta;
+
+    ASSERT_EQ(pitched.step(0), 0) << oc_simulation_last_error();
+    ASSERT_EQ(twisted.step(0), 0) << oc_simulation_last_error();
+    expect_same_loads(pitched, twisted);
+}
+
+TEST(BladeDeflections, LagVelocityAddsToTangentialFlow) {
+    const double lag = 0.01;
+    SmallRotor still(0.0, false, 50, false, true);
+    SmallRotor leading(0.0, false, 50, false, true);
+    size_t len = 0;
+    double* v = oc_rotor_input_get_blade_lag_velocity_ref(leading.rotor_input, 0, &len);
+    ASSERT_NE(v, nullptr);
+    for (size_t i = 0; i < len; i++) v[i] = lag;
+    ASSERT_EQ(still.step(0), 0) << oc_simulation_last_error();
+    ASSERT_EQ(leading.step(0), 0) << oc_simulation_last_error();
+    auto a = blade_vector(still, 0, oc_blade_state_fill_u_t);
+    auto b = blade_vector(leading, 0, oc_blade_state_fill_u_t);
+    for (size_t i = 0; i < a.size(); i++) EXPECT_NEAR(b[i] - a[i], lag, 1e-12) << "station " << i;
+}
+
+TEST(BladeLoads, NormalAndChordwiseForces) {
+    // dC_N is normal to the chord and dC_c along it, positive toward the
+    // trailing edge: lift tilted forward by aoa_eff pulls toward the
+    // leading edge, drag pushes aft.
+    SmallRotor rotor(0.0, false, 50, true);
+    ASSERT_EQ(rotor.step(0), 0) << oc_simulation_last_error();
+    auto L = blade_vector(rotor, 0, oc_blade_state_fill_dC_L);
+    auto D = blade_vector(rotor, 0, oc_blade_state_fill_dC_D);
+    auto a = blade_vector(rotor, 0, oc_blade_state_fill_aoa_eff);
+    auto N = blade_vector(rotor, 0, oc_blade_state_fill_dC_N);
+    auto c = blade_vector(rotor, 0, oc_blade_state_fill_dC_c);
+    size_t checked = 0;
+    for (size_t i = 0; i < L.size(); i++) {
+        EXPECT_NEAR(N[i], L[i]*std::cos(a[i]) + D[i]*std::sin(a[i]), 1e-14);
+        EXPECT_NEAR(c[i], D[i]*std::cos(a[i]) - L[i]*std::sin(a[i]), 1e-14);
+        EXPECT_NEAR(N[i]*N[i] + c[i]*c[i], L[i]*L[i] + D[i]*D[i], 1e-14);
+        if (L[i] > 0 && a[i] > 0 && D[i] > 0) {
+            EXPECT_LT(c[i], D[i]);
+            checked++;
+        }
+    }
+    EXPECT_GT(checked, 0u);
 }
