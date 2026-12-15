@@ -208,19 +208,19 @@ extern (C++) struct RotorInputStateT(ArrayContainer AC) {
 	// legacy per-blade array. A blade input's scalars are unset at infinity.
 
 	/// Pitch of a blade (radians).
-	extern(D) double effective_pitch(size_t blade_idx) const {
+	extern(D) double effective_pitch(size_t blade_idx) {
 		if(blade_inputs.length > blade_idx && blade_inputs[blade_idx].pitch != double.infinity) return blade_inputs[blade_idx].pitch;
 		return blade_pitches[blade_idx];
 	}
 
 	/// Flapping rate of a blade (rad/s).
-	extern(D) double effective_flapping_rate(size_t blade_idx) const {
+	extern(D) double effective_flapping_rate(size_t blade_idx) {
 		if(blade_inputs.length > blade_idx && blade_inputs[blade_idx].flapping_rate != double.infinity) return blade_inputs[blade_idx].flapping_rate;
 		return blade_flapping_rate[blade_idx];
 	}
 
 	/// Initial tip-vortex core radius of a blade (over the rotor radius).
-	extern(D) double effective_r_0(size_t blade_idx) const {
+	extern(D) double effective_r_0(size_t blade_idx) {
 		if(blade_inputs.length > blade_idx && blade_inputs[blade_idx].r_0 != double.infinity) return blade_inputs[blade_idx].r_0;
 		return r_0[blade_idx];
 	}
@@ -230,7 +230,7 @@ extern (C++) struct RotorInputStateT(ArrayContainer AC) {
 	 +	twist_deflection, flap_velocity or lag_velocity) at a chunk, or null
 	 +	when the blade has none there.
 	 +/
-	extern(D) const(Chunk)* station_input(string field)(size_t blade_idx, size_t chunk_idx) const {
+	extern(D) const(Chunk)* station_input(string field)(size_t blade_idx, size_t chunk_idx) {
 		if(blade_inputs.length <= blade_idx) return null;
 		auto values = mixin("blade_inputs[blade_idx]."~field);
 		return values.length > chunk_idx ? &values[chunk_idx] : null;
