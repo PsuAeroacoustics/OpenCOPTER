@@ -142,10 +142,6 @@ unittest {
             return c;
         }
 
-        override Chunk get_Cm(Chunk alpha_query, Chunk mach_query) {
-            Chunk c;
-            return c;
-        }
 
         override double get_Cl(double alpha_query, double mach_query) {
             return 0.0;
@@ -155,9 +151,6 @@ unittest {
             return 0.0;
         }
 
-        override double get_Cm(double alpha_query, double mach_query) {
-            return 0.0;
-        }
     }
 
     AirfoilModel af1 = new DummyAF("af1");
@@ -235,21 +228,28 @@ class BladeAirfoil {
         }
     }
 
-    AirfoilState compute_coeffiecients(size_t chunk_idx, Chunk aoa, Chunk mach) {
-        AirfoilState state;
+    /++
+     +	One coefficient query over a chunk: a single model for the whole chunk,
+     +	or the model of each element where a chunk spans an airfoil boundary.
+     +/
+    private Chunk query(string method)(size_t chunk_idx, Chunk aoa, ref const ChunkFlowConditions conditions) {
+        Chunk result;
         auto chunk_models = airfoil_models[chunk_idx];
         if(chunk_models.length == 1) {
-            state.C_l[] = chunk_models[0].get_Cl(aoa, mach)[];
-            state.C_d[] = chunk_models[0].get_Cd(aoa, mach)[];
-            state.C_m[] = chunk_models[0].get_Cm(aoa, mach)[];
+            result[] = mixin("chunk_models[0]."~method~"(aoa, conditions)")[];
         } else {
             foreach(c_idx; 0..chunk_size) {
-                state.C_l[c_idx] = chunk_models[c_idx].get_Cl(aoa[c_idx], mach[c_idx]);
-                state.C_d[c_idx] = chunk_models[c_idx].get_Cd(aoa[c_idx], mach[c_idx]);
-                state.C_m[c_idx] = chunk_models[c_idx].get_Cm(aoa[c_idx], mach[c_idx]);
+                result[c_idx] = mixin("chunk_models[c_idx]."~method~"(aoa[c_idx], conditions[c_idx])");
             }
         }
-        return state;
+        return result;
+    }
+
+    /// Coefficients at the given Mach number alone: reference Reynolds number, no tip relief.
+    AirfoilState compute_coeffiecients(size_t chunk_idx, Chunk aoa, Chunk mach) {
+        ChunkFlowConditions conditions;
+        conditions.mach = mach;
+        return compute_coefficients(chunk_idx, aoa, conditions);
     }
 
     /++
@@ -259,19 +259,15 @@ class BladeAirfoil {
      +/
     AirfoilState compute_coefficients(size_t chunk_idx, Chunk aoa, ref const ChunkFlowConditions conditions) {
         AirfoilState state;
-        auto chunk_models = airfoil_models[chunk_idx];
-        if(chunk_models.length == 1) {
-            state.C_l[] = chunk_models[0].get_Cl_at(aoa, conditions)[];
-            state.C_d[] = chunk_models[0].get_Cd_at(aoa, conditions)[];
-            state.C_m[] = chunk_models[0].get_Cm_at(aoa, conditions)[];
-        } else {
-            foreach(c_idx; 0..chunk_size) {
-                state.C_l[c_idx] = chunk_models[c_idx].get_Cl_at(aoa[c_idx], conditions[c_idx]);
-                state.C_d[c_idx] = chunk_models[c_idx].get_Cd_at(aoa[c_idx], conditions[c_idx]);
-                state.C_m[c_idx] = chunk_models[c_idx].get_Cm_at(aoa[c_idx], conditions[c_idx]);
-            }
-        }
+        state.C_l = query!"get_Cl_at"(chunk_idx, aoa, conditions);
+        state.C_d = query!"get_Cd_at"(chunk_idx, aoa, conditions);
+        state.C_m = query!"get_Cm_at"(chunk_idx, aoa, conditions);
         return state;
+    }
+
+    /// Lift coefficient alone under the section conditions.
+    Chunk compute_lift(size_t chunk_idx, Chunk aoa, ref const ChunkFlowConditions conditions) {
+        return query!"get_Cl_at"(chunk_idx, aoa, conditions);
     }
 
     /++
@@ -279,17 +275,7 @@ class BladeAirfoil {
      +	the friction coefficient of yawed flow. Only drag is evaluated.
      +/
     Chunk zero_lift_drag(size_t chunk_idx, ref const ChunkFlowConditions conditions) {
-        Chunk C_d;
-        immutable Chunk aoa = zero_lift_aoa(chunk_idx);
-        auto chunk_models = airfoil_models[chunk_idx];
-        if(chunk_models.length == 1) {
-            C_d[] = chunk_models[0].get_Cd_at(aoa, conditions)[];
-        } else {
-            foreach(c_idx; 0..chunk_size) {
-                C_d[c_idx] = chunk_models[c_idx].get_Cd_at(aoa[c_idx], conditions[c_idx]);
-            }
-        }
-        return C_d;
+        return query!"get_Cd_at"(chunk_idx, zero_lift_aoa(chunk_idx), conditions);
     }
 
     Chunk lift_curve_slope(size_t chunk_idx) {

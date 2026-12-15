@@ -954,38 +954,6 @@ InducedVelocities compute_wake_induced_velocities_on_wing(W, AS)(auto ref W wake
 	return ret;	
 }
 
-/++
- +	Maps a spanwise release location (non-dimensional radial position) onto
- +	the blade radial grid, returning the global element index (not the
- +	chunk index) of the nearest blade station. This lets the trailed tip
- +	vortex be started from the actual (possibly deformed) blade tip position
- +	while keeping the spanwise release location user-controllable.
- +/
-size_t find_blade_release_element(BG)(auto ref BG blade, double release_r)
-	if(is_blade_geometry!BG)
-{
-	import std.math : abs;
-
-	immutable size_t num_els = blade.chunks.length*chunk_size;
-
-	size_t best_el = num_els - 1;
-	double best_diff = 1.0e30;
-
-	foreach(el_idx; 0..num_els) {
-		immutable size_t chunk_idx = el_idx/chunk_size;
-		immutable size_t in_chunk = el_idx%chunk_size;
-		immutable double r_el = blade.chunks[chunk_idx].r[in_chunk];
-		immutable double diff = abs(r_el - release_r);
-		if(diff < best_diff) {
-			best_diff = diff;
-			best_el = el_idx;
-		}
-	}
-
-	return best_el;
-}
-
-
 /// Release radius (non-dimensional) and circulation of one trailed vortex.
 struct TrailerRelease {
 	double r;
@@ -1253,7 +1221,7 @@ unittest {
  +	inboard; on a straight blade this is the blade-frame point. Inboard of
  +	the first element the first element's position is returned.
  +/
-double[3] blade_state_position_at(BG, BS)(auto ref BG blade, auto ref BS blade_state, const double[] r_elements, double r_query) {
+double[3] blade_state_position_at(BS)(auto ref BS blade_state, const double[] r_elements, double r_query) {
 	size_t hi = 0;
 	while(hi < r_elements.length && r_elements[hi] < r_query) hi++;
 	double[3] point(size_t e) {
@@ -1500,10 +1468,16 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 			auto release = trailed_wake_release(r_elements, gamma_elements, r_c, num_inboard, centroid_release);
 			immutable double max_gamma = release.peak.gamma;
 
-			// Trail the tip vortex from the (possibly deformed) blade at the
-			// release radius, interpolating the blade state's positions. On an
-			// undeformed blade this is the point the blade frame gave before.
-			immutable double[3] tip_pos = blade_state_position_at(blade_geo, blade_state, r_elements, release_r);
+			// Trail the tip vortex from the (possibly deformed) blade,
+			// interpolating the blade state's positions. With the near_wake
+			// model it leaves from the |dGamma|-weighted centroid of the
+			// outboard circulation drop, from the peak to the tip, the rule the
+			// inboard trailers follow: its first moment, and so the far-wake
+			// impulse, then matches the outboard loading; releasing the peak
+			// circulation at the tip overstates it. The legacy model releases
+			// it at 1 - r_0/16, which on an undeformed blade is the point the
+			// blade frame gave before.
+			immutable double[3] tip_pos = blade_state_position_at(blade_state, r_elements, centroid_release ? release.tip_r : release_r);
 			current_tip_filament.chunks[0].x[0] = tip_pos[0];
 			current_tip_filament.chunks[0].y[0] = tip_pos[1];
 			current_tip_filament.chunks[0].z[0] = tip_pos[2];
@@ -1513,20 +1487,6 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 			current_tip_filament.chunks[0].r_c[0] = current_tip_filament.chunks[0].r_0[0];
 			current_tip_filament.chunks[0].x_e[0] = 0;
 			current_tip_filament.chunks[0].phi[0] = 0;
-
-			// With the near_wake model the tip vortex leaves from the
-			// |dGamma|-weighted centroid of the outboard circulation drop, from
-			// the peak to the tip, at the blade state's (possibly deformed)
-			// position, the rule the inboard trailers follow. Its first moment,
-			// and so the far-wake impulse, then matches the outboard loading;
-			// releasing the peak circulation at the tip overstates it. The
-			// legacy model keeps the release at the tip.
-			if(centroid_release) {
-				immutable double[3] pos = blade_state_position_at(blade_geo, blade_state, r_elements, release.tip_r);
-				current_tip_filament.chunks[0].x[0] = pos[0];
-				current_tip_filament.chunks[0].y[0] = pos[1];
-				current_tip_filament.chunks[0].z[0] = pos[2];
-			}
 
 			// Trailers of the inboard vortex sheet: the trailed circulation
 			// between the root and the circulation peak, which returns the tip
@@ -1542,7 +1502,7 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 				foreach(t_idx; 0..num_inboard) {
 					// Start the trailer from the blade state's (possibly
 					// deformed) position at its release radius.
-					immutable double[3] pos = blade_state_position_at(blade_geo, blade_state, r_elements, releases[t_idx].r);
+					immutable double[3] pos = blade_state_position_at(blade_state, r_elements, releases[t_idx].r);
 					static if(AC == ArrayContainer.none) {
 						auto trailer = &wake_history.history[0].rotor_wakes[rotor_idx].inboard_trailers[blade_idx].trailing_filaments[t_idx];
 					} else {
@@ -1826,26 +1786,6 @@ unittest {
 	}
 }
 
-unittest {
-	// One chunk (chunk_size = 8) of evenly-spaced radial stations increasing
-	// toward the tip (r = 1.0 at the last element).
-	auto blade = BladeGeometry(8, 0.0, 1.0, null, 0.0);
-
-	double[] r_data = [0.2, 0.34, 0.48, 0.62, 0.76, 0.90, 0.97, 1.0];
-	set_geometry_array!"r"(blade, r_data);
-
-	// A release radius at the tip maps to the tip element.
-	assert(find_blade_release_element(blade, 1.0) == 7);
-
-	// Interior release radii map to their nearest station.
-	assert(find_blade_release_element(blade, 0.97) == 6);
-	assert(find_blade_release_element(blade, 0.30) == 1);
-	assert(find_blade_release_element(blade, 0.48) == 2);
-
-	// Out-of-range release radii clamp to the nearest end element.
-	assert(find_blade_release_element(blade, 0.0) == 0);
-	assert(find_blade_release_element(blade, 1.5) == 7);
-}
 
 unittest {
 	// Positions on a straight blade are reproduced at any radius, including
@@ -1866,13 +1806,12 @@ unittest {
 		state.chunks[e/chunk_size].y[e%chunk_size] = p[1];
 		state.chunks[e/chunk_size].z[e%chunk_size] = p[2];
 	}
-	int blade;
 	foreach(rq; [0.5, r[$ - 1], 0.997, 1.0]) {
-		immutable got = blade_state_position_at(blade, state, r, rq);
+		immutable got = blade_state_position_at(state, r, rq);
 		immutable want = line(rq);
 		foreach(k; 0..3) assert(isClose(got[k], want[k], 1.0e-12, 1.0e-14));
 	}
 	assert(r[$ - 1] < 0.997);
-	immutable root = blade_state_position_at(blade, state, r, 0.1);
+	immutable root = blade_state_position_at(state, r, 0.1);
 	foreach(k; 0..3) assert(root[k] == line(r[0])[k]);
 }

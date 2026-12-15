@@ -82,34 +82,6 @@ InducedVelocities compute_wake_induced_velocities(W, AS)(auto ref W wake, immuta
 
 	return ret;
 }
-/++
- +	Bound circulation and effective angle of attack of every section of a
- +	blade with the near_wake model.
- +
- +	With the circulation normalised as G = Gamma/((b/2) Omega R), b the blade
- +	length, and u the section speed over Omega R, the Weissinger-L condition
- +	with near-wake trailers is
- +
- +		A G = u (alpha - alpha_0 + delta/(2 pi)),
- +
- +	where alpha is the section angle from the blade-element kinematics, which
- +	already includes the free wake beyond the near wake. The section lift of
- +	the circulation is cl_KJ = (b/c) G/u, and the effective angle is the one
- +	at which a 2 pi section with offset delta gives it,
- +	alpha_eff = alpha_0 + (cl_KJ - delta)/(2 pi). delta is iterated to
- +	cl_table(alpha_eff) - 2 pi (alpha_eff - alpha_0), so at convergence the
- +	table lift equals the Kutta-Joukowski lift: camber, the Mach and Reynolds
- +	dependence of the slope and stall all reach the circulation and the wake.
- +	The previous step's delta starts the iteration.
- +
- +	Writes aoa_eff and cl_offset in blade_state, and the dimensional
- +	circulation to circulation_model.solved_gamma.
- +/
-/// An angle wrapped to [-pi, pi].
-double wrap_angle(double a) @nogc nothrow @safe {
-	import std.math : PI, remainder;
-	return remainder(a, 2.0*PI);
-}
 
 /// Relative velocity, inflow angle and geometric angle of attack of a section.
 struct SectionKinematics {
@@ -335,7 +307,31 @@ enum double near_wake_max_cl_offset = 8.0*std.math.PI;
  +/
 enum double near_wake_slow_fraction = 0.1;
 
-NearWakeSolveStatus solve_near_wake_circulation(BG, BS, RG, RIS)(auto ref BG blade, auto ref BS blade_state, auto ref RG rotor, auto ref RIS rotor_input, double near_wake_angle, scope ChunkFlowConditions delegate(size_t) conditions_of) {
+/++
+ +	Bound circulation and effective angle of attack of every section of a
+ +	blade with the near_wake model.
+ +
+ +	With the circulation normalised as G = Gamma/((b/2) Omega R), b the blade
+ +	length, and u the section speed over Omega R, the Weissinger-L condition
+ +	with near-wake trailers is
+ +
+ +		A G = u (alpha - alpha_0 + delta/(2 pi)),
+ +
+ +	where alpha is the section angle from the blade-element kinematics, which
+ +	already includes the free wake beyond the near wake. The section lift of
+ +	the circulation is cl_KJ = (b/c) G/u, and the effective angle is the one
+ +	at which a 2 pi section with offset delta gives it,
+ +	alpha_eff = alpha_0 + (cl_KJ - delta)/(2 pi). delta is iterated to
+ +	cl_table(alpha_eff) - 2 pi (alpha_eff - alpha_0), so at convergence the
+ +	table lift equals the Kutta-Joukowski lift: camber, the Mach and Reynolds
+ +	dependence of the slope and stall all reach the circulation and the wake.
+ +	The previous step's delta starts the iteration.
+ +
+ +	Writes aoa_eff and cl_offset in blade_state, and the dimensional
+ +	circulation to circulation_model.solved_gamma. conditions holds the
+ +	section flow conditions of each chunk, which are fixed during the solve.
+ +/
+NearWakeSolveStatus solve_near_wake_circulation(BG, BS, RG, RIS)(auto ref BG blade, auto ref BS blade_state, auto ref RG rotor, auto ref RIS rotor_input, double near_wake_angle, const ChunkFlowConditions[] conditions) {
 	static import std.math;
 	import std.math : PI, abs, sqrt, fmax, fmin, isFinite;
 	import opencopter.weissingerl : lu_factor, lu_solve;
@@ -467,23 +463,23 @@ NearWakeSolveStatus solve_near_wake_circulation(BG, BS, RG, RIS)(auto ref BG bla
 				}
 				a_eff[k] = aoa_eff[i];
 			}
-			immutable ChunkFlowConditions conditions = conditions_of(chunk_idx);
-			auto coefficients = blade.airfoil.compute_coefficients(chunk_idx, a_eff, conditions);
-			typeof(coefficients) probe;
+			// Only lift enters the residual.
+			immutable Chunk C_l = blade.airfoil.compute_lift(chunk_idx, a_eff, conditions[chunk_idx]);
+			Chunk C_l_probe;
 			if(with_slope) {
 				Chunk a_probe = a_eff[] + slope_probe;
-				probe = blade.airfoil.compute_coefficients(chunk_idx, a_probe, conditions);
+				C_l_probe = blade.airfoil.compute_lift(chunk_idx, a_probe, conditions[chunk_idx]);
 			}
 			foreach(k; 0..chunk_size) {
 				immutable size_t i = chunk_idx*chunk_size + k;
-				cl_table[i] = coefficients.C_l[k];
+				cl_table[i] = C_l[k];
 				if(!active[i]) { residual[i] = 0; slope[i] = 0; continue; }
 				// Checked explicitly: fmax would pass over a NaN.
 				if(!isFinite(cl_table[i]) || !isFinite(cl_kj[i])) { nonfinite_station = i; return double.nan; }
 				residual[i] = cl_table[i] - cl_kj[i];
 				if(!fixed[i]) sum_sq += residual[i]*residual[i];
 				if(with_slope) {
-					slope[i] = (probe.C_l[k] - coefficients.C_l[k])/slope_probe;
+					slope[i] = (C_l_probe[k] - C_l[k])/slope_probe;
 					if(!isFinite(slope[i])) slope[i] = 0;
 				}
 			}
@@ -522,15 +518,14 @@ NearWakeSolveStatus solve_near_wake_circulation(BG, BS, RG, RIS)(auto ref BG bla
 			Chunk a_kin;
 			foreach(k; 0..chunk_size) a_kin[k] = aoa[chunk_idx*chunk_size + k];
 			Chunk a_probe = a_kin[] + slope_probe;
-			immutable ChunkFlowConditions kin_conditions = conditions_of(chunk_idx);
-			auto coefficients = blade.airfoil.compute_coefficients(chunk_idx, a_kin, kin_conditions);
-			auto probe = blade.airfoil.compute_coefficients(chunk_idx, a_probe, kin_conditions);
+			immutable Chunk C_l = blade.airfoil.compute_lift(chunk_idx, a_kin, conditions[chunk_idx]);
+			immutable Chunk C_l_probe = blade.airfoil.compute_lift(chunk_idx, a_probe, conditions[chunk_idx]);
 			foreach(k; 0..chunk_size) {
 				immutable size_t i = chunk_idx*chunk_size + k;
 				immutable double linear = two_pi*(lin_aoa[i] - lin_alpha_0[i]);
-				immutable double d0 = coefficients.C_l[k] - linear;
+				immutable double d0 = C_l[k] - linear;
 				polar_offset[i] = active[i] && isFinite(d0) ? fmax(-offset_bound[i], fmin(offset_bound[i], d0)) : 0.0;
-				kinematic_separated[i] = separated(coefficients.C_l[k], linear, (probe.C_l[k] - coefficients.C_l[k])/slope_probe);
+				kinematic_separated[i] = separated(C_l[k], linear, (C_l_probe[k] - C_l[k])/slope_probe);
 			}
 		}
 	}
@@ -901,45 +896,33 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 
 		debug writeln("aoa: ", blade_state.chunks[chunk_idx].aoa);
 		debug writeln("inflow_angle: ", kinematics.inflow_angle);
-		
-		immutable Chunk u_squared = (u_t[]*u_t[] + u_p[]*u_p[]);
-		immutable Chunk u_inf = sqrt(u_squared);
-		immutable Chunk dimensional_u_inf = u_inf[] * rotor.radius * abs(rotor_input.angular_velocity);
-		immutable Chunk M_inf = dimensional_u_inf[]/atmo.speed_of_sound;
 	}
 
-	// C callers fill Atmosphere field by field, and the bundled examples leave
-	// kinematic_viscosity at zero; only the D constructor derives it. Fall back
-	// to mu/rho so the section Reynolds number is still right.
-	immutable double kinematic_viscosity = (atmo.kinematic_viscosity > 0.0 && isFinite(atmo.kinematic_viscosity))
-		? atmo.kinematic_viscosity
-		: ((atmo.density > 0.0 && atmo.dynamic_viscosity > 0.0) ? atmo.dynamic_viscosity/atmo.density : 0.0);
-
-	// Section conditions for the airfoil model. chord and r are normalized
-	// by the rotor radius.
-	ChunkFlowConditions section_conditions_of(size_t chunk_idx) {
+	// Section conditions for the airfoil model, fixed for the rest of the
+	// step. chord and r are normalized by the rotor radius. Atmosphere's
+	// constructor derives the kinematic viscosity; without one,
+	// Reynolds-dependent models use their reference value.
+	immutable double kinematic_viscosity = atmo.kinematic_viscosity;
+	auto section_conditions = new ChunkFlowConditions[blade.chunks.length];
+	foreach(chunk_idx, ref conditions; section_conditions) {
 		immutable Chunk u_p = blade_state.chunks[chunk_idx].u_p[];
 		immutable Chunk u_t = blade_state.chunks[chunk_idx].u_t[];
 		Chunk u_squared = u_t[]*u_t[] + u_p[]*u_p[];
-		immutable Chunk u_inf = sqrt(u_squared);
-		immutable Chunk dimensional_u_inf = u_inf[] * rotor.radius * abs(rotor_input.angular_velocity);
+		immutable Chunk dimensional_u_inf = sqrt(u_squared)[]*tip_speed;
 
-		ChunkFlowConditions conditions;
 		conditions.mach[] = dimensional_u_inf[]/atmo.speed_of_sound;
-		if(kinematic_viscosity > 0.0) {
+		if(kinematic_viscosity > 0.0 && isFinite(kinematic_viscosity)) {
 			conditions.reynolds[] = dimensional_u_inf[]*blade.chunks[chunk_idx].chord[]*(rotor.radius/kinematic_viscosity);
 		} else {
-			// No viscosity given: Reynolds-dependent models use their reference value.
 			conditions.reynolds[] = double.nan;
 		}
 		conditions.tip_relief_dmach = blade.airfoil.tip_relief_dmach(blade.chunks[chunk_idx].r, blade.chunks[chunk_idx].chord);
-		return conditions;
 	}
 
 	if(near_wake_model) {
 		// The Weissinger-L trailers end where the blade's own free-wake
 		// trailers start acting on it, a whole number of wake chunks behind it.
-		immutable status = solve_near_wake_circulation(blade, blade_state, rotor, rotor_input, own_trailer_skip*chunk_size*abs(rotor_input.angular_velocity)*dt, &section_conditions_of);
+		immutable status = solve_near_wake_circulation(blade, blade_state, rotor, rotor_input, own_trailer_skip*chunk_size*abs(omega)*dt, section_conditions);
 		if(status != NearWakeSolveStatus.converged) {
 			auto wl = blade_state.circulation_model;
 			throw new NearWakeSolveError(status, rotor_idx, blade_idx, iteration, wl.last_worst_station, wl.last_residual, wl.last_iterations);
@@ -955,9 +938,7 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 
 		immutable Chunk u_squared = (u_t[]*u_t[] + u_p[]*u_p[]);
 		immutable Chunk u_inf = sqrt(u_squared);
-		immutable Chunk dimensional_u_inf = u_inf[] * rotor.radius * abs(rotor_input.angular_velocity);
-
-		ChunkFlowConditions section_conditions = section_conditions_of(chunk_idx);
+		immutable Chunk dimensional_u_inf = u_inf[]*tip_speed;
 
 		Chunk gamma;
 		if(near_wake_model) {
@@ -993,13 +974,13 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 		debug writeln("aoa_eff: ", blade_state.chunks[chunk_idx].aoa_eff);
 		debug writeln("aoa_0: ", blade.airfoil.zero_lift_aoa(chunk_idx)[]);
 
-		auto af_coefficients = blade.airfoil.compute_coefficients(chunk_idx, blade_state.chunks[chunk_idx].aoa_eff, section_conditions);
+		auto af_coefficients = blade.airfoil.compute_coefficients(chunk_idx, blade_state.chunks[chunk_idx].aoa_eff, section_conditions[chunk_idx]);
 
 		blade_state.chunks[chunk_idx].d_gamma[] = blade_state.chunks[chunk_idx].gamma[] - gamma[];
 		blade_state.chunks[chunk_idx].gamma[] = gamma[];
 
 		// The friction coefficient of yawed flow is the section's drag at zero lift.
-		immutable Chunk C_d0 = blade.airfoil.yawed_flow == YawedFlow.friction ? blade.airfoil.zero_lift_drag(chunk_idx, section_conditions) : af_coefficients.C_d;
+		immutable Chunk C_d0 = blade.airfoil.yawed_flow == YawedFlow.friction ? blade.airfoil.zero_lift_drag(chunk_idx, section_conditions[chunk_idx]) : af_coefficients.C_d;
 		immutable YawedFlowTerms yawed = yawed_flow_terms(blade.airfoil.yawed_flow, af_coefficients.C_d, C_d0, u_p, u_t, blade_state.chunks[chunk_idx].u_r, blade.chunks[chunk_idx].chord);
 		blade_state.chunks[chunk_idx].dC_R[] = yawed.dC_R[];
 		immutable SectionForces forces = section_forces(u_p, u_t, af_coefficients.C_l, yawed.C_d, blade.chunks[chunk_idx].chord, blade_state.chunks[chunk_idx].theta, blade_state.chunks[chunk_idx].aoa_eff);
@@ -1499,12 +1480,9 @@ version(unittest) {
 		}
 
 		NearWakeSolveStatus solve() {
-			ChunkFlowConditions conditions(size_t) {
-				ChunkFlowConditions cfc;
-				cfc.mach[] = 0.3;
-				return cfc;
-			}
-			return solve_near_wake_circulation(blade, state, rotor, input, 40.0*PI/180.0, &conditions);
+			auto conditions = new ChunkFlowConditions[blade.chunks.length];
+			foreach(ref cfc; conditions) cfc.mach[] = 0.3;
+			return solve_near_wake_circulation(blade, state, rotor, input, 40.0*PI/180.0, conditions);
 		}
 
 		double speed(size_t e) {

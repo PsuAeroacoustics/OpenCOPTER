@@ -136,11 +136,7 @@ def create_airfoil(airfoil_desc, geom_directory):
 	elif af_type == 'thinaf': # ;)
 		airfoil = ThinAirfoil(0)
 	elif af_type == "C81":
-		#airfoil = load_c81_file(path.join(geom_directory, airfoil_desc['filename']))
-		# Relative to the geometry file, as for the other airfoil types; a
-		# path that only resolves from the working directory still works.
-		c81_path = path.join(geom_directory, airfoil_desc['filename'])
-		airfoil = load_c81_file(c81_path if path.exists(c81_path) else airfoil_desc['filename'])
+		airfoil = load_c81_file(_resolve_input_path(airfoil_desc['filename'], geom_directory))
 	elif af_type == "neuralfoil":
 		airfoil = _create_neuralfoil(airfoil_desc, geom_directory)
 	else:
