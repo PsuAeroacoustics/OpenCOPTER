@@ -208,23 +208,21 @@ def apply_near_wake(blade, settings):
 		int(settings.get('max_iterations', 50))
 	)
 
-def build_blade(blade_object, requested_elements, geom_directory, R, frame):
-	airfoil_descs = blade_object['airfoils']
-	r_c = 0
-	if "r_c" in blade_object:
-		r_c = blade_object["r_c"]
+def build_blade_airfoil(blade_object, elements, r_c, geom_directory):
+	"""Build a blade's BladeAirfoil from its 'airfoils' list and apply its airfoil settings.
 
-	r = generate_radius_points(requested_elements, r_c)
-
-	elements = len(r)
-
+	Returns the BladeAirfoil and the interpolant of the section thickness
+	over the element index fraction. blade_object is a blade description or
+	an airfoil_definition entry; both carry 'airfoils' and optionally
+	'tip_relief' and 'yawed_flow'.
+	"""
 	non_dim_length = 1.0 - r_c
-	
+
 	airfoils = []
 	extents = []
 	af_thickness = []
 	af_r = []
-	for airfoil_desc in airfoil_descs:
+	for airfoil_desc in blade_object['airfoils']:
 		extent = [0, 0]
 		af_extent = airfoil_desc['extent']
 		airfoil = create_airfoil(airfoil_desc, geom_directory)
@@ -240,11 +238,29 @@ def build_blade(blade_object, requested_elements, geom_directory, R, frame):
 	if len(af_r) == 1:
 		af_r.append(extent[1]/elements)
 		af_thickness.append(af_thickness[0])
-		
 
 	blade_airfoil = BladeAirfoil(airfoils, extents)
 	apply_tip_relief(blade_airfoil, blade_object.get('tip_relief'))
 	apply_yawed_flow(blade_airfoil, blade_object.get('yawed_flow'))
+
+	f_thickness = interp1d(af_r, af_thickness, bounds_error=False, fill_value='extrapolate')
+	return blade_airfoil, f_thickness
+
+def apply_blade_settings(blade, blade_object):
+	"""Apply a blade description's near-wake and root-drag settings to a BladeGeometry."""
+	apply_near_wake(blade, blade_object.get('near_wake'))
+	apply_root_drag(blade, blade_object.get('root_drag'))
+
+def build_blade(blade_object, requested_elements, geom_directory, R, frame):
+	r_c = 0
+	if "r_c" in blade_object:
+		r_c = blade_object["r_c"]
+
+	r = generate_radius_points(requested_elements, r_c)
+
+	elements = len(r)
+
+	blade_airfoil, f_thickness = build_blade_airfoil(blade_object, elements, r_c, geom_directory)
 
 	x = np.zeros(elements)
 
@@ -300,8 +316,6 @@ def build_blade(blade_object, requested_elements, geom_directory, R, frame):
 	
 	f_x_over_c = interp1d(linear_r, x_over_c, bounds_error=False, fill_value='extrapolate')
 
-	f_thickness = interp1d(af_r, af_thickness, bounds_error=False, fill_value='extrapolate')
-
 	linear_x_over_c_p = [derivative(f_x_over_c, _r, 1.0e-12) for _r in linear_r[3:-3]]
 
 	f_x_over_c_p = interp1d(linear_r[3:-3], linear_x_over_c_p, bounds_error=False, fill_value='extrapolate')
@@ -337,8 +351,7 @@ def build_blade(blade_object, requested_elements, geom_directory, R, frame):
 	blade.average_chord = R*np.sum(c)/len(c)
 	blade.blade_length = R*(1.0 - r_c)
 	blade.frame = frame
-	apply_near_wake(blade, blade_object.get('near_wake'))
-	apply_root_drag(blade, blade_object.get('root_drag'))
+	apply_blade_settings(blade, blade_object)
 
 	# if omega < 0:
 	#     # neg_twist = -twist
