@@ -81,6 +81,19 @@ class AirfoilModel {
 	}
 
 	/++
+	 +	Lift, drag and moment together under the section conditions. The
+	 +	default asks for each in turn; a model that computes all three at
+	 +	once (NeuralFoil's table) overrides it to look them up once.
+	 +/
+	AirfoilState get_coefficients_at(Chunk alpha_query, ref const ChunkFlowConditions conditions) {
+		AirfoilState state;
+		state.C_l = get_Cl_at(alpha_query, conditions);
+		state.C_d = get_Cd_at(alpha_query, conditions);
+		state.C_m = get_Cm_at(alpha_query, conditions);
+		return state;
+	}
+
+	/++
 	 +	The section's linear lift-curve slope at a given Mach number. The default
 	 +	is Mach-independent; CompressibleAirfoil includes the Prandtl-Glauert
 	 +	factor. Note that the blade-element solution does not use it: the
@@ -258,6 +271,10 @@ class BladeAirfoil {
      +	gives the same values as the (aoa, mach) overload.
      +/
     AirfoilState compute_coefficients(size_t chunk_idx, Chunk aoa, ref const ChunkFlowConditions conditions) {
+        auto chunk_models = airfoil_models[chunk_idx];
+        if(chunk_models.length == 1) {
+            return chunk_models[0].get_coefficients_at(aoa, conditions);
+        }
         AirfoilState state;
         state.C_l = query!"get_Cl_at"(chunk_idx, aoa, conditions);
         state.C_d = query!"get_Cd_at"(chunk_idx, aoa, conditions);

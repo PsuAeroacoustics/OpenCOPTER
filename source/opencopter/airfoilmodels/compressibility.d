@@ -329,6 +329,20 @@ class CompressibleAirfoil : AirfoilModel {
 		return C_d;
 	}
 
+	/// The wrapped model's coefficients in one lookup, with the lift and drag corrections.
+	override AirfoilState get_coefficients_at(Chunk alpha_query, ref const ChunkFlowConditions conditions) {
+		AirfoilState state = base.get_coefficients_at(alpha_query, conditions);
+		foreach(i; 0..chunk_size) {
+			state.C_l[i] *= lift_scale(alpha_query[i], conditions.mach[i]);
+		}
+		if(drag_divergence.active()) {
+			foreach(i; 0..chunk_size) {
+				state.C_d[i] += drag_increment(alpha_query[i], conditions[i]);
+			}
+		}
+		return state;
+	}
+
 	/// The wrapped model's moment coefficient; no compressibility correction.
 	override double get_Cm_at(double alpha_query, FlowConditions conditions) {
 		return base.get_Cm_at(alpha_query, conditions);
@@ -523,4 +537,24 @@ unittest {
 	immutable rev = PI - alpha;
 	assert(isClose(pg.linear_lift_scale(0.9, CompressibleDragModel.standard.divergence_mach(CompressibleAirfoil.divergence_alpha(rev), 0.0)),
 		1.0/sqrt(1.0 - std_limit^^2)));
+}
+
+unittest {
+	// The fused lookup gives what the separate queries give, corrections included.
+	auto thin = new ThinAirfoil(0.0);
+	auto wrapped = new CompressibleAirfoil(thin, PrandtlGlauertOptions(), CompressibleDragModel.standard);
+	Chunk alpha;
+	ChunkFlowConditions conditions;
+	foreach(i; 0..chunk_size) {
+		alpha[i] = (-4.0 + 3.0*i)*PI/180.0;
+		conditions.mach[i] = 0.3 + 0.08*i;
+		conditions.tip_relief_dmach[i] = 0.01*i;
+	}
+	immutable fused = wrapped.get_coefficients_at(alpha, conditions);
+	immutable C_l = wrapped.get_Cl_at(alpha, conditions);
+	immutable C_d = wrapped.get_Cd_at(alpha, conditions);
+	immutable C_m = wrapped.get_Cm_at(alpha, conditions);
+	foreach(i; 0..chunk_size) {
+		assert(fused.C_l[i] == C_l[i] && fused.C_d[i] == C_d[i] && fused.C_m[i] == C_m[i]);
+	}
 }
