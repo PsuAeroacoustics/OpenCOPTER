@@ -761,9 +761,8 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 	
 	// Optional per-blade inputs (blade deflection API) override the pitch and
 	// flapping rate and add elastic deflection velocities and twist.
-	immutable bool has_blade_input = rotor_input.blade_inputs.length > blade_idx;
-	immutable double pitch_val = (has_blade_input && rotor_input.blade_inputs[blade_idx].pitch != double.infinity)
-		? rotor_input.blade_inputs[blade_idx].pitch : rotor_input.blade_pitches[blade_idx];
+	immutable double pitch_val = rotor_input.effective_pitch(blade_idx);
+	immutable double flapping_rate = rotor_input.effective_flapping_rate(blade_idx);
 
 	//writeln("blade_idx = ", blade_idx);
 	immutable rotor_to_global = rotor.frame.global_matrix;
@@ -860,8 +859,8 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 		Chunk u_t = -rotation_sign*(cos_sweep[]*projected_vel[1][] - sin_sweep[]*projected_vel[0][])/tip_speed;
 		// The elastic lag velocity of the section from a blade input (over
 		// Omega R, positive toward the leading edge) adds to the tangential flow.
-		if(has_blade_input && rotor_input.blade_inputs[blade_idx].lag_velocity.length > chunk_idx) {
-			u_t[] += rotor_input.blade_inputs[blade_idx].lag_velocity[chunk_idx][];
+		if(auto lag_velocity = rotor_input.station_input!"lag_velocity"(blade_idx, chunk_idx)) {
+			u_t[] += (*lag_velocity)[];
 		}
 		immutable Chunk u_p_air = -projected_vel[2][]/tip_speed;
 		blade_state.chunks[chunk_idx].shed_u_p[] = shed_projected_vel[2][]/tip_speed;
@@ -870,17 +869,15 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 		// through the air, which adds to the downward relative flow. A blade
 		// input may override the flapping rate and add the elastic flap
 		// velocity of the section (positive up, over Omega R).
-		immutable double flapping_rate = (has_blade_input && rotor_input.blade_inputs[blade_idx].flapping_rate != double.infinity)
-			? rotor_input.blade_inputs[blade_idx].flapping_rate : rotor_input.blade_flapping_rate[blade_idx];
 		Chunk u_p_flap = (flapping_rate/abs(rotor_input.angular_velocity))*blade.chunks[chunk_idx].r[];
-		if(has_blade_input && rotor_input.blade_inputs[blade_idx].flap_velocity.length > chunk_idx) {
-			u_p_flap[] += rotor_input.blade_inputs[blade_idx].flap_velocity[chunk_idx][];
+		if(auto flap_velocity = rotor_input.station_input!"flap_velocity"(blade_idx, chunk_idx)) {
+			u_p_flap[] += (*flap_velocity)[];
 		}
 
 		// Elastic twist from a blade input adds to the geometric twist.
 		Chunk twist = blade.chunks[chunk_idx].twist[];
-		if(has_blade_input && rotor_input.blade_inputs[blade_idx].twist_deflection.length > chunk_idx) {
-			twist[] += rotor_input.blade_inputs[blade_idx].twist_deflection[chunk_idx][];
+		if(auto twist_deflection = rotor_input.station_input!"twist_deflection"(blade_idx, chunk_idx)) {
+			twist[] += (*twist_deflection)[];
 		}
 
 		immutable Chunk theta = (pitch_val + twist[])[]*cos_sweep[];
@@ -1266,14 +1263,11 @@ void update_global_aircraft_state(ArrayContainer AC = ArrayContainer.None)(ref A
 				// Blade deformation deflections (new API)
 				// Flap: z displacement in blade frame, Lag: x displacement in blade frame
 				// Both are non-dimensional deltas from base blade shape
-				if(ac_input_state.rotor_inputs[rotor_idx].blade_inputs.length > blade_idx) {
-					auto ref bi = ac_input_state.rotor_inputs[rotor_idx].blade_inputs[blade_idx];
-					if(bi.lag_deflection.length > chunk_idx) {
-						local_blade_pos[1][] += bi.lag_deflection[chunk_idx][] * aircraft.rotors[rotor_idx].radius;
-					}
-					if(bi.flap_deflection.length > chunk_idx) {
-						local_blade_pos[2][] += bi.flap_deflection[chunk_idx][] * aircraft.rotors[rotor_idx].radius;
-					}
+				if(auto lag = ac_input_state.rotor_inputs[rotor_idx].station_input!"lag_deflection"(blade_idx, chunk_idx)) {
+					local_blade_pos[1][] += (*lag)[] * aircraft.rotors[rotor_idx].radius;
+				}
+				if(auto flap = ac_input_state.rotor_inputs[rotor_idx].station_input!"flap_deflection"(blade_idx, chunk_idx)) {
+					local_blade_pos[2][] += (*flap)[] * aircraft.rotors[rotor_idx].radius;
 				}
 
 				//writeln("local_blade_pos: x = ", local_blade_pos[0][], " y = ", local_blade_pos[1][], " z = ", local_blade_pos[2][]);

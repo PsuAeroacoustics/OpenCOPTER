@@ -107,6 +107,9 @@ extern (C++) struct BladeInputStateT(ArrayContainer AC) {
 	/++
 	 +	Per-blade flapping angle (radians).
 	 +	Default: `inf` (sentinel meaning "not set", fall back to legacy array).
+	 +	Like the legacy blade_flapping array, it is carried for the caller and
+	 +	not read by the solver: the blade flaps through its frame, and the
+	 +	flapping velocity comes from flapping_rate.
 	 +/
 	double flapping = double.infinity;
 	/++
@@ -200,6 +203,38 @@ extern (C++) struct RotorInputStateT(ArrayContainer AC) {
 	 +	Each element contains per-station flap/lag/twist deflection arrays.
 	 +/
 	mixin ArrayDeclMixin!(AC, BladeInputStateT!(AC), "blade_inputs");
+
+	// The values the solver uses: a blade input where one is set, else the
+	// legacy per-blade array. A blade input's scalars are unset at infinity.
+
+	/// Pitch of a blade (radians).
+	extern(D) double effective_pitch(size_t blade_idx) const {
+		if(blade_inputs.length > blade_idx && blade_inputs[blade_idx].pitch != double.infinity) return blade_inputs[blade_idx].pitch;
+		return blade_pitches[blade_idx];
+	}
+
+	/// Flapping rate of a blade (rad/s).
+	extern(D) double effective_flapping_rate(size_t blade_idx) const {
+		if(blade_inputs.length > blade_idx && blade_inputs[blade_idx].flapping_rate != double.infinity) return blade_inputs[blade_idx].flapping_rate;
+		return blade_flapping_rate[blade_idx];
+	}
+
+	/// Initial tip-vortex core radius of a blade (over the rotor radius).
+	extern(D) double effective_r_0(size_t blade_idx) const {
+		if(blade_inputs.length > blade_idx && blade_inputs[blade_idx].r_0 != double.infinity) return blade_inputs[blade_idx].r_0;
+		return r_0[blade_idx];
+	}
+
+	/++
+	 +	A blade's per-station input `field` (flap_deflection, lag_deflection,
+	 +	twist_deflection, flap_velocity or lag_velocity) at a chunk, or null
+	 +	when the blade has none there.
+	 +/
+	extern(D) const(Chunk)* station_input(string field)(size_t blade_idx, size_t chunk_idx) const {
+		if(blade_inputs.length <= blade_idx) return null;
+		auto values = mixin("blade_inputs[blade_idx]."~field);
+		return values.length > chunk_idx ? &values[chunk_idx] : null;
+	}
 }
 
 template is_wing_input_state(A) {

@@ -1297,10 +1297,7 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 
 			// Initial tip-vortex core radius, non-dimensional; a blade input
 			// overrides the rotor's value for its blade.
-			immutable double r_0_nd =
-				(ac_input_state.rotor_inputs[rotor_idx].blade_inputs.length > blade_idx && ac_input_state.rotor_inputs[rotor_idx].blade_inputs[blade_idx].r_0 != double.infinity) ?
-					ac_input_state.rotor_inputs[rotor_idx].blade_inputs[blade_idx].r_0 :
-					ac_input_state.rotor_inputs[rotor_idx].r_0[blade_idx];
+			immutable double r_0_nd = ac_input_state.rotor_inputs[rotor_idx].effective_r_0(blade_idx);
 			immutable double release_r0 = r_0_nd*ac.rotors[rotor_idx].radius;
 			// Release radius of the tip vortex (non-dimensional), as before:
 			// r_0/16 inboard of the tip.
