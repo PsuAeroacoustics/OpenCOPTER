@@ -413,6 +413,19 @@ alias BladeState = BladeStateT!(ArrayContainer.none);
 /++
  +	Current state of the blade physics properties
  +/
+/++
+ +	The frame a blade's section loads are components in: its aerodynamic
+ +	frame (see aerodynamic_frame) when the loads were computed, and the sign
+ +	of the chordwise velocity of the rotation in it. Every consumer of the
+ +	loads reads this rather than the blade frame, which may also be rotated
+ +	about the span.
+ +/
+struct BladeLoadFrame {
+	/// Identity until the first loads, which are zero until then.
+	AerodynamicFrame frame = AerodynamicFrame(Mat4.identity, Mat4.identity);
+	double rotation_sign = 1.0;
+}
+
 extern (C++) struct BladeStateT(ArrayContainer AC) {
 	/++
 	 +	Span wise blade data. Chunked together for cache locality and vectorization.
@@ -420,11 +433,16 @@ extern (C++) struct BladeStateT(ArrayContainer AC) {
 	mixin ArrayDeclMixin!(AC, BladeStateChunk, "chunks");
 
 	WeissingerL!AC* circulation_model;
+
+	/// Frame of the blade's last loads. Held by pointer, like
+	/// circulation_model, so every copy of the state sees the update.
+	BladeLoadFrame* load_frame;
 	
 	this(size_t num_chunks, ref BladeGeometryT!AC blade, double radius, double direction) {
 		mixin(array_ctor_mixin!(AC, "BladeStateChunk", "chunks", "num_chunks"));
 
 		circulation_model = new WeissingerL!AC(num_chunks*chunk_size, blade, radius, direction);
+		load_frame = new BladeLoadFrame;
 		writeln("circulation model defined");
 		foreach(ref chunk; chunks) {
 			chunk.aoa_eff[] = 0;
@@ -447,6 +465,7 @@ extern (C++) struct BladeStateT(ArrayContainer AC) {
 		mixin(array_ctor_mixin!(AC, "BladeStateChunk", "chunks", "num_chunks"));
 
 		circulation_model = new WeissingerL!AC(num_chunks*chunk_size, *blade, radius, direction);
+		load_frame = new BladeLoadFrame;
 		writeln("circulation model defined");
 		foreach(ref chunk; chunks) {
 			chunk.aoa_eff[] = 0;
@@ -476,6 +495,7 @@ extern (C++) struct BladeStateT(ArrayContainer AC) {
 		this.C_Db = blade.C_Db;
 		this.C_R = blade.C_R;
 		this.circulation_model = blade.circulation_model;
+		this.load_frame = blade.load_frame;
 		return this;
 	}
 
@@ -491,6 +511,7 @@ extern (C++) struct BladeStateT(ArrayContainer AC) {
 		this.C_Db = blade.C_Db;
 		this.C_R = blade.C_R;
 		this.circulation_model = blade.circulation_model;
+		this.load_frame = blade.load_frame;
 		return this;
 	}
 
@@ -506,6 +527,7 @@ extern (C++) struct BladeStateT(ArrayContainer AC) {
 		this.C_Db = blade.C_Db;
 		this.C_R = blade.C_R;
 		this.circulation_model = blade.circulation_model;
+		this.load_frame = blade.load_frame;
 		return this;
 	}
 

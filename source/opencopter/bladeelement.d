@@ -778,6 +778,9 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 	immutable omega = rotor_input.angular_velocity;
 	immutable tip_speed = rotor.radius*abs(omega);
 	immutable rotation_sign = chordwise_rotation_sign(aero_frame, rotor_to_global, global_to_rotor, omega);
+	// The loads below are components in this frame; their consumers (the hub
+	// loads, the inflow) read it from here.
+	*blade_state.load_frame = BladeLoadFrame(aero_frame, rotation_sign);
 
 	foreach(chunk_idx; 0..blade.chunks.length) {
 		immutable Chunk cos_sweep = cos(blade.chunks[chunk_idx].sweep);
@@ -1192,9 +1195,9 @@ void compute_rotor_properties(RG, RS, RIS, AS, WIS, WG, W)(auto ref RG rotor, au
 			// through it rather than through the blade frame: a rotation of
 			// the blade frame about its span, which theta already accounts
 			// for, would otherwise tilt the thrust moment into the torque.
-			immutable AerodynamicFrame aero_frame = aerodynamic_frame(rotor.blades[blade_idx].frame.global_matrix, rotor.blades[blade_idx].frame.inverse_global_matrix, rotor.frame.global_matrix);
-
-			immutable rotation_sign = chordwise_rotation_sign(aero_frame, rotor.frame.global_matrix, rotor.frame.inverse_global_matrix, rotor_input.angular_velocity);
+			immutable BladeLoadFrame load_frame = *rotor_state.blade_states[blade_idx].load_frame;
+			immutable AerodynamicFrame aero_frame = load_frame.frame;
+			immutable rotation_sign = load_frame.rotation_sign;
 			// Indexing returns an rvalue for the array container, so read the fields directly.
 			auto blade_frame_forces = Vec4(
 				rotor_state.blade_states[blade_idx].C_R,
