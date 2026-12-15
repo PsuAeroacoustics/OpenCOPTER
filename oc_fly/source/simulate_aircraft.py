@@ -569,6 +569,7 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 
 	blade_flapping = None
 	elastic_twist = None
+	distributed_twist = {}
 
 	# for rotor_idx in range(num_rotors):
 	# 	#write_rotor_vtu(f"{vtu_output_path}/rotor", 1000000000, rotor_idx, vtk_rotors[rotor_idx], vehicle.ac_state.rotor_states[rotor_idx], vehicle.input_state.rotor_inputs[rotor_idx], vehicle.aircraft.rotors[rotor_idx])
@@ -591,6 +592,15 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 					blade_flapping = lambda az, a=m['cos'], b=m['sin']: flapping_at_azimuth(a, b, 1.0, az)
 				elif m['blade_element_func'] == 'pitching':
 					elastic_twist = lambda az, a=m['cos'], b=m['sin']: elastic_twist_at_azimuth(a, b, az)
+
+		# Prescribed elastic twist of a rotor's blades, linear in r/R from
+		# zero at the centre: r/R times a Fourier series in the standard
+		# azimuth (0 downstream), radians at the tip.
+		rotor_names = [rotor.frame.name for rotor in vehicle.aircraft.rotors]
+		for twist in flight_condition.get('elastic_twist', []):
+			if twist['rotor'] not in rotor_names:
+				raise ValueError(f"elastic_twist rotor must name a rotor frame ({rotor_names}), not {twist['rotor']!r}")
+			distributed_twist[rotor_names.index(twist['rotor'])] = (list(twist['cos']), list(twist.get('sin', [])))
 
 		z_loading = np.zeros(elements, dtype=np.single)
 		x_loading = np.zeros(elements, dtype=np.single)
@@ -769,6 +779,10 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 						_, flap_rate = blade_flapping(azimuth - math.pi)
 						rotor_input.blade_flapping_rate[blade_idx] = flap_rate
 					set_blade_pitch(vehicle.input_state, rotor_idx, blade_idx, pitch)
+					if rotor_idx in distributed_twist:
+						tip_twist = elastic_twist_at_azimuth(*distributed_twist[rotor_idx], azimuth - math.pi)
+						r_blade = np.asarray(get_r(vehicle.aircraft.rotors[rotor_idx].blades[blade_idx]), dtype=float)
+						set_blade_twist_deflection(vehicle.input_state, rotor_idx, blade_idx, (tip_twist*r_blade).tolist())
 
 			step_start = time.perf_counter_ns()
 
