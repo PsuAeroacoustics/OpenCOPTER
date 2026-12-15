@@ -90,6 +90,10 @@ struct WeissingerL(ArrayContainer AC) {
 	size_t last_iterations = 0;
 	/// Scratch for the near_wake solve.
 	double[] scratch_rhs, scratch_g;
+	/// Work arrays of the near_wake solve, kept so a step does not allocate.
+	NearWakeWork work;
+	/// Scratch for solve_active.
+	private double[] active_x;
 	/// Outcome of the last near_wake solve, and its worst station (element index).
 	NearWakeSolveStatus last_status = NearWakeSolveStatus.converged;
 	/// ditto
@@ -169,7 +173,8 @@ struct WeissingerL(ArrayContainer AC) {
 		result[] = 0;
 		if(num_active == 0) return;
 		factor_active(active);
-		auto x = new double[num_active];
+		if(active_x.length < elements) active_x = new double[elements];
+		auto x = active_x[0..num_active];
 		foreach(row; 0..num_active) x[row] = rhs[active_index[row]];
 		lu_solve(active_lu, active_pivot, x);
 		foreach(row; 0..num_active) result[active_index[row]] = x[row];
@@ -444,6 +449,53 @@ enum NearWakeSolveStatus : int {
 }
 
 /// In-place LU factorization with partial pivoting; pivot[k] is the row swapped into k.
+/++
+ +	Work arrays of the near_wake solve (see solve_near_wake_circulation),
+ +	held by the blade's circulation model so a step does not allocate.
+ +	reset gives every array the value a fresh allocation would: NaN and
+ +	false.
+ +/
+struct NearWakeWork {
+	double[] seed, u, k_lift, aoa, alpha_0, lin_aoa, lin_alpha_0, delta;
+	double[] aoa_eff, aoa_eff_lin, cl_kj, cl_table, slope, residual;
+	double[] offset_bound, trial, fallback, polar_offset, step;
+	bool[] reversed, active, fixed, kinematic_separated;
+	size_t[] index, pivot;
+	/// The Newton system's fixed part M, n x n row-major, and its matrix.
+	double[] M, J_storage;
+	double[][] J_rows;
+
+	void reset(size_t n) {
+		if(seed.length != n) {
+			foreach(ref a; double_arrays()) *a = new double[n];
+			foreach(ref a; bool_arrays()) *a = new bool[n];
+			index = new size_t[n];
+			pivot = new size_t[n];
+			M = new double[n*n];
+			J_storage = new double[n*n];
+			J_rows = new double[][](n);
+		}
+		foreach(a; double_arrays()) (*a)[] = double.nan;
+		foreach(a; bool_arrays()) (*a)[] = false;
+	}
+
+	/// The Newton matrix over m unknowns, rows backed by J_storage.
+	double[][] jacobian(size_t m) {
+		foreach(r; 0..m) J_rows[r] = J_storage[r*m..(r + 1)*m];
+		return J_rows[0..m];
+	}
+
+	private double[]*[19] double_arrays() return {
+		return [&seed, &u, &k_lift, &aoa, &alpha_0, &lin_aoa, &lin_alpha_0, &delta,
+			&aoa_eff, &aoa_eff_lin, &cl_kj, &cl_table, &slope, &residual,
+			&offset_bound, &trial, &fallback, &polar_offset, &step];
+	}
+
+	private bool[]*[4] bool_arrays() return {
+		return [&reversed, &active, &fixed, &kinematic_separated];
+	}
+}
+
 void lu_factor(double[][] a, size_t[] pivot) {
 	immutable size_t n = a.length;
 	foreach(k; 0..n) {

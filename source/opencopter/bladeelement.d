@@ -349,7 +349,9 @@ NearWakeSolveStatus solve_near_wake_circulation(BG, BS, RG, RIS)(auto ref BG bla
 
 	// The seed is restored if the solve fails, so a failed step cannot
 	// start the next one from a diverged offset.
-	auto seed = new double[n];
+	auto work = &wl.work;
+	work.reset(n);
+	auto seed = work.seed;
 	foreach(chunk_idx; 0..num_chunks) seed[chunk_idx*chunk_size..(chunk_idx + 1)*chunk_size] = blade_state.chunks[chunk_idx].cl_offset[];
 
 	// Per-station quantities. k = (b/c)/R turns g/u into a lift coefficient.
@@ -363,11 +365,11 @@ NearWakeSolveStatus solve_near_wake_circulation(BG, BS, RG, RIS)(auto ref BG bla
 	// unchanged, so the same influence matrix and Kutta-Joukowski relation
 	// hold; the trailers' coupling between forward and reversed stations
 	// is the forward geometry's.
-	auto u = new double[n], k_lift = new double[n], aoa = new double[n], alpha_0 = new double[n];
-	auto lin_aoa = new double[n], lin_alpha_0 = new double[n];
-	auto reversed = new bool[n];
-	auto active = new bool[n];
-	auto delta = new double[n];
+	auto u = work.u, k_lift = work.k_lift, aoa = work.aoa, alpha_0 = work.alpha_0;
+	auto lin_aoa = work.lin_aoa, lin_alpha_0 = work.lin_alpha_0;
+	auto reversed = work.reversed;
+	auto active = work.active;
+	auto delta = work.delta;
 	foreach(chunk_idx; 0..num_chunks) {
 		immutable Chunk a0 = blade.airfoil.zero_lift_aoa(chunk_idx);
 		foreach(k; 0..chunk_size) {
@@ -392,11 +394,11 @@ NearWakeSolveStatus solve_near_wake_circulation(BG, BS, RG, RIS)(auto ref BG bla
 		}
 	}
 
-	auto aoa_eff = new double[n], aoa_eff_lin = new double[n], cl_kj = new double[n], cl_table = new double[n], slope = new double[n], residual = new double[n];
+	auto aoa_eff = work.aoa_eff, aoa_eff_lin = work.aoa_eff_lin, cl_kj = work.cl_kj, cl_table = work.cl_table, slope = work.slope, residual = work.residual;
 
 	// Stations decoupled from the lifting-line equations: their offset is
 	// held, not solved for. See the decoupling stage below.
-	auto fixed = new bool[n];
+	auto fixed = work.fixed;
 
 	NearWakeSolveStatus finish(NearWakeSolveStatus status, size_t iterations, double worst_residual, size_t worst) {
 		wl.decoupled[] = fixed[];
@@ -435,7 +437,7 @@ NearWakeSolveStatus solve_near_wake_circulation(BG, BS, RG, RIS)(auto ref BG bla
 
 	double u_max = 0;
 	foreach(i; 0..n) if(active[i]) u_max = fmax(u_max, u[i]);
-	auto offset_bound = new double[n];
+	auto offset_bound = work.offset_bound;
 	foreach(i; 0..n) offset_bound[i] = active[i] ? near_wake_max_cl_offset*fmax(1.0, u_max/u[i]) : 0.0;
 
 	// Residual cl_table(alpha_eff) - cl_KJ at offsets d, with the circulation
@@ -494,8 +496,14 @@ NearWakeSolveStatus solve_near_wake_circulation(BG, BS, RG, RIS)(auto ref BG bla
 	// slopes. Past stall the slopes are negative and the stations strongly
 	// coupled, where a station-by-station update fails to converge.
 	const D = wl.active_inverse(active);
-	auto trial = new double[n];
-	auto fallback = new double[n];
+	// M is fixed for the solve; only the slopes change between iterations.
+	auto M = work.M;
+	foreach(i; 0..n) {
+		if(!active[i]) continue;
+		foreach(j; 0..n) if(active[j]) M[i*n + j] = k_lift[i]*D[i][j]*u[j]/(two_pi*u[i]);
+	}
+	auto trial = work.trial;
+	auto fallback = work.fallback;
 
 	// Each section's offset as if it saw no induced flow: cl_table at its
 	// kinematic angle less the linear lift there. It puts every station on
@@ -512,8 +520,8 @@ NearWakeSolveStatus solve_near_wake_circulation(BG, BS, RG, RIS)(auto ref BG bla
 	double[] polar_offset;
 	bool[] kinematic_separated;
 	void compute_polar_offsets() {
-		polar_offset = new double[n];
-		kinematic_separated = new bool[n];
+		polar_offset = work.polar_offset;
+		kinematic_separated = work.kinematic_separated;
 		foreach(chunk_idx; 0..num_chunks) {
 			Chunk a_kin;
 			foreach(k; 0..chunk_size) a_kin[k] = aoa[chunk_idx*chunk_size + k];
@@ -631,12 +639,12 @@ NearWakeSolveStatus solve_near_wake_circulation(BG, BS, RG, RIS)(auto ref BG bla
 			if(!changed) break;
 		}
 
-		size_t[] index;
-		foreach(i; 0..n) if(active[i] && !fixed[i]) index ~= i;
-		immutable size_t m = index.length;
-		auto J = new double[][](m, m);
-		auto pivot = new size_t[m];
-		auto step = new double[m];
+		size_t m = 0;
+		foreach(i; 0..n) if(active[i] && !fixed[i]) work.index[m++] = i;
+		const size_t[] index = work.index[0..m];
+		auto J = work.jacobian(m);
+		auto pivot = work.pivot[0..m];
+		auto step = work.step[0..m];
 
 		// The loop leaves residual, slope and the table lift describing the
 		// final offsets, for the next round's selection: the last iteration
@@ -668,7 +676,7 @@ NearWakeSolveStatus solve_near_wake_circulation(BG, BS, RG, RIS)(auto ref BG bla
 
 			foreach(r, i; index) {
 				foreach(c, j; index) {
-					immutable double M_ij = k_lift[i]*D[i][j]*u[j]/(two_pi*u[i]);
+					immutable double M_ij = M[i*n + j];
 					J[r][c] = slope[i]*(M_ij - (i == j ? 1.0 : 0.0))/two_pi - M_ij;
 				}
 				step[r] = -residual[i];
