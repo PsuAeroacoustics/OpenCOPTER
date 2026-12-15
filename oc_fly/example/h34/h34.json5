@@ -65,6 +65,13 @@
 				theta_tw: 0,
 				r_c: 0.16,
 				tip_relief: true,
+				// Skin friction from the spanwise flow, which the tables
+				// leave out: a large part of the H-force at high advance ratio.
+				yawed_flow: "friction",
+				// The blade shank inboard of the airfoil, with a drag
+				// coefficient about five times the airfoil's c_d0 (Harris,
+				// NASA/CR-2008-215370, p. 6).
+				root_drag: {r_start: 0.0814, c_d: 0.04},
 				airfoils: [
 					{
 						// The standard NACA 0012 C81 deck the comprehensive

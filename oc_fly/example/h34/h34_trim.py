@@ -8,10 +8,13 @@ the measured collective and shaft angle, prescribes the flapping (coning
 only), and drives the once-per-revolution aerodynamic flap-hinge moment to
 zero with the cyclic (Newton steps on a finite-difference Jacobian, Broyden
 updates). The coning follows the mean hinge-moment balance after each run.
-The hub loads come from oc_fly's blade-load history.
+The hub loads come from oc_fly's blade-load history. The blades are rigid, but
+CAMRAD II's elastic twist of the H-34 blade (Harris, Fig. 7-8), which comes
+mostly from a trailing-edge tab bent up over 0.8-0.9 R, is prescribed as an
+input.
 
     h34_trim.py list
-    h34_trim.py run OUT CASE [CASE ...] [--jobs N] [--geom h34.json5] [--revs 8] [--inflow huang_peters]
+    h34_trim.py run OUT CASE [CASE ...] [--jobs N] [--geom h34.json5] [--revs 8] [--inflow huang_peters] [--no-elastic-twist]
     h34_trim.py compare OUT [--csv FILE]
 
 Run from anywhere with the OpenCOPTER python module importable (PYTHONPATH
@@ -40,6 +43,30 @@ RHO, SOS = 1.225, 340.3          # the report gives coefficients only
 # Blocks run at more than one Mach number (mu 0.30 and 0.40) are not used.
 MACH_BLOCKS = [((0.45, 0.47), 0.82), ((0.60, 0.64), 0.73), ((0.69, 0.725), 0.68),
                ((0.80, 0.845), 0.62), ((1.035, 1.065), 0.54)]
+
+
+# CAMRAD II's elastic twist of the H-34 blade (NASA/CR-2008-215370, Fig. 7-8,
+# read from the plot; the mu 0.506 values are from the text, p. 118), in deg:
+# theta_e(x, psi) = x (theta_e0 + theta_e1s sin psi + theta_e1c cos psi), psi
+# from downstream, positive nose up. It comes mostly from a trim tab bent up
+# over 0.8-0.9 R (c_m +0.03 in CAMRAD II's deck) and is computed at theta_75 =
+# 0 and alpha_s = 0; the tab moment depends on the dynamic pressure, not on
+# the collective, so it is used at every collective and shaft angle.
+#                  mu      e0     e1s     e1c
+ELASTIC_TWIST = [(0.305, 0.880, 0.585, 0.000),
+                 (0.400, 0.960, 0.755, 0.010),
+                 (0.460, 0.915, 0.805, 0.000),
+                 (0.506, 0.900, 0.844, 0.005),
+                 (0.620, 0.690, 0.750, -0.015),
+                 (0.710, 0.575, 0.655, -0.025),
+                 (0.820, 0.530, 0.655, 0.000),
+                 (1.050, 0.400, 0.500, -0.010)]
+
+
+def elastic_twist(mu):
+    """CAMRAD II's elastic tip twist at an advance ratio: (theta_e0, theta_e1s, theta_e1c), deg."""
+    t = np.array(ELASTIC_TWIST)
+    return tuple(float(np.interp(mu, t[:, 0], t[:, k])) for k in (1, 2, 3))
 
 
 def block_mach(mu):
@@ -76,9 +103,15 @@ def omega_of(r):
     return block_mach(mu)*SOS/(1.0 + mu)/R
 
 
-def params(r, tag, theta_1c, theta_1s, beta0, revs, inflow):
+def params(r, tag, theta_1c, theta_1s, beta0, revs, inflow, twist=False):
     mu = float(r['mu'])
     omega = omega_of(r)
+    motion = [
+        {"frame": "Main Rotor", "blade_element_func": "rotation", "omega": omega},
+        # A positive angle about the hinge axis flaps the blade down.
+        {"frame": "flap hinge", "blade_element_func": "flapping", "cos": [-beta0, 0.0], "sin": [0.0]},
+    ]
+    e0, e1s, e1c = (math.radians(v) for v in elastic_twist(mu))
     return {
         "computational_parameters": {
             "d_psi": 1.0, "spanwise_elements": 48, "shed_history_angle": [45],
@@ -96,11 +129,8 @@ def params(r, tag, theta_1c, theta_1s, beta0, revs, inflow):
             # from downstream. oc_fly's blade azimuth is 180 deg from that, so
             # theta_1c = A1s and theta_1s = B1s.
             "theta_1c": [theta_1c], "theta_1s": [theta_1s],
-            "motion": [
-                {"frame": "Main Rotor", "blade_element_func": "rotation", "omega": omega},
-                # A positive angle about the hinge axis flaps the blade down.
-                {"frame": "flap hinge", "blade_element_func": "flapping", "cos": [-beta0, 0.0], "sin": [0.0]},
-            ],
+            "motion": motion,
+            "elastic_twist": [{"rotor": "Main Rotor", "cos": [e0, e1c], "sin": [e1s]}] if twist else [],
             # Convects the free wake. At these advance ratios the result
             # hardly depends on it: freestream-only convection (null_inflow)
             # moves the trimmed C_T/sigma by at most 0.003.
@@ -115,8 +145,13 @@ def params(r, tag, theta_1c, theta_1s, beta0, revs, inflow):
     }
 
 
-def hub_loads(mat):
-    """Rotor coefficients (on rho pi R^2 (Omega R)^2) and flap-hinge moments from a run."""
+def hub_loads(mat, beta0=0.0):
+    """Rotor coefficients (on rho pi R^2 (Omega R)^2) and flap-hinge moments from a run.
+
+    The blade loads are resolved in the coned blade's frame; beta0 (radians,
+    up positive) turns them into the shaft frame: the blade's normal force
+    leans inward by beta0 and its spanwise force upward.
+    """
     import scipy.io
     a = scipy.io.loadmat(mat)
     dT, dD = a['blade_load_dC_T'][0], a['blade_load_dC_Db'][0]
@@ -138,17 +173,19 @@ def hub_loads(mat):
         Fd = np.trapezoid(dD, r, axis=-1)
         Q = np.trapezoid(dD*r, r, axis=-1)
         Fr = np.trapezoid(a['blade_load_dC_R'][0][:, :n], r, axis=-1) if 'blade_load_dC_R' in a else 0.0*Fd
-    return dict(C_T=T.sum(0).mean(), C_Q=Q.sum(0).mean(),
-                C_H=(Fd*np.sin(p) + Fr*np.cos(p)).sum(0).mean(), C_Y=(-Fd*np.cos(p) + Fr*np.sin(p)).sum(0).mean(),
+    cb, sb = math.cos(beta0), math.sin(beta0)
+    radial = Fr*cb - T*sb                            # outward, in the shaft plane
+    return dict(C_T=(T*cb + Fr*sb).sum(0).mean(), C_Q=(Q*cb).sum(0).mean(),
+                C_H=(Fd*np.sin(p) + radial*np.cos(p)).sum(0).mean(), C_Y=(-Fd*np.cos(p) + radial*np.sin(p)).sum(0).mean(),
                 Mh0=Mh.mean(), Mh1c=2*(Mh*np.cos(p)).mean(), Mh1s=2*(Mh*np.sin(p)).mean())
 
 
-def run_oc_fly(out, tag, r, x, beta0, geom, revs, inflow):
+def run_oc_fly(out, tag, r, x, beta0, geom, revs, inflow, twist=False):
     d = os.path.join(out, tag)
     os.makedirs(d, exist_ok=True)
     pf = os.path.join(d, 'params.json')
     with open(pf, 'w') as f:
-        json.dump(params(r, tag, x[0], x[1], beta0, revs, inflow), f, indent=1)
+        json.dump(params(r, tag, x[0], x[1], beta0, revs, inflow, twist), f, indent=1)
     env = dict(os.environ, PYTHONPATH=os.pathsep.join(filter(None, [REPO, os.environ.get('PYTHONPATH')])))
     with open(os.path.join(d, 'stdout.log'), 'w') as log:
         subprocess.run([sys.executable, OC_FLY, '--aero', '-input_geom', os.path.join(HERE, geom), '-input_param', pf],
@@ -157,7 +194,7 @@ def run_oc_fly(out, tag, r, x, beta0, geom, revs, inflow):
     mat = os.path.join(d, 'h34', tag, 'results.mat')
     if 'Simulation failed' in text or not os.path.exists(mat):
         raise RuntimeError(f'{tag}: ' + ' | '.join(l for l in text.splitlines() if 'failed' in l)[-300:])
-    return hub_loads(mat)
+    return hub_loads(mat, beta0)
 
 
 def moment_scale(r):
@@ -180,7 +217,7 @@ def residual(h):
     return max(abs(h['Mh1c']), abs(h['Mh1s']))
 
 
-def trim(out_root, name, geom, revs, max_iter, inflow):
+def trim(out_root, name, geom, revs, max_iter, inflow, twist=False):
     r = {case_name(r): r for r in usable_rows()}[name]
     out = os.path.join(out_root, name)
     os.makedirs(out, exist_ok=True)
@@ -195,7 +232,7 @@ def trim(out_root, name, geom, revs, max_iter, inflow):
     history = []
 
     def evaluate(x, beta0, tag):
-        h = run_oc_fly(out, tag, r, x, beta0, geom, revs, inflow)
+        h = run_oc_fly(out, tag, r, x, beta0, geom, revs, inflow, twist)
         history.append(dict(tag=tag, theta_1c=x[0], theta_1s=x[1], beta0_deg=math.degrees(beta0), **h))
         return np.array([h['Mh1c'], h['Mh1s']]), (h['Mh0']*m_scale - W_MOM)/stiff
 
@@ -252,22 +289,33 @@ def compare(out_root, csv_out=None):
         rows.append(row)
     print('trims:', dict(status))
     refs = ['measured', 'camrad2', 'charm', 'rcas']
+    names = {'measured': 'measured', 'oc_fly': 'oc_fly', 'camrad2': 'CAMRAD II', 'charm': 'CHARM', 'rcas': 'RCAS'}
     for key, label in (('CT', 'C_T/sigma'), ('CQ', 'C_Q/sigma'), ('CH', 'C_H/sigma'), ('B1s', 'B1s, deg'), ('A1s', 'A1s, deg')):
-        print(f'\n{label}: mean and RMS of (prediction - reference), and correlation')
-        print(f'{"":>16}' + ''.join(f'{"oc_fly - " + ref:>30}' for ref in refs) + ''.join(f'{c + " - measured":>30}' for c in refs[1:]))
+        # The loads themselves, averaged over each advance-ratio block, then
+        # the error: mean and RMS of (prediction - measured), with the RMS
+        # also as a fraction of the RMS measured value.
+        nd = 2 if key in ('B1s', 'A1s') else 5
+        print(f'\n{label}: mean value per block | prediction - measured: mean / RMS (RMS over RMS measured)')
+        print(f'{"":>14}{"n":>4}' + ''.join(f'{names[c]:>10}' for c in ['measured', 'oc_fly'] + refs[1:])
+              + ''.join(f'{names[c] + " error":>24}' for c in ['oc_fly'] + refs[1:]))
         for b in sorted({r['block'] for r in rows}, reverse=True) + ['all']:
             sel = rows if b == 'all' else [r for r in rows if r['block'] == b]
             mus = [r['mu'] for r in sel]
-            cells = []
-            for pred, ref in [(key, f'{key}_{x}') for x in refs] + [(f'{key}_{c}', f'{key}_measured') for c in refs[1:]]:
-                s = [(r[pred], r[ref]) for r in sel if pred in r and ref in r]
-                if len(s) < 2:
-                    cells.append(f'{"-":>30}')
+            line = f'{("all" if b == "all" else f"mu {min(mus):.2f}-{max(mus):.2f}"):>14}{len(sel):>4}'
+            line += f'{np.mean([r[key + "_measured"] for r in sel]):>10.{nd}f}{np.mean([r[key] for r in sel]):>10.{nd}f}'
+            for c in refs[1:]:
+                v = [r[f'{key}_{c}'] for r in sel if f'{key}_{c}' in r]
+                line += f'{np.mean(v):>10.{nd}f}' if v else f'{"-":>10}'
+            for pred in [key] + [f'{key}_{c}' for c in refs[1:]]:
+                s_ = [(r[pred], r[key + '_measured']) for r in sel if pred in r]
+                if not s_:
+                    line += f'{"-":>24}'
                     continue
-                p, q = np.array(s).T
+                p, q = np.array(s_).T
                 d = p - q
-                cells.append(f'n{len(s):3d} {d.mean():+8.4f} {np.sqrt((d*d).mean()):7.4f} r{np.corrcoef(p, q)[0, 1]:5.2f}'.rjust(30))
-            print(f'{("all" if b == "all" else f"mu {min(mus):.2f}-{max(mus):.2f}"):>16}' + ''.join(cells))
+                rel = np.sqrt((d*d).mean())/np.sqrt((q*q).mean())
+                line += f'{d.mean():+9.{nd}f} /{np.sqrt((d*d).mean()):8.{nd}f} ({rel:4.0%})'
+            print(line)
     if csv_out:
         keys = sorted({k for r in rows for k in r}, key=lambda k: (k != 'case', k))
         with open(csv_out, 'w', newline='') as f:
@@ -287,6 +335,8 @@ def main():
     p.add_argument('--revs', type=int, default=8)
     p.add_argument('--max-iter', type=int, default=8)
     p.add_argument('--inflow', default='huang_peters', help='inflow model convecting the free wake (huang_peters or null_inflow)')
+    p.add_argument('--no-elastic-twist', dest='elastic_twist', action='store_false',
+                   help="rigid blades: leave out CAMRAD II's elastic twist (Harris Fig. 7-8), prescribed by default")
     p = sub.add_parser('compare')
     p.add_argument('out'); p.add_argument('--csv')
     a = ap.parse_args()
@@ -295,7 +345,7 @@ def main():
     elif a.cmd == 'run':
         cases = subset() if a.cases == ['subset'] else [case_name(r) for r in usable_rows()] if a.cases == ['all'] else a.cases
         with concurrent.futures.ProcessPoolExecutor(a.jobs) as ex:
-            for name, status in ex.map(trim, *zip(*[(a.out, c, a.geom, a.revs, a.max_iter, a.inflow) for c in cases])):
+            for name, status in ex.map(trim, *zip(*[(a.out, c, a.geom, a.revs, a.max_iter, a.inflow, a.elastic_twist) for c in cases])):
                 print(name, status, flush=True)
     else:
         compare(a.out, a.csv)

@@ -321,7 +321,7 @@ Limitations of the circulation models:
 - **Inboard-trailer binning.** The inboard trailers bin the sheet into equal radial widths. For a distribution with more than one extremum, opposite gradients in one bin cancel. In a test with a secondary peak 60% of the main one, one inboard trailer misplaced the sheet's first moment by 4% of R&Gamma;<sub>peak</sub> and gave an RMS induced-velocity error of 90% of the peak, against 0.2% and 3.5% with eight trailers. For a monotonic distribution the first moment is exact with any number of trailers.
 - **Tangential induction.** The section's tangential velocity includes the wing's induced velocity but not the wake's. On HART-II BL the wake's tangential induction is 1.1% of u<sub>T</sub> (RMS outboard of 0.5R, at most 5.9%); including it lowers the power by 0.4% and the 10&ndash;50/rev airloads amplitude by 4%.
 - **No true free wake.** Wake filaments are convected by the freestream and the dynamic-inflow velocity, not by their mutual induction, so wake roll-up and the vortex-pair interactions behind BVI are not modelled.
-- **Validation range.** The near-wake model has been compared with measurement only for the three HART-II descent cases (&mu; &asymp; 0.15), and the vortex-core radius was chosen on those cases. The model runs in hover, but hover has not been compared with measurement. At high advance ratio it has been compared with the H-34 zero-flapping trims (see *H-34 at High Advance Ratio*): thrust and torque fall within the spread of three comprehensive codes, the longitudinal cyclic is 1&ndash;2&deg; low and the H-force is biased low.
+- **Validation range.** The near-wake model has been compared with measurement only for the three HART-II descent cases (&mu; &asymp; 0.15), and the vortex-core radius was chosen on those cases. The model runs in hover, but hover has not been compared with measurement. At high advance ratio it has been compared with the H-34 zero-flapping trims (see *H-34 at High Advance Ratio*): thrust and torque fall within the spread of three comprehensive codes, with the prescribed elastic twist the longitudinal cyclic is 0.8&deg; low and the H-force a third low.
 
 ## OC Fly
 OC Fly is a python front-end for OpenCOPTER. It takes input files in the form of JSON describing a vehicle configuration and flight conditions. OC Fly can be run in parallel using MPI, running one input case per provided core.
@@ -539,17 +539,25 @@ The sweep was run before the circulation-peak, flapping-velocity and solver corr
 
 `subset` is one point per advance-ratio block and shaft angle (27 points), `all` the 149 points below retreating-blade stall with a known tip Mach number, or name points from `list`. The free wake is convected by the Huang&ndash;Peters field (`--inflow`; past a 90&deg; wake skew, at the aft shaft angles where the net flow is up through the disk, it uses the mirrored skew). At these advance ratios the convection matters little: with `--inflow null_inflow`, which convects the wake with the freestream alone, the trimmed C<sub>T</sub>/&sigma; changes by at most 0.003 (under 0.0012 at all but two points), and the cyclic by at most 0.25&deg; at all but one point (0.9&deg;). The free wake leaves the hinge moments scattered from one revolution to the next by about 0.3&deg; of flapping, which sets the trim tolerance and moves the cyclic by about 0.1&deg;.
 
-Over the 27-point subset, with the `near_wake` model and Huang&ndash;Peters convection (prediction &minus; measurement, mean / RMS; the comprehensive codes on the same points for scale):
+The example includes three things the tables and a rigid blade leave out. Each is a separate option, and each was checked against the test:
 
-| | oc_fly | CAMRAD II | CHARM | RCAS |
-|---|---|---|---|---|
-| C<sub>T</sub>/&sigma; | +0.002 / 0.007 | &minus;0.001 / 0.003 | +0.005 / 0.012 | +0.003 / 0.006 |
-| C<sub>Q</sub>/&sigma; | &minus;0.0005 / 0.0007 | &minus;0.0007 / 0.0012 | +0.0004 / 0.0009 | &minus;0.0011 / 0.0016 |
-| C<sub>H</sub>/&sigma; | &minus;0.0031 / 0.0035 | +0.0011 / 0.0024 | +0.0063 / 0.0092 | +0.0003 / 0.0008 |
-| B<sub>1s</sub> | &minus;1.8&deg; / 1.8&deg; | &minus;0.5&deg; / 0.6&deg; | &minus;0.3&deg; / 0.6&deg; | &minus;0.7&deg; / 0.8&deg; |
-| A<sub>1s</sub> | +1.7&deg; / 1.9&deg; | +1.3&deg; / 1.4&deg; | +0.8&deg; / 1.2&deg; | +1.1&deg; / 1.1&deg; |
+- **Spanwise skin friction** (`yawed_flow: "friction"`, see [Yawed Flow](#yawed-flow)). At &psi; = 0&deg; and 180&deg; the blade lies along the freestream, and the friction of the spanwise flow points aft, straight into the H-force.
+- **The blade shank** (`root_drag`, see [Root End Drag](#root-end-drag)), with c<sub>d</sub> 0.04, about five times the airfoil's c<sub>d0</sub> as Harris quotes.
+- **Elastic twist**, prescribed (`elastic_twist`; `--no-elastic-twist` leaves it out). The H-34 blades had their trailing edge bent up over 0.8&ndash;0.9 R, a trim tab that CAMRAD II modelled as c<sub>m</sub> = +0.03 there; with the real torsional stiffness the blade twists nose up by about 1&deg; at the tip, more on the advancing side (Harris, &sect;7.1). `h34_trim.py` prescribes CAMRAD II's computed tip twist (Harris, Fig. 7-8), linear along the span and interpolated in advance ratio. It was computed at zero collective and shaft angle; the tab moment depends on the dynamic pressure, not the collective, so it is used at every point. It is another code's result, not a measurement.
 
-Thrust tracks the test closely (correlation 0.97). It is about 0.006 low at &mu; = 0.46 and 0.012 high at &mu; = 1.05. The H-force is biased low, increasingly with advance ratio, and the longitudinal cyclic is low at every advance ratio; neither is yet explained. With the `legacy` circulation model the thrust is 0.013 high on average and the H-force has the wrong sign. At a fixed collective its near-wake doubling (section angles about twice the geometric angle inboard) is not absorbed by a thrust trim, as it is on HART-II.
+Over the 27-point subset (`near_wake`, Huang&ndash;Peters convection), mean values, and the RMS of prediction &minus; measurement as a fraction of the RMS measured value:
+
+| | Measured | oc_fly, rigid, no friction or shank | oc_fly, friction + shank | oc_fly, friction + shank + elastic twist | CAMRAD II | CHARM | RCAS |
+|---|---|---|---|---|---|---|---|
+| C<sub>T</sub>/&sigma; | 0.0314 | 0.0330 (17%) | 0.0330 (17%) | 0.0339 (15%) | 0.0299 (8%) | 0.0365 (29%) | 0.0341 (13%) |
+| C<sub>Q</sub>/&sigma; | 0.00108 | 0.00059 (51%) | 0.00079 (42%) | 0.00095 (41%) | 0.00040 (84%) | 0.00152 (61%) | &minus;0.00003 (113%) |
+| C<sub>H</sub>/&sigma; | 0.00451 | 0.00148 (66%) | 0.00310 (33%) | 0.00312 (32%) | 0.00561 (45%) | 0.01085 (173%) | 0.00482 (15%) |
+| B<sub>1s</sub> | 7.60&deg; | 5.79&deg; (24%) | 5.79&deg; (24%) | 6.79&deg; (11%) | 7.04&deg; (8%) | 7.28&deg; (8%) | 6.88&deg; (11%) |
+| A<sub>1s</sub> | &minus;2.64&deg; | &minus;1.04&deg; (65%) | &minus;1.03&deg; (65%) | &minus;1.00&deg; (67%) | &minus;1.30&deg; (51%) | &minus;1.82&deg; (43%) | &minus;1.57&deg; (41%) |
+
+`compare` prints the same per advance-ratio block. Thrust tracks the test closely. It is about 6% low at &mu; = 0.46 and 40% high at &mu; = 1.05. Friction and the shank double the H-force and raise the torque, without moving thrust or cyclic. The prescribed twist halves the longitudinal cyclic error, as Harris found with CAMRAD II, and raises the torque further. The H-force is still a third low at every advance ratio, and nothing tried here moves the lateral cyclic, which no code matched. The hub loads include the coning: the blade loads are resolved in the coned blade's frame and turned into the shaft frame; at these thrusts the coning is under 4.2&deg; and changes C<sub>H</sub>/&sigma; by about 0.00006.
+
+With the `legacy` circulation model the thrust is 0.013 high on average and the H-force has the wrong sign. At a fixed collective its near-wake doubling (section angles about twice the geometric angle inboard) is not absorbed by a thrust trim, as it is on HART-II.
 
 
 ### AH-1/OLS Blade-Vortex Interaction Noise
