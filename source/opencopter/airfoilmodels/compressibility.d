@@ -28,19 +28,26 @@ import opencopter.memory;
 import std.exception : enforce;
 import std.math;
 
+/// Mach number above which the Prandtl-Glauert factor is held constant.
+enum double prandtl_glauert_mach_limit = 0.95;
+
 /++
- +	Prandtl-Glauert factor beta = sqrt(1 - M^2) for a subsonic Mach number.
+ +	Prandtl-Glauert factor beta = sqrt(1 - M^2).
  +
- +	Returns 1 (no correction) for zero, non-finite and sonic or supersonic
- +	input, and floors 1 - M^2 at 1e-6.
+ +	Returns 1 (no correction) for zero and non-finite input. Above
+ +	prandtl_glauert_mach_limit, sonic and supersonic Mach numbers included,
+ +	beta is held at its value at the limit (1/beta about 3.2): the factor
+ +	diverges as M approaches 1 and has no meaning there, and holding it keeps
+ +	the lift continuous instead of jumping by orders of magnitude across
+ +	M = 1. Below the limit it is exact.
  +/
 double prandtl_glauert_beta(double mach) @nogc nothrow pure @safe {
 	immutable mach_abs = abs(mach);
-	if(!isFinite(mach_abs) || mach_abs <= 0.0 || mach_abs >= 1.0) {
+	if(!isFinite(mach_abs) || mach_abs <= 0.0) {
 		return 1.0;
 	}
-	immutable one_minus = 1.0 - mach_abs*mach_abs;
-	return sqrt(one_minus > 1.0e-6 ? one_minus : 1.0e-6);
+	immutable m = mach_abs < prandtl_glauert_mach_limit ? mach_abs : prandtl_glauert_mach_limit;
+	return sqrt(1.0 - m*m);
 }
 
 /++
@@ -346,9 +353,16 @@ class CompressibleAirfoil : AirfoilModel {
 }
 
 unittest {
-	// beta: identity outside the subsonic range, sqrt(1 - M^2) inside it.
+	// beta: identity at zero and non-finite Mach, sqrt(1 - M^2) below the limit.
 	assert(prandtl_glauert_beta(0.0) == 1.0);
-	assert(prandtl_glauert_beta(1.2) == 1.0);
+	// Held at the limit through and past M = 1, so the lift stays continuous.
+	immutable beta_limit = sqrt(1.0 - prandtl_glauert_mach_limit^^2);
+	assert(isClose(prandtl_glauert_beta(0.97), beta_limit));
+	assert(isClose(prandtl_glauert_beta(0.9999), beta_limit));
+	assert(isClose(prandtl_glauert_beta(1.0), beta_limit));
+	assert(isClose(prandtl_glauert_beta(1.2), beta_limit));
+	assert(isClose(prandtl_glauert_beta(-1.2), beta_limit));
+	assert(prandtl_glauert_beta(0.94) > beta_limit);
 	assert(prandtl_glauert_beta(double.nan) == 1.0);
 	assert(isClose(prandtl_glauert_beta(0.6), 0.8));
 	assert(isClose(prandtl_glauert_beta(-0.6), 0.8));
