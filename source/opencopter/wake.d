@@ -1245,7 +1245,14 @@ unittest {
 	assert(abs(tip_r[$ - 1] - tip_r[$ - 2]) <= abs(tip_r[1] - tip_r[0]));
 }
 
-/// Global position of the blade state at radius r_query, linear between elements.
+/++
+ +	Global position of the blade state at radius r_query, linear between
+ +	elements. Outboard of the last element the position is extrapolated
+ +	along the last two, so a release near the tip (the legacy tip vortex at
+ +	1 - r_0/16) stays at its radius on grids whose last element lies further
+ +	inboard; on a straight blade this is the blade-frame point. Inboard of
+ +	the first element the first element's position is returned.
+ +/
 double[3] blade_state_position_at(BG, BS)(auto ref BG blade, auto ref BS blade_state, const double[] r_elements, double r_query) {
 	size_t hi = 0;
 	while(hi < r_elements.length && r_elements[hi] < r_query) hi++;
@@ -1253,7 +1260,10 @@ double[3] blade_state_position_at(BG, BS)(auto ref BG blade, auto ref BS blade_s
 		return [blade_state.chunks[e/chunk_size].x[e%chunk_size], blade_state.chunks[e/chunk_size].y[e%chunk_size], blade_state.chunks[e/chunk_size].z[e%chunk_size]];
 	}
 	if(hi == 0) return point(0);
-	if(hi == r_elements.length) return point(r_elements.length - 1);
+	if(hi == r_elements.length) {
+		if(r_elements.length < 2) return point(r_elements.length - 1);
+		hi = r_elements.length - 1;
+	}
 	immutable double w = (r_query - r_elements[hi - 1])/(r_elements[hi] - r_elements[hi - 1]);
 	immutable a = point(hi - 1), b = point(hi);
 	return [a[0] + w*(b[0] - a[0]), a[1] + w*(b[1] - a[1]), a[2] + w*(b[2] - a[2])];
@@ -1835,4 +1845,34 @@ unittest {
 	// Out-of-range release radii clamp to the nearest end element.
 	assert(find_blade_release_element(blade, 0.0) == 0);
 	assert(find_blade_release_element(blade, 1.5) == 7);
+}
+
+unittest {
+	// Positions on a straight blade are reproduced at any radius, including
+	// outboard of the last element (the legacy tip-vortex release at
+	// 1 - r_0/16 on a coarse grid) and are held at the first element inboard.
+	import std.math : isClose;
+	static struct PositionChunk { Chunk x, y, z; }
+	static struct PositionState { PositionChunk[] chunks; }
+	enum size_t n = 2*chunk_size;
+	PositionState state;
+	state.chunks = new PositionChunk[n/chunk_size];
+	auto r = new double[n];
+	double[3] line(double rr) { return [2.0*rr, 0.1 - 0.5*rr, 0.03*rr]; }
+	foreach(e; 0..n) {
+		r[e] = 0.22 + (1.0 - 0.22)*(e + 0.5)/(n + 0.5);
+		immutable p = line(r[e]);
+		state.chunks[e/chunk_size].x[e%chunk_size] = p[0];
+		state.chunks[e/chunk_size].y[e%chunk_size] = p[1];
+		state.chunks[e/chunk_size].z[e%chunk_size] = p[2];
+	}
+	int blade;
+	foreach(rq; [0.5, r[$ - 1], 0.997, 1.0]) {
+		immutable got = blade_state_position_at(blade, state, r, rq);
+		immutable want = line(rq);
+		foreach(k; 0..3) assert(isClose(got[k], want[k], 1.0e-12, 1.0e-14));
+	}
+	assert(r[$ - 1] < 0.997);
+	immutable root = blade_state_position_at(blade, state, r, 0.1);
+	foreach(k; 0..3) assert(root[k] == line(r[0])[k]);
 }
