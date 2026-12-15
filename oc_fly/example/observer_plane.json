@@ -3,6 +3,7 @@
 		"cutoff_units": "bpf",
 		"low_pass_cutoff": 25,
 		"high_pass_cutoff": 6,
+		"reference_rotor": 0,
 		"type": "plane",
 		"radii_relative": true,
 		"nb": [5, 5, 1],

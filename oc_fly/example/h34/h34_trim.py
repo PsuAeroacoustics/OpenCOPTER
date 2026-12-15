@@ -108,7 +108,7 @@ def params(r, tag, theta_1c, theta_1s, beta0, revs, inflow):
             "run_for": revs,
             # Relative to the geometry file. oc_fly requires them; --aero
             # does not compute the noise.
-            "observer_file": "h34_observer.json",
+            "observer_file": "../observer_points.json",
             "acoustics_file": "../acoustics_total_noise.json",
         }],
         "results": {"blade_load_history": True},
