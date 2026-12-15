@@ -751,11 +751,16 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 						collective = fixed_blade_pitches[rotor_idx][blade_idx]
 					else:
 						collective = applied_collective[rotor_trim_group[rotor_idx]]
-					pitch = (collective + theta_1c[rotor_idx]*math.cos(azimuth)
-							 + theta_1s[rotor_idx]*math.sin(azimuth)
-							 + theta_3*math.cos(3.0*azimuth - (psi_3 - math.pi)))
-					if rotor_idx == 0 and elastic_twist:
-						pitch += elastic_twist(azimuth - math.pi)
+					pitch = collective
+					# Only collective trim flies cyclic, 3/rev HHC and the
+					# prescribed elastic twist; shared-collective and RPM
+					# trim fly the collective alone, as they always have.
+					if trim_mode == TRIM_MODE_COLLECTIVE:
+						pitch += (theta_1c[rotor_idx]*math.cos(azimuth)
+								  + theta_1s[rotor_idx]*math.sin(azimuth)
+								  + theta_3*math.cos(3.0*azimuth - (psi_3 - math.pi)))
+						if rotor_idx == 0 and elastic_twist:
+							pitch += elastic_twist(azimuth - math.pi)
 					if ((rotor_idx == 1 and vehicle.name == "helinovi") or
 							(rotor_idx == 0 and vehicle.name == "helinovi_tr")):
 						delta_3 = math.radians(flight_condition["delta_3"])
