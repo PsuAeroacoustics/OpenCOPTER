@@ -321,7 +321,7 @@ Limitations of the circulation models:
 - **Inboard-trailer binning.** The inboard trailers bin the sheet into equal radial widths. For a distribution with more than one extremum, opposite gradients in one bin cancel. In a test with a secondary peak 60% of the main one, one inboard trailer misplaced the sheet's first moment by 4% of R&Gamma;<sub>peak</sub> and gave an RMS induced-velocity error of 90% of the peak, against 0.2% and 3.5% with eight trailers. For a monotonic distribution the first moment is exact with any number of trailers.
 - **Tangential induction.** The section's tangential velocity includes the wing's induced velocity but not the wake's. On HART-II BL the wake's tangential induction is 1.1% of u<sub>T</sub> (RMS outboard of 0.5R, at most 5.9%); including it lowers the power by 0.4% and the 10&ndash;50/rev airloads amplitude by 4%.
 - **No true free wake.** Wake filaments are convected by the freestream and the dynamic-inflow velocity, not by their mutual induction, so wake roll-up and the vortex-pair interactions behind BVI are not modelled.
-- **Validation range.** The near-wake model has been compared with measurement only for the three HART-II descent cases (&mu; &asymp; 0.15), and the vortex-core radius was chosen on those cases. The model runs in hover, but hover has not been compared with measurement. At high advance ratio it has been compared with the H-34 zero-flapping trims (see *H-34 at High Advance Ratio*): thrust and torque fall within the spread of three comprehensive codes, with the prescribed elastic twist the longitudinal cyclic is 0.8&deg; low and the H-force a third low.
+- **Validation range.** The near-wake model has been compared with measurement only for the three HART-II descent cases (&mu; &asymp; 0.15), and the vortex-core radius was chosen on those cases. The model runs in hover, but hover has not been compared with measurement (the [Caradonna&ndash;Tung case](#caradonnatung-rotor-in-hover) is set up for it but not yet run). At high advance ratio it has been compared with the H-34 zero-flapping trims (see *H-34 at High Advance Ratio*): thrust and torque fall within the spread of three comprehensive codes, with the prescribed elastic twist the longitudinal cyclic is 0.8&deg; low and the H-force a third low.
 
 ## OC Fly
 OC Fly is a python front-end for OpenCOPTER. It takes input files in the form of JSON describing a vehicle configuration and flight conditions. OC Fly can be run in parallel using MPI, running one input case per provided core.
@@ -525,6 +525,24 @@ The tip-vortex core radius `r_0` (in average chords) is an effective core, not t
 | 0.5 | 2.22 / 1.34 / 1.90 | +8.2 / +2.7 / +5.4 dB | 9.3 dB |
 
 The sweep was run before the circulation-peak, flapping-velocity and solver corrections described under [Bound Circulation and Near Wake](#bound-circulation-and-near-wake). The core was not refitted after them. With `r_0` held at 0.85, the 10&ndash;50/rev airloads ratio is now 1.15 / 0.94 / 1.13, the BVISPL mean error +1.9 / &minus;3.1 / &minus;0.6 dB and the worst BVISPL RMS error 4.9 dB. Almost all of the change comes from the circulation peak: in 12&ndash;13% of the blade's time steps the peak lies among the inboard third of the elements, which the old search skipped, and the old tip vortex was then 8&ndash;23% too weak. BL, MN and MV all took part in choosing `r_0`, so these are calibration cases rather than an independent check. No HART-II run outside the three, and no other rotor with measured BVI airloads, is included to validate it.
+
+### Caradonna&ndash;Tung Rotor in Hover
+
+`oc_fly/example/caradonna_tung` holds the two-bladed model rotor of NASA TM-81232 (Caradonna and Tung, 1981) in hover: untwisted, untapered NACA 0012 blades of aspect ratio 6, rigid, at collectives of 2&deg; to 12&deg; and tip Mach numbers of 0.23 to 0.89. The data are the section lift at five radii (`section_lift.csv`), the thrust coefficient where the report gives it, and the tip-vortex radius and descent against wake age at 5&deg;, 8&deg; and 12&deg; (`wake_geometry.csv`, digitized). Torque was not measured, so this case checks thrust, loading and wake geometry, but not power or figure of merit.
+
+`caradonna_tung.py` runs the measured collective, rotor speed and tip Mach number, with no trim, and compares:
+
+```
+	python3 oc_fly/example/caradonna_tung/caradonna_tung.py run runs/ct
+	python3 oc_fly/example/caradonna_tung/caradonna_tung.py run runs/ct --no-contraction
+	python3 oc_fly/example/caradonna_tung/caradonna_tung.py compare runs/ct --plots cmp
+```
+
+The wake contracts through `inflow_in_plane` (see [In-Plane Inflow](#in-plane-inflow)); `--no-contraction` turns it off, and `compare` shows both. The default cases are 5&deg;, 8&deg; and 12&deg; at tip Mach numbers of about 0.44 and 0.79; `list` names the rest, and `--dry-run` writes the input files only. Two-bladed rotors use the Huang&ndash;Peters order (2,1), with which the in-plane components have not been tested.
+
+The report prints most of its section lift rows in a different order from their column headings (0.96 R comes third). `section_lift.csv` has them at their true stations; its header gives the evidence and the digits that are unclear in the scan. The root cutout is not given, and 0.2 R is scaled from a sketch.
+
+This case has not been run yet, so there are no results to report.
 
 ### H-34 at High Advance Ratio
 
