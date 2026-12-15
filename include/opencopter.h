@@ -661,7 +661,9 @@ OC_AirfoilModel* oc_neuralfoil_create_from_selig_file(const char* filename, cons
 /* --- Compressibility corrections ------------------------------------------
  * Wraps any airfoil model with
  *  - a Prandtl-Glauert lift correction from reference_mach to the section Mach,
- *    tapered out over stall_taper_deg past stall (NaN stall angles = detect), and
+ *    tapered out over stall_taper_deg past stall (NaN stall angles = detect) and
+ *    held at the drag-divergence Mach M_dd(alpha) below, where the subcritical
+ *    theory ends (the calibrated constants when the drag model is off), and
  *  - a drag-divergence increment k_dd (M - dM_tip - M_dd)^3 above
  *    M_dd = m_dd0 - k_alpha |alpha - alpha_0| (floored at m_dd_floor); off when
  *    m_dd0 or k_dd is zero.

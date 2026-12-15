@@ -8,7 +8,10 @@
  +		$(LI Prandtl-Glauert scaling of lift from the Mach number the data was
  +			produced at to the section's Mach number. It is a linear-regime
  +			result, so it is tapered out over a few degrees past stall rather than
- +			applied to separated lift, where it would wrongly inflate cl_max.)
+ +			applied to separated lift, where it would wrongly inflate cl_max,
+ +			and it is subcritical theory, so the Mach number it sees is held
+ +			at the drag-divergence Mach number M_dd(alpha) below (the
+ +			standard constants when drag divergence is off).)
  +		$(LI A compressible drag-divergence increment,
  +			dcd = k_dd (M_eff - M_dd)^3 above divergence, with
  +			M_dd = m_dd0 - k_alpha |alpha - alpha_0| (floored) and
@@ -28,26 +31,19 @@ import opencopter.memory;
 import std.exception : enforce;
 import std.math;
 
-/// Mach number above which the Prandtl-Glauert factor is held constant.
-enum double prandtl_glauert_mach_limit = 0.95;
-
 /++
- +	Prandtl-Glauert factor beta = sqrt(1 - M^2).
+ +	Prandtl-Glauert factor beta = sqrt(1 - M^2) for a subsonic Mach number.
  +
- +	Returns 1 (no correction) for zero and non-finite input. Above
- +	prandtl_glauert_mach_limit, sonic and supersonic Mach numbers included,
- +	beta is held at its value at the limit (1/beta about 3.2): the factor
- +	diverges as M approaches 1 and has no meaning there, and holding it keeps
- +	the lift continuous instead of jumping by orders of magnitude across
- +	M = 1. Below the limit it is exact.
+ +	Returns 1 (no correction) for zero, non-finite and sonic or supersonic
+ +	input, and floors 1 - M^2 at 1e-6.
  +/
 double prandtl_glauert_beta(double mach) @nogc nothrow pure @safe {
 	immutable mach_abs = abs(mach);
-	if(!isFinite(mach_abs) || mach_abs <= 0.0) {
+	if(!isFinite(mach_abs) || mach_abs <= 0.0 || mach_abs >= 1.0) {
 		return 1.0;
 	}
-	immutable m = mach_abs < prandtl_glauert_mach_limit ? mach_abs : prandtl_glauert_mach_limit;
-	return sqrt(1.0 - m*m);
+	immutable one_minus = 1.0 - mach_abs*mach_abs;
+	return sqrt(one_minus > 1.0e-6 ? one_minus : 1.0e-6);
 }
 
 /++
@@ -104,6 +100,15 @@ struct CompressibleDragModel {
 	}
 
 	/++
+	 +	Drag-divergence Mach number at an angle of attack: m_dd0 reduced by
+	 +	k_alpha per radian of |alpha - alpha_0|, not below m_dd_floor.
+	 +/
+	double divergence_mach(double alpha, double alpha_0) const @nogc nothrow pure @safe {
+		immutable m_dd = m_dd0 - k_alpha*abs(alpha - alpha_0);
+		return m_dd < m_dd_floor ? m_dd_floor : m_dd;
+	}
+
+	/++
 	 +	Drag increment for one section state; zero below divergence.
 	 +
 	 +	Params:
@@ -115,9 +120,7 @@ struct CompressibleDragModel {
 	double delta_cd(double mach, double alpha, double alpha_0, double tip_relief_dmach) const @nogc nothrow pure @safe {
 		if(!active()) return 0.0;
 		immutable m_eff = mach - tip_relief_dmach;
-		double m_dd = m_dd0 - k_alpha*abs(alpha - alpha_0);
-		if(m_dd < m_dd_floor) m_dd = m_dd_floor;
-		immutable excess = m_eff - m_dd;
+		immutable excess = m_eff - divergence_mach(alpha, alpha_0);
 		if(!(excess > 0.0)) return 0.0;
 		return k_dd*excess*excess*excess;
 	}
@@ -168,6 +171,9 @@ class CompressibleAirfoil : AirfoilModel {
 	PrandtlGlauertOptions prandtl_glauert;
 	CompressibleDragModel drag_divergence;
 
+	/// The wrapped model's zero-lift angle, radians, for the lift limit.
+	double alpha_0;
+
 	/// Stall angles, degrees, used to taper the lift correction.
 	double stall_pos_deg;
 	/// ditto
@@ -195,6 +201,7 @@ class CompressibleAirfoil : AirfoilModel {
 		this.base = base;
 		this.prandtl_glauert = prandtl_glauert;
 		this.drag_divergence = drag_divergence;
+		this.alpha_0 = base.zero_lift_aoa();
 
 		stall_pos_deg = prandtl_glauert.stall_pos_deg;
 		stall_neg_deg = prandtl_glauert.stall_neg_deg;
@@ -229,10 +236,44 @@ class CompressibleAirfoil : AirfoilModel {
 		if(isNaN(stall_neg_deg)) stall_neg_deg = neg_deg;
 	}
 
-	/// Linear-regime Prandtl-Glauert factor from the reference Mach number to `mach`.
-	double linear_lift_scale(double mach) const @nogc nothrow {
+	/++
+	 +	The drag-divergence model that bounds the lift correction: the
+	 +	configured one, or the standard calibration when drag divergence is
+	 +	off.
+	 +/
+	CompressibleDragModel divergence_model() const @nogc nothrow {
+		return drag_divergence.active() ? drag_divergence : CompressibleDragModel.standard;
+	}
+
+	/++
+	 +	Incidence for drag divergence and the lift limit. Past 90 degrees the
+	 +	section runs trailing-edge first; its incidence is the reflected
+	 +	(small) angle, not the raw one.
+	 +/
+	static double divergence_alpha(double alpha) @nogc nothrow @safe {
+		immutable alpha_w = wrap_pm_pi(alpha);
+		if(abs(alpha_w) >= PI/2.0) {
+			return alpha_w >= 0.0 ? PI - alpha_w : -PI - alpha_w;
+		}
+		return alpha;
+	}
+
+	/++
+	 +	Linear-regime Prandtl-Glauert factor from the reference Mach number to
+	 +	`mach`, with the Mach number held at `mach_limit`.
+	 +
+	 +	Prandtl-Glauert is linearized subcritical theory; past the section's
+	 +	critical Mach number shocks form, and real sections show a lift break
+	 +	rather than the 1/beta growth, which diverges at M = 1. The limit is
+	 +	the drag-divergence Mach number, where the drag model has the flow
+	 +	change regime, so lift and drag leave the subcritical regime together.
+	 +	Holding the factor there, rather than modelling the lift break, keeps
+	 +	the lift continuous without a parameter the data cannot calibrate.
+	 +/
+	double linear_lift_scale(double mach, double mach_limit) const @nogc nothrow {
 		if(!prandtl_glauert.enabled) return 1.0;
-		return prandtl_glauert_beta(prandtl_glauert.reference_mach)/prandtl_glauert_beta(mach);
+		immutable m = abs(mach) < mach_limit ? abs(mach) : mach_limit;
+		return prandtl_glauert_beta(prandtl_glauert.reference_mach)/prandtl_glauert_beta(m);
 	}
 
 	/// Factor applied to cl at a given angle: the linear factor, tapered out past stall.
@@ -250,7 +291,9 @@ class CompressibleAirfoil : AirfoilModel {
 		} else {
 			taper = 1.0 - past/width;
 		}
-		return 1.0 + taper*(linear_lift_scale(mach) - 1.0);
+		// Tip relief is for drag only, so the limit uses the section Mach.
+		immutable limit = divergence_model().divergence_mach(divergence_alpha(alpha), alpha_0);
+		return 1.0 + taper*(linear_lift_scale(mach, limit) - 1.0);
 	}
 
 	/// Compressible drag increment at one section state.
@@ -259,12 +302,7 @@ class CompressibleAirfoil : AirfoilModel {
 		// Past 90 degrees the section runs trailing-edge first; its incidence
 		// for drag divergence is the reflected (small) angle, not the raw
 		// near-180 value.
-		immutable alpha_w = wrap_pm_pi(alpha);
-		double alpha_for_drag = alpha;
-		if(abs(alpha_w) >= PI/2.0) {
-			alpha_for_drag = alpha_w >= 0.0 ? PI - alpha_w : -PI - alpha_w;
-		}
-		return drag_divergence.delta_cd(conditions.mach, alpha_for_drag, base.zero_lift_aoa(), conditions.tip_relief_dmach);
+		return drag_divergence.delta_cd(conditions.mach, divergence_alpha(alpha), base.zero_lift_aoa(), conditions.tip_relief_dmach);
 	}
 
 	override double get_Cl_at(double alpha_query, FlowConditions conditions) {
@@ -338,9 +376,11 @@ class CompressibleAirfoil : AirfoilModel {
 		return base.lift_curve_slope();
 	}
 
-	/// The wrapped model's slope with the linear Prandtl-Glauert factor applied.
+	/// The wrapped model's slope with the linear Prandtl-Glauert factor
+	/// applied, held at the zero-lift divergence Mach number.
 	override double lift_curve_slope_at(double mach) {
-		return base.lift_curve_slope_at(mach)*linear_lift_scale(mach);
+		immutable limit = divergence_model().divergence_mach(alpha_0, alpha_0);
+		return base.lift_curve_slope_at(mach)*linear_lift_scale(mach, limit);
 	}
 
 	override double zero_lift_aoa() {
@@ -353,16 +393,9 @@ class CompressibleAirfoil : AirfoilModel {
 }
 
 unittest {
-	// beta: identity at zero and non-finite Mach, sqrt(1 - M^2) below the limit.
+	// beta: identity outside the subsonic range, sqrt(1 - M^2) inside it.
 	assert(prandtl_glauert_beta(0.0) == 1.0);
-	// Held at the limit through and past M = 1, so the lift stays continuous.
-	immutable beta_limit = sqrt(1.0 - prandtl_glauert_mach_limit^^2);
-	assert(isClose(prandtl_glauert_beta(0.97), beta_limit));
-	assert(isClose(prandtl_glauert_beta(0.9999), beta_limit));
-	assert(isClose(prandtl_glauert_beta(1.0), beta_limit));
-	assert(isClose(prandtl_glauert_beta(1.2), beta_limit));
-	assert(isClose(prandtl_glauert_beta(-1.2), beta_limit));
-	assert(prandtl_glauert_beta(0.94) > beta_limit);
+	assert(prandtl_glauert_beta(1.2) == 1.0);
 	assert(prandtl_glauert_beta(double.nan) == 1.0);
 	assert(isClose(prandtl_glauert_beta(0.6), 0.8));
 	assert(isClose(prandtl_glauert_beta(-0.6), 0.8));
@@ -402,8 +435,9 @@ unittest {
 }
 
 unittest {
-	// Wrapping a thin airfoil: lift and slope scale by 1/beta, drag gains the
-	// divergence increment, and default options change nothing.
+	// Wrapping a thin airfoil: lift and slope scale by 1/beta below the
+	// divergence Mach, drag gains the divergence increment, and default
+	// options change nothing.
 	auto thin = new ThinAirfoil(0.0);
 	immutable alpha = 4.0*PI/180.0;
 
@@ -415,7 +449,9 @@ unittest {
 
 	// A thin airfoil never stalls inside the scan, so the taper starts at 30 deg.
 	assert(pg.stall_pos_deg == 30.0 && pg.stall_neg_deg == -30.0);
-	assert(isClose(pg.get_Cl(32.5*PI/180.0, 0.6), thin.get_Cl(32.5*PI/180.0, 0.6)*(1.0 + 0.5*(1.0/0.8 - 1.0))));
+	// At 32.5 deg the divergence Mach is down to the drag model's floor
+	// (0.3), so the factor is held at its M = 0.3 value, half tapered.
+	assert(isClose(pg.get_Cl(32.5*PI/180.0, 0.6), thin.get_Cl(32.5*PI/180.0, 0.6)*(1.0 + 0.5*(1.0/sqrt(1.0 - 0.09) - 1.0))));
 	assert(isClose(pg.get_Cl(40.0*PI/180.0, 0.6), thin.get_Cl(40.0*PI/180.0, 0.6)));
 
 	PrandtlGlauertOptions off;
@@ -462,4 +498,31 @@ unittest {
 	// Drag divergence alone may be layered on a corrected model.
 	auto drag_only = new CompressibleAirfoil(pg, off, CompressibleDragModel.standard);
 	assert(isClose(drag_only.get_Cl(0.05, 0.6), pg.get_Cl(0.05, 0.6)));
+}
+
+unittest {
+	// The lift factor is held at the drag-divergence Mach number M_dd(alpha):
+	// bounded and continuous through M = 1, from the configured drag model or
+	// the standard calibration, and for the reflected incidence in reverse
+	// flow.
+	auto thin = new ThinAirfoil(0.0);
+	immutable alpha = 2.0*PI/180.0;
+	auto pg = new CompressibleAirfoil(thin);
+	immutable std_limit = CompressibleDragModel.standard.divergence_mach(alpha, 0.0);
+	immutable held = thin.get_Cl(alpha, 0.0)/sqrt(1.0 - std_limit^^2);
+	foreach(m; [std_limit, 0.8, 0.9999, 1.0, 1.3]) {
+		assert(isClose(pg.get_Cl(alpha, m), held));
+	}
+	assert(pg.get_Cl(alpha, std_limit - 0.01) < held);
+	assert(isClose(pg.lift_curve_slope_at(1.0), 2.0*PI/sqrt(1.0 - 0.76^^2)));
+
+	// A configured drag model sets the limit.
+	auto dd = CompressibleDragModel(0.70, 0.0, 30.0, 0.3);
+	auto with_dd = new CompressibleAirfoil(thin, PrandtlGlauertOptions(), dd);
+	assert(isClose(with_dd.get_Cl(alpha, 0.9), thin.get_Cl(alpha, 0.0)/sqrt(1.0 - 0.49)));
+
+	// Reverse flow uses the reflected (small) incidence, like the drag rise.
+	immutable rev = PI - alpha;
+	assert(isClose(pg.linear_lift_scale(0.9, CompressibleDragModel.standard.divergence_mach(CompressibleAirfoil.divergence_alpha(rev), 0.0)),
+		1.0/sqrt(1.0 - std_limit^^2)));
 }
