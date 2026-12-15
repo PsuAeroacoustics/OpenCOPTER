@@ -5,6 +5,7 @@
  * methods. The C types (OC_*) are entirely contained here.
  */
 
+#include <limits>
 #include "opencopter.hpp"
 #include "opencopter.h"
 
@@ -786,13 +787,13 @@ std::vector<double> RotorInputState::get_blade_flapping_rate(size_t len) const {
 
 // --- BladeInputState per-blade scalars ---
 void RotorInputState::set_blade_input_pitch(size_t i, double v) { OC_CHECK(ptr_, "RotorInputState::set_blade_input_pitch called on null object"); oc_rotor_input_set_blade_input_pitch(ris(*this), i, v); }
-double RotorInputState::get_blade_input_pitch(size_t i) const { return ptr_ ? oc_rotor_input_get_blade_input_pitch(ris(*this), i) : 0.0; }
+double RotorInputState::get_blade_input_pitch(size_t i) const { return ptr_ ? oc_rotor_input_get_blade_input_pitch(ris(*this), i) : std::numeric_limits<double>::infinity(); }
 void RotorInputState::set_blade_input_flapping(size_t i, double v) { OC_CHECK(ptr_, "RotorInputState::set_blade_input_flapping called on null object"); oc_rotor_input_set_blade_input_flapping(ris(*this), i, v); }
-double RotorInputState::get_blade_input_flapping(size_t i) const { return ptr_ ? oc_rotor_input_get_blade_input_flapping(ris(*this), i) : 0.0; }
+double RotorInputState::get_blade_input_flapping(size_t i) const { return ptr_ ? oc_rotor_input_get_blade_input_flapping(ris(*this), i) : std::numeric_limits<double>::infinity(); }
 void RotorInputState::set_blade_input_flapping_rate(size_t i, double v) { OC_CHECK(ptr_, "RotorInputState::set_blade_input_flapping_rate called on null object"); oc_rotor_input_set_blade_input_flapping_rate(ris(*this), i, v); }
-double RotorInputState::get_blade_input_flapping_rate(size_t i) const { return ptr_ ? oc_rotor_input_get_blade_input_flapping_rate(ris(*this), i) : 0.0; }
+double RotorInputState::get_blade_input_flapping_rate(size_t i) const { return ptr_ ? oc_rotor_input_get_blade_input_flapping_rate(ris(*this), i) : std::numeric_limits<double>::infinity(); }
 void RotorInputState::set_blade_input_r0(size_t i, double v) { OC_CHECK(ptr_, "RotorInputState::set_blade_input_r0 called on null object"); oc_rotor_input_set_blade_input_r0(ris(*this), i, v); }
-double RotorInputState::get_blade_input_r0(size_t i) const { return ptr_ ? oc_rotor_input_get_blade_input_r0(ris(*this), i) : 0.0; }
+double RotorInputState::get_blade_input_r0(size_t i) const { return ptr_ ? oc_rotor_input_get_blade_input_r0(ris(*this), i) : std::numeric_limits<double>::infinity(); }
 
 // --- BladeInputState per-station arrays (zero-copy spans) ---
 std::span<double> RotorInputState::blade_flap_deflection(size_t i) {

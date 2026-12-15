@@ -710,6 +710,7 @@ public:
     std::vector<double> get_blade_flapping_rate(size_t len) const;
 
     // --- BladeInputState per-blade scalars ---
+    // Unset values, and every value of a null object, read as infinity, as in the C API.
     void set_blade_input_pitch(size_t blade_idx, double pitch);
     double get_blade_input_pitch(size_t blade_idx) const;
     void set_blade_input_flapping(size_t blade_idx, double flapping);

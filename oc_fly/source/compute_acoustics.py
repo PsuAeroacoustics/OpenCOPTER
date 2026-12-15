@@ -21,7 +21,9 @@ def compute_acoustics(case_list, rank):
 	import subprocess
 	case_list_name = f'cases_{rank}_0.nam'
 	write_caselist_custom_name(case_list, './', case_list_name)
-	subprocess.run(['wopwop3', case_list_name], check=False)
+	result = subprocess.run(['wopwop3', case_list_name])
+	if result.returncode != 0:
+		raise RuntimeError(f"wopwop3 failed on {case_list_name} (exit status {result.returncode}).")
 
 def l2_norm(_x1, _x2):
 
