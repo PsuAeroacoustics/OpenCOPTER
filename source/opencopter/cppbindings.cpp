@@ -564,6 +564,23 @@ AirfoilModel AirfoilModel::neuralfoil_from_selig_file(std::string_view filename,
     return AirfoilModel(raw);
 }
 
+CompressibilityOptions CompressibilityOptions::prandtl_glauert_drag_divergence() {
+    // The calibrated constants live in the library (CompressibleDragModel.standard).
+    OC_CompressibilityOptions c;
+    oc_compressibility_options_prandtl_glauert_drag_divergence(&c);
+    CompressibilityOptions o;
+    o.prandtl_glauert = c.prandtl_glauert != 0;
+    o.reference_mach = c.reference_mach;
+    o.stall_taper_deg = c.stall_taper_deg;
+    o.stall_pos_deg = c.stall_pos_deg;
+    o.stall_neg_deg = c.stall_neg_deg;
+    o.m_dd0 = c.m_dd0;
+    o.k_alpha = c.k_alpha;
+    o.k_dd = c.k_dd;
+    o.m_dd_floor = c.m_dd_floor;
+    return o;
+}
+
 AirfoilModel AirfoilModel::compressible(const AirfoilModel& base, const CompressibilityOptions& o) {
     OC_CHECK(base.ptr_, "AirfoilModel::compressible: base model is null");
     OC_CompressibilityOptions c;

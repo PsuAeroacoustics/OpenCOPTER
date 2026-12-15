@@ -101,6 +101,23 @@ void set_yawed_flow(BladeAirfoil blade_airfoil, string model) {
 	blade_airfoil.yawed_flow = model.to!YawedFlow;
 }
 
+/// The calibrated drag-divergence constants, [m_dd0, k_alpha, k_dd, m_dd_floor].
+double[] standard_drag_divergence() {
+	enum m = CompressibleDragModel.standard;
+	return [m.m_dd0, m.k_alpha, m.k_dd, m.m_dd_floor];
+}
+
+/// The tip relief calibrated with them, [dmach, chords].
+double[] standard_tip_relief() {
+	enum t = TipRelief.standard;
+	return [t.dmach, t.chords];
+}
+
+/// True when the model's data already carries its Mach dependence (a C81 deck, or an already-corrected model).
+bool airfoil_embeds_compressibility(AirfoilModel af) {
+	return af.embeds_compressibility();
+}
+
 void set_tip_relief(BladeAirfoil blade_airfoil, double dmach, double chords = 1.0) {
 	blade_airfoil.tip_relief = TipRelief(dmach, chords);
 }
@@ -2153,6 +2170,9 @@ extern(C) void PydMain() {
 	def!(create_neuralfoil_from_selig_file);
 	def!(create_compressible_airfoil);
 	def!(create_compressible_airfoil_prandtl_glauert_drag_divergence);
+	def!(standard_drag_divergence);
+	def!(standard_tip_relief);
+	def!(airfoil_embeds_compressibility, PyName!"embeds_compressibility");
 	def!(set_yawed_flow, Docstring!q{
 		Set how the flow along the span acts on the sections of a :class:`BladeAirfoil`. Lift and the
 		table drag come from the flow normal to the span in every model.

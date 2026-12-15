@@ -45,12 +45,11 @@ def fourier_motion(a: list[float], b: list[float], dt: float, frame: Frame, moti
 def constant_motion(omega: float, dt: float, frame: Frame, motion_axis: Vec3, rotor_inputs, _r_idx):
 	frame.set_rotation(motion_axis, rotor_inputs[_r_idx].azimuth)
 
-# Standard drag-divergence constants (fitted to rotor profile-power data);
-# mirrors CompressibleDragModel.standard in
-# source/opencopter/airfoilmodels/compressibility.d.
-STANDARD_DRAG_DIVERGENCE = {"m_dd0": 0.76, "k_alpha": 1.35, "k_dd": 30.0, "m_dd_floor": 0.3}
-# The standard transonic tip relief used with them (TipRelief.standard).
-STANDARD_TIP_RELIEF = {"dmach": 0.08, "chords": 1.0}
+# Standard drag-divergence constants (fitted to rotor profile-power data) and
+# the transonic tip relief calibrated with them, from the library
+# (CompressibleDragModel.standard and TipRelief.standard).
+STANDARD_DRAG_DIVERGENCE = dict(zip(("m_dd0", "k_alpha", "k_dd", "m_dd_floor"), standard_drag_divergence()))
+STANDARD_TIP_RELIEF = dict(zip(("dmach", "chords"), standard_tip_relief()))
 
 def _resolve_input_path(filename, geom_directory):
 	"""Resolve a file named in a geometry file: relative to the geometry file's directory first, then as given."""
@@ -88,7 +87,7 @@ def _create_neuralfoil(airfoil_desc, geom_directory):
 
 	return create_neuralfoil_naca4(str(airfoil_desc['naca']), **options)
 
-def _apply_compressibility(airfoil, airfoil_desc, embeds_compressibility):
+def _apply_compressibility(airfoil, airfoil_desc):
 	"""Wrap a section model in the compressibility corrections its description asks for.
 
 	'compressibility' is either "prandtl_glauert_drag_divergence" (both
@@ -96,8 +95,8 @@ def _apply_compressibility(airfoil, airfoil_desc, embeds_compressibility):
 	the keys prandtl_glauert (bool), reference_mach, stall_taper_deg and
 	drag_divergence (true for the standard constants, false, or an object with
 	m_dd0, k_alpha, k_dd and optionally m_dd_floor).
-	Prandtl-Glauert defaults to off for a C81 deck, whose tables already
-	carry Mach number, and on otherwise.
+	Prandtl-Glauert defaults to off for a model whose data already carries
+	Mach number (a C81 deck), and on otherwise.
 	"""
 	settings = airfoil_desc.get('compressibility')
 	if settings is None or settings is False:
@@ -118,7 +117,7 @@ def _apply_compressibility(airfoil, airfoil_desc, embeds_compressibility):
 
 	return create_compressible_airfoil(
 		airfoil,
-		prandtl_glauert = bool(settings.get('prandtl_glauert', not embeds_compressibility)),
+		prandtl_glauert = bool(settings.get('prandtl_glauert', not embeds_compressibility(airfoil))),
 		reference_mach = float(settings.get('reference_mach', 0.0)),
 		m_dd0 = float(drag['m_dd0']),
 		k_alpha = float(drag['k_alpha']),
@@ -143,7 +142,7 @@ def create_airfoil(airfoil_desc, geom_directory):
 		print(f"Unsupported airfoil type: {af_type}. Defaulting to ThinAirfoil theory")
 		airfoil = ThinAirfoil(0)
 
-	return _apply_compressibility(airfoil, airfoil_desc, af_type == "C81")
+	return _apply_compressibility(airfoil, airfoil_desc)
 
 def apply_tip_relief(blade_airfoil, settings):
 	"""Set a blade's transonic tip relief: true for the standard relief (a Mach decrement of 0.08 at the tip, over one chord), an object with dmach and optionally chords, or None/false for none.
