@@ -1376,7 +1376,7 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 			// dC_T is normal to the span in the blade's aerodynamic frame
 			// (see aerodynamic_frame), not in a blade frame that may also be
 			// rotated about the span.
-			immutable AerodynamicFrame aero_frame = aerodynamic_frame(rotor.blades[b_idx].frame.global_matrix, rotor.blades[b_idx].frame.inverse_global_matrix, rotor.frame.global_matrix);
+			immutable AerodynamicFrame aero_frame = blade_state.load_frame.frame;
 
 			foreach(c_idx, ref chunk; rotor.blades[b_idx].chunks) {
 				auto blade_frame_forces = Vector!(4, Chunk)(0);
@@ -1707,11 +1707,14 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 
 	/// With in_plane_velocities set, the in-plane components as well as the
 	/// axial one.
+	/// The components share one coordinate transform and, below the disk,
+	/// one interpolation of the delayed states.
 	override Vector!(4, Chunk) induced_velocity_at(immutable Vector!(4, Chunk) xyz) {
 		auto v = Vector!(4, Chunk)(0);
-		v[2][] = inflow_at(xyz)[];
+		immutable Chunk[3] c = model_coordinates(xyz[0], xyz[1], xyz[2]);
+		v[2][] = axial_inflow_at(c)[];
 		if(in_plane_velocities) {
-			immutable Chunk[2] v_xy = in_plane_inflow_at(xyz);
+			immutable Chunk[2] v_xy = in_plane_inflow_at(c, true);
 			v[0][] = v_xy[0][];
 			v[1][] = v_xy[1][];
 		}
@@ -1722,13 +1725,18 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 	/// inflow frame; inflow_at gives the z component. They are the gradient of
 	/// the model's velocity potentials (see compute_velocities_md_in_plane).
 	Chunk[2] in_plane_inflow_at(immutable Vector!(4, Chunk) xyz) {
+		return in_plane_inflow_at(model_coordinates(xyz[0], xyz[1], xyz[2]), false);
+	}
+
+	/// ditto, at model coordinates c; delayed_states_ready as for
+	/// in_plane_inflow_at_impl.
+	private Chunk[2] in_plane_inflow_at(immutable Chunk[3] c, bool delayed_states_ready) {
 		// Past a 90 deg skew the pressure is odd in z, so in the mirrored
 		// field the in-plane components change sign where the axial one does
 		// not.
-		immutable Chunk[3] c = model_coordinates(xyz[0], xyz[1], xyz[2]);
 		immutable double scale = (up_flow ? -1.0 : 1.0)*abs(omega*rotor.radius);
 
-		Chunk[2] V = in_plane_inflow_at_impl(this, c[0], c[1], c[2]);
+		Chunk[2] V = in_plane_inflow_at_impl(this, c[0], c[1], c[2], delayed_states_ready);
 		V[0][] *= scale;
 		V[1][] *= scale;
 		return V;
