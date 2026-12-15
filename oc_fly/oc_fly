@@ -23,6 +23,7 @@ from mpi4py import MPI
 
 import multiprocessing
 from multiprocessing import Process, JoinableQueue, Queue
+import queue as queue_module
 
 def calculate_sound_power_level(oaspl_db,area):
 
@@ -664,9 +665,24 @@ def main():
 						queue = mp_context.JoinableQueue()
 						p = mp_context.Process(target=compute_aero.compute_aero, args=(log_file, args, f'{root_path}/', do_compute_aero, case, queue))
 						p.start()
-						wopwop_cases = queue.get(block=True)
-						queue.task_done()
+						# Wait for the child's result, but not for a child that
+						# died without one (an exception in it), which would
+						# otherwise hang this process.
+						wopwop_cases, have_result = None, False
+						while not have_result:
+							try:
+								wopwop_cases, have_result = queue.get(timeout=1.0), True
+							except queue_module.Empty:
+								if not p.is_alive():
+									try:
+										wopwop_cases, have_result = queue.get_nowait(), True
+									except queue_module.Empty:
+										break
+						if have_result:
+							queue.task_done()
 						p.join()
+						if not have_result:
+							print(f"Simulation failed: the aerodynamics process exited with code {p.exitcode}")
 						p.kill()
 						p.close()
 						print(f'Rank {rank} finished case')

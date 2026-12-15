@@ -477,6 +477,7 @@ The ```flight_conditions``` field is an array of ```flight_condition``` objects 
 | ```theta_1c```, ```theta_1s``` | Optional. Arrays of cyclic pitches, in degrees, one per rotor, in the rotor's own blade azimuth: &theta; = &theta;<sub>0</sub> + &theta;<sub>1c</sub> cos &psi; + &theta;<sub>1s</sub> sin &psi;. Held when the hub moments are not trimmed, and the starting point when they are |
 | ```V_inf``` | The reference free-stream velocity |
 | ```inflow_model``` | Optional. The far-field inflow model that convects the wake: ```huang_peters``` (the default) or ```null_inflow```. One value, or an array with one per rotor |
+| ```elastic_twist``` | Optional. A prescribed elastic twist for the blades of one or more rotors, added to each section's geometric twist (the solver's structural state is not changed; this is an input, not a structural model). A list of objects ```{"rotor": "<rotor frame name>", "cos": [&theta;<sub>e0</sub>, &theta;<sub>e1c</sub>, ...], "sin": [&theta;<sub>e1s</sub>, ...]}```, in radians at the tip: &theta;<sub>e</sub>(r, &psi;) = (r/R)(&theta;<sub>e0</sub> + &theta;<sub>e1c</sub> cos &psi; + &theta;<sub>e1s</sub> sin &psi; + ...), with &psi; the standard azimuth (0 downstream), positive nose up |
 | ```inflow_in_plane``` | Optional, default ```false```. One value, or an array with one per rotor. When ```true``` the wake is convected with the in-plane (radial and azimuthal) components of the ```huang_peters``` induced velocity as well as the axial one. See [In-Plane Inflow](#in-plane-inflow) |
 
 If multiple ```flight_condition```s are specified, oc_fly will simulate each one.
@@ -550,3 +551,38 @@ Over the 27-point subset, with the `near_wake` model and Huang&ndash;Peters conv
 
 Thrust tracks the test closely (correlation 0.97). It is about 0.006 low at &mu; = 0.46 and 0.012 high at &mu; = 1.05. The H-force is biased low, increasingly with advance ratio, and the longitudinal cyclic is low at every advance ratio; neither is yet explained. With the `legacy` circulation model the thrust is 0.013 high on average and the H-force has the wrong sign. At a fixed collective its near-wake doubling (section angles about twice the geometric angle inboard) is not absorbed by a thrust trim, as it is on HART-II.
 
+
+### AH-1/OLS Blade-Vortex Interaction Noise
+
+`oc_fly/example/ols` holds run 3017 of the 1/7-scale AH-1/OLS model rotor test in the DNW (1982; DFVLR IB 129-83/13; Boxwell et al., JAHS 1987): a two-bladed teetering rotor with stiff blades, at &mu; = 0.164, C<sub>T</sub> = 0.0054, M<sub>H</sub> = 0.664 and the tip-path plane 1&deg; aft, a descent condition with strong blade-vortex interaction. Its blades are close to rigid, which makes it a rigid-blade acoustics case. The data are the in-flow microphone time histories (`ols_3017_microphones.csv`, digitized from the report's plots, so the sharpest spikes are undersampled) and the blade surface pressures at 96% radius and 3% chord (`ols_3017_le_pressure.csv`). The test's performance was not published; this is the one point with published controls.
+
+`ols_trim.py` prescribes the measured flapping, trims the collective and cyclic to the measured thrust and zero once-per-revolution teeter moment, reruns the trimmed point with PSU-WOPWOP (`wopwop3` on the PATH), and compares:
+
+```
+	python3 oc_fly/example/ols/ols_trim.py run runs/ols
+	python3 oc_fly/example/ols/ols_trim.py compare runs/ols --plots cmp
+```
+
+The microphone records have no time origin relative to the blade azimuth, so the comparison fits one time shift common to all microphones. The pressures do: sample 0 is &psi; = 0. The predicted pressure is the section lift spread over the chord as a flat plate's. The section is the standard NACA 0012 C81 deck in place of the OLS/TAAT section, for which there are no public tables.
+
+Current results (C81, `near_wake`, Huang&ndash;Peters (2,1), `r_0` 0.85):
+
+| | measured | oc_fly |
+|---|---|---|
+| &theta;<sub>75</sub> | 6.14&deg; | 6.50&deg; |
+| &theta;<sub>1c</sub> | 0.9&deg; | 1.38&deg; |
+| &theta;<sub>1s</sub> | &minus;1.39&deg; | &minus;2.98&deg; |
+| &Delta;p at 0.96 R, 3% c: mean / 1/rev amplitude | 43.8 / 17.8 kPa | 23.8 / 5.7 kPa |
+
+| Mic | Position | Peak-to-peak, measured / oc_fly | BVISPL (6&ndash;40 BPF), measured / oc_fly | Correlation |
+|---|---|---|---|---|
+| 2 | upstream, in plane | 61.6 / 30.9 Pa | 106.7 / 102.0 dB | 0.91 |
+| 3 | upstream, 30&deg; down | 63.2 / 30.2 Pa | 107.5 / 102.0 dB | 0.75 |
+| 4 | upstream, 45&deg; down | 48.1 / 31.1 Pa | 107.0 / 103.5 dB | 0.23 |
+| 6 | advancing side, in plane | 56.0 / 35.2 Pa | 106.7 / 103.2 dB | 0.95 |
+| 7 | advancing side, 30&deg; down | 33.0 / 33.6 Pa | 103.8 / 104.3 dB | 0.75 |
+| 8 | retreating side, in plane | 40.5 / 21.6 Pa | 102.8 / 98.2 dB | 0.89 |
+| 9 | retreating side, 30&deg; down | 42.1 / 22.9 Pa | 104.7 / 98.4 dB | 0.70 |
+| 10 | retreating side, 45&deg; down | 48.1 / 22.8 Pa | 105.7 / 101.0 dB | 0.30 |
+
+The in-plane thickness pulses line up in shape and time. The BVI pulses below the rotor have the measured sign and timing to within a few degrees, but about half the measured amplitude, and at mics 4 and 10 they arrive early, so their correlation is low. Thrust needs 0.36&deg; more collective than measured and the longitudinal cyclic is 1.6&deg; off, which the inflow model does not explain. The leading-edge pressure has the measured shape and BVI events (correlation 0.78) but half the level, at a station within half a chord of the tip.
