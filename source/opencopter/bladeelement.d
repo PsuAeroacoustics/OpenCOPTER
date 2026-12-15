@@ -568,6 +568,15 @@ NearWakeSolveStatus solve_near_wake_circulation(BG, BS, RG, RIS)(auto ref BG bla
 	//    A station can separate during the last round itself; further rounds
 	//    like the last go on while they find a station to decouple. A solve
 	//    that still fails is reported.
+	//
+	// Stations are decoupled only after a coupled solve fails, not classified
+	// as separated up front: separation is judged at the kinematic angle
+	// before the solve, and a station past stall there may be attached at
+	// its effective angle once the near wake's downwash is in. Decoupling
+	// those stations from the start was measured on the H-34 subset (27
+	// points, mu 0.46 to 1.06): about 30% less solver time, but every point's
+	// loads changed (C_T by 1.8% median, 10% at most; the 1/rev hinge moment
+	// by up to 16% of the mean).
 	enum size_t num_coupled_starts = 2;
 	enum size_t num_decoupling_rounds = 8;
 	size_t total_iterations = 0;
