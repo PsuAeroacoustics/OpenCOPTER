@@ -59,6 +59,10 @@ unittest {
 	assert(isClose(mf.V, (0.16 + (-0.09)*(-0.08))/sqrt(0.16 + 0.0081)));
 }
 
+/// The floor of the wake's convection speed, in tip speeds. It only matters
+/// in the first steps from rest and near the vortex ring state.
+private immutable double min_convection_speed = 1.0e-3;
+
 void build_vlm_matrix(ArrayContainer AC)(HuangPetersInflowT!AC infl, double advance_ratio, double axial_advance_ratio) {
 	
 	if(infl.average_inflow != 0) {
@@ -228,6 +232,12 @@ void build_vlm_matrix(ArrayContainer AC)(HuangPetersInflowT!AC infl, double adva
 	immutable mass_flow = mass_flow_parameters(advance_ratio, axial_advance_ratio, infl.average_inflow);
 	immutable double Vt = mass_flow.V_T;
 	immutable double V = mass_flow.V;
+
+	// Perturbations of the inflow are convected at V, the mass flow of the
+	// model's states (V = d(lambda V_T)/d(lambda), so of the mean state too).
+	infl.V_T = Vt;
+	infl.V = V;
+	infl.convection_speed = fmax(V, min_convection_speed);
 
 	infl.LM_c_scratch[] = infl.VLM_c[0][];// * alpha[];
 
@@ -443,6 +453,14 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 	package double[] delta_scratch;
 	package double[] delta_s_scratch;
 	package double[] adjoint_mat;
+	// The load of the adjoint equation at each past step (see
+	// record_adjoint_load), and the work arrays of march_adjoint.
+	package double[][] adjoint_load;
+	package double[][] adjoint_load_y;
+	package double[] adjoint_step_c;
+	package double[] adjoint_step_s;
+	package double[] adjoint_now;
+	package double[] adjoint_next;
 	package double[] adjoint_mat_sin;
 	package double[] LM_c_scratch;
 	package double[][] K_table;
@@ -487,6 +505,12 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 	package double sin_chi;
 	package double cos_chi;
 	package double tan_chi;
+	package double V_T; // Mass flow parameter of the mean state
+	package double V; // Mass flow parameter of the other states
+	/// The speed the wake carries the inflow's perturbations at, in tip
+	/// speeds. Over a distance s (in radii) the time delay, in radians of rotor
+	/// rotation, is s/convection_speed.
+	package double convection_speed = 1.0;
 	package double cot_chi;
 
 	size_t n_r = 16;
@@ -762,6 +786,12 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 		tau_s = new double[total_sin_states];
 		tau_s_scratch = new double[total_sin_states];
 		adjoint_mat = new double[total_states];
+		adjoint_load = new double[][](time_history);
+		adjoint_load_y = new double[][](time_history);
+		adjoint_step_c = new double[total_states*total_states];
+		adjoint_step_s = new double[total_sin_states*total_sin_states];
+		adjoint_now = new double[total_states + total_sin_states];
+		adjoint_next = new double[total_states + total_sin_states];
 		adjoint_mat_sin = new double[total_sin_states];
 		LM_c_scratch = new double[total_states];
 
@@ -1496,6 +1526,153 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 		}
 	}
 
+	/// How far back march_adjoint recomputes the adjoint states, and how far
+	/// past now it starts, in rotor revolutions.
+	private enum double adjoint_window = 12.0;
+	private enum double adjoint_lead = 3.0; /// ditto
+
+	/// Keeps the load of the adjoint equation for the step from curr_state, over
+	/// which h radians pass. Call after the step's system_derivative.
+	///
+	/// The states obey M alpha' = tau - V y, y = L^-1 M alpha (V_T for the mean
+	/// state). About the mass flow V_0 at the time the adjoint is wanted, that is
+	/// M alpha' + V_0 y = (tau - V y) + V_0 y, and the adjoint takes the load on
+	/// the right multiplied by (-1)^(n+1). The two parts are kept apart because
+	/// V_0 is not known yet.
+	private void record_adjoint_load(double h) {
+		immutable ix = get_circular_index(curr_state);
+		if(adjoint_load[ix] is null) {
+			adjoint_load[ix] = new double[total_states + total_sin_states];
+			adjoint_load_y[ix] = new double[total_states + total_sin_states];
+		}
+		auto load = adjoint_load[ix];
+		auto load_y = adjoint_load_y[ix];
+		load[] = 0;
+		load_y[] = 0;
+		foreach(i; 0..total_states) {
+			foreach(j; 0..total_states) {
+				immutable double g = h*M_c_inv_D[i][j]*adjoint_mat[j];
+				load[i] += g*alpha_scratch[j];
+				load_y[i] += g*(tau_c[j] - alpha_scratch[j])/(j == 0 ? V_T : V);
+			}
+		}
+		foreach(i; 0..total_sin_states) {
+			foreach(j; 0..total_sin_states) {
+				immutable double g = h*M_s_inv_D[i][j]*adjoint_mat_sin[j];
+				load[total_states + i] += g*beta_scratch[j];
+				load_y[total_states + i] += g*(tau_s[j] - beta_scratch[j])/V;
+			}
+		}
+	}
+
+	/// The adjoint states, over the last adjoint_window revolutions.
+	///
+	/// They solve the equation of the states with the sign of the time
+	/// derivative reversed (Huang's eq. 3.27; Fei, "A Rigorous Solution for
+	/// Finite-State Inflow throughout the Flowfield", D.Sc. thesis, Washington
+	/// University in St. Louis, 2013, eq. 4.41), which is stable only backward
+	/// in time, so they are marched back from now at every step. What they start
+	/// from cancels out of the flow below the disk. The march starts ahead of
+	/// now, with the loads of the last revolution repeated, so that it has
+	/// settled where the downstream composition reads it.
+	///
+	/// Call after the step to curr_state + 1, before curr_state is advanced.
+	private void march_adjoint(double h) {
+		immutable int N = total_states;
+		immutable int S = total_sin_states;
+
+		// The step back, I - h M^-1 D V_0 L^-1 M. VLM_c and VLM_s carry the V_T
+		// and V of the last step.
+		adjoint_step_c[] = 0;
+		adjoint_step_s[] = 0;
+		foreach(i; 0..N) {
+			adjoint_step_c[i*N + i] = 1.0;
+			foreach(k; 0..N) {
+				immutable double g = h*M_c_inv_D[i][k]*convection_speed/(k == 0 ? V_T : V);
+				foreach(j; 0..N) {
+					adjoint_step_c[i*N + j] -= g*VLM_c[k][j];
+				}
+			}
+		}
+		foreach(i; 0..S) {
+			adjoint_step_s[i*S + i] = 1.0;
+			foreach(k; 0..S) {
+				immutable double g = h*M_s_inv_D[i][k]*convection_speed/V;
+				foreach(j; 0..S) {
+					adjoint_step_s[i*S + j] -= g*VLM_s[k][j];
+				}
+			}
+		}
+
+		immutable long revolution = max(1L, lround(2.0*PI/h));
+		immutable long now = curr_state + 1;
+		immutable long first = max(0L, now - lround(adjoint_window*revolution), now - time_history + 2);
+
+		adjoint_next[] = 0;
+		for(long k = now + lround(adjoint_lead*revolution); k >= first; k--) {
+			// adjoint_next is at k + 1; step back to k with the load at k.
+			long load_idx = k;
+			if(load_idx > curr_state) {
+				load_idx -= revolution*((load_idx - curr_state + revolution - 1)/revolution);
+				load_idx = max(load_idx, first);
+			}
+			immutable load_ix = get_circular_index(load_idx);
+
+			cblas_dgemv(CblasRowMajor, CblasNoTrans, N, N, 1.0, adjoint_step_c.ptr, N, adjoint_next.ptr, 1, 0.0, adjoint_now.ptr, 1);
+			cblas_dgemv(CblasRowMajor, CblasNoTrans, S, S, 1.0, adjoint_step_s.ptr, S, adjoint_next.ptr + N, 1, 0.0, adjoint_now.ptr + N, 1);
+			adjoint_next[] = adjoint_now[] + adjoint_load[load_ix][] + convection_speed*adjoint_load_y[load_ix][];
+
+			if(k <= now) {
+				auto state = state_history[get_circular_index(k)];
+				state[N..2*N] = adjoint_next[0..N];
+				state[2*N + S..2*N + 2*S] = adjoint_next[N..$];
+			}
+		}
+	}
+
+	/// Takes the states, for the loading in tau_c and tau_s, over h radians of
+	/// rotor rotation, and then the adjoint states up to the new time.
+	package void advance_states(double h) {
+		immutable double time = h*curr_state.to!double;
+
+		times[get_circular_index(curr_state + 1)] = time;
+
+		integrator.step!(system_derivative)(state_history[get_circular_index(curr_state + 1)], state_history[get_circular_index(curr_state)], time, h, this, advance_ratio, axial_advance_ratio);
+		record_adjoint_load(h);
+
+		alpha = state_history[get_circular_index(curr_state + 1)][0..total_states];
+		beta = state_history[get_circular_index(curr_state + 1)][2*total_states..2*total_states + total_sin_states];
+
+		// Get MD state variables
+		cblas_dgemv(CblasRowMajor, CblasNoTrans, total_odd_states, total_odd_states, 1.0, A_inv[0].ptr, total_odd_states, alpha.ptr, 1, 0.0, a.ptr, 1);
+
+		cblas_dgemv(CblasRowMajor, CblasNoTrans, total_odd_sin_states, total_odd_sin_states, 1.0, A_s_inv[0].ptr, total_odd_sin_states, beta.ptr, 1, 0.0, b.ptr, 1);
+
+		a[total_odd_states..$] = alpha[total_odd_states..$];
+		b[total_odd_sin_states..$] = beta[total_odd_sin_states..$];
+
+		LM_c_scratch[] *= alpha[];
+
+		immutable alpha_0_1 = LM_c_scratch.sum;
+
+		average_inflow = sqrt(3.0)*alpha_0_1;
+
+		march_adjoint(h);
+
+		lambda = state_history[get_circular_index(curr_state + 1)][total_states..2*total_states];
+		lambda_s = state_history[get_circular_index(curr_state + 1)][2*total_states + total_sin_states..$];
+
+		// Get MD adjoint variables
+		cblas_dgemv(CblasRowMajor, CblasNoTrans, total_odd_states, total_odd_states, 1.0, A_inv[0].ptr, total_odd_states, lambda.ptr, 1, 0.0, delta.ptr, 1);
+
+		cblas_dgemv(CblasRowMajor, CblasNoTrans, total_odd_sin_states, total_odd_sin_states, 1.0, A_s_inv[0].ptr, total_odd_sin_states, lambda_s.ptr, 1, 0.0, delta_s.ptr, 1);
+		
+		delta[total_odd_states..$] = lambda[total_odd_states..$];
+		delta_s[total_odd_sin_states..$] = lambda_s[total_odd_sin_states..$];
+
+		curr_state++;
+	}
+
 	override void update(AircraftStateT!AC ac_state, WakeT!AC wake, double dt) {
 		omega = rotor_input.angular_velocity;
 		
@@ -1530,59 +1707,9 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 		// advance_ratio = rotor_state.advance_ratio;
 		// axial_advance_ratio = -rotor_state.axial_advance_ratio;
 
-		auto time = dt*curr_state.to!double*t_scale;
-
-		times[get_circular_index(curr_state + 1)] = time;
-
 		compute_loading(rotor_state);
 
-		integrator.step!(system_derivative)(state_history[get_circular_index(curr_state + 1)], state_history[get_circular_index(curr_state)], time, dt*t_scale, this, advance_ratio, axial_advance_ratio);
-
-		alpha = state_history[get_circular_index(curr_state + 1)][0..total_states];
-		beta = state_history[get_circular_index(curr_state + 1)][2*total_states..2*total_states + total_sin_states];
-
-		// Get MD state variables
-		cblas_dgemv(CblasRowMajor, CblasNoTrans, total_odd_states, total_odd_states, 1.0, A_inv[0].ptr, total_odd_states, alpha.ptr, 1, 0.0, a.ptr, 1);
-
-		cblas_dgemv(CblasRowMajor, CblasNoTrans, total_odd_sin_states, total_odd_sin_states, 1.0, A_s_inv[0].ptr, total_odd_sin_states, beta.ptr, 1, 0.0, b.ptr, 1);
-
-		a[total_odd_states..$] = alpha[total_odd_states..$];
-		b[total_odd_sin_states..$] = beta[total_odd_sin_states..$];
-
-		LM_c_scratch[] *= alpha[];
-
-		immutable alpha_0_1 = LM_c_scratch.sum;
-
-		average_inflow = sqrt(3.0)*alpha_0_1;
-
-		
-		
-		foreach(i; 0..total_states) {
-			state_history[get_circular_index(curr_state + 1)][total_states + i] = 0;
-			foreach(k; 0..total_states) {
-				state_history[get_circular_index(curr_state + 1)][total_states + i] += QS_c_mat[i][k]*alpha[k];
-			}
-		}
-
-		foreach(i; 0..total_sin_states) {
-			state_history[get_circular_index(curr_state + 1)][2*total_states + total_sin_states + i] = 0;
-			foreach(k; 0..total_sin_states) {
-				state_history[get_circular_index(curr_state + 1)][2*total_states + total_sin_states + i] += QS_s_mat[i][k]*beta[k];
-			}
-		}
-
-		lambda = state_history[get_circular_index(curr_state + 1)][total_states..2*total_states];
-		lambda_s = state_history[get_circular_index(curr_state + 1)][2*total_states + total_sin_states..$];
-
-		// Get MD adjoint variables
-		cblas_dgemv(CblasRowMajor, CblasNoTrans, total_odd_states, total_odd_states, 1.0, A_inv[0].ptr, total_odd_states, lambda.ptr, 1, 0.0, delta.ptr, 1);
-
-		cblas_dgemv(CblasRowMajor, CblasNoTrans, total_odd_sin_states, total_odd_sin_states, 1.0, A_s_inv[0].ptr, total_odd_sin_states, lambda_s.ptr, 1, 0.0, delta_s.ptr, 1);
-		
-		delta[total_odd_states..$] = lambda[total_odd_states..$];
-		delta_s[total_odd_sin_states..$] = lambda_s[total_odd_sin_states..$];
-
-		curr_state++;
+		advance_states(dt*t_scale);
 
 		// The contraction ratios are only read when contraction_mapping is on, and
 		// refreshing them costs ~600 off-disk inflow evaluations per update.
@@ -1752,7 +1879,7 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 	}
 }
 
-version(unittest) private HuangPetersInflow test_huang_peters() {
+version(unittest) private HuangPetersInflow test_huang_peters(long Mo = 4, long Me = 2) {
 	import opencopter.aircraft;
 
 	enum elements = 48;
@@ -1769,7 +1896,7 @@ version(unittest) private HuangPetersInflow test_huang_peters() {
 	}
 	auto input = new RotorInputState;
 	input.angular_velocity = 109.12;
-	return new HuangPetersInflow(4, 2, rotor, input, (PI/180.0)/109.12);
+	return new HuangPetersInflow(Mo, Me, rotor, input, (PI/180.0)/109.12);
 }
 
 unittest {
@@ -2133,5 +2260,165 @@ unittest {
 	immutable v = inflow.induced_velocity_at(Vector!(4, Chunk)(1));
 	foreach(i; 0..chunk_size) {
 		assert(v[0][i] == 0.0 && v[1][i] == 0.0 && v[2][i] == 0.25 && v[3][i] == 0.0);
+	}
+}
+
+version(unittest) {
+	// Points above the disk (the first) and below it, in radii.
+	private immutable double[3][5] unsteady_points = [
+		[0.5, 0.3, -0.2], [0.5, 0.3, 0.05], [0.5, 0.3, 0.15], [-0.2, 0.6, 0.3], [-0.1, -0.4, 0.5]
+	];
+
+	/// The induced velocity at a point, in tip speeds.
+	private double[3] velocity_at(HuangPetersInflow hp, double[3] point) {
+		immutable Chunk x = point[0];
+		immutable Chunk y = point[1];
+		immutable Chunk z = point[2];
+		immutable Chunk v_z = inflow_at_impl(hp, x, y, z);
+		immutable Chunk[2] v_xy = in_plane_inflow_at_impl(hp, x, y, z);
+		return [v_xy[0][0], v_xy[1][0], v_z[0]];
+	}
+
+	/// Loads four pressure modes, two of each sign of the adjoint's (-1)^(n+1):
+	/// (m, n) = (0, 1), (1, 2), (2, 3) and the mass source (1, 3).
+	private void load_modes(HuangPetersInflow hp, double cos_load, double sin_load) {
+		immutable long[2][4] modes = [[0, 1], [1, 2], [2, 3], [1, 3]];
+		immutable double[4] amplitudes = [1.0, 0.5, 0.5, 0.25];
+		size_t sin_idx = 0;
+		hp.tau_c[] = 0;
+		hp.tau_s[] = 0;
+		void load(long m, long n, size_t idx) {
+			foreach(k, mode; modes) {
+				if(mode == [m, n]) {
+					hp.tau_c[idx] = amplitudes[k]*cos_load;
+					if(m != 0) {
+						hp.tau_s[sin_idx] = amplitudes[k]*sin_load;
+					}
+				}
+			}
+			if(m != 0) {
+				sin_idx++;
+			}
+		}
+		auto idx = iterate_odds!((m, n, i) => load(m, n, i))(hp.Mo, 0);
+		iterate_evens!((m, n, i) => load(m, n, i))(hp.Me, idx);
+	}
+
+	private HuangPetersInflow axial_huang_peters(double mu_z, double average_inflow, long Mo, long Me) {
+		auto hp = test_huang_peters(Mo, Me);
+		hp.omega = 109.12;
+		hp.advance_ratio = 0.0;
+		hp.axial_advance_ratio = mu_z;
+		hp.average_inflow = average_inflow;
+		return hp;
+	}
+}
+
+unittest {
+	// The field of unsteady loads in axial flow against the linear momentum
+	// equation, dv/dt + V dv/dz = -grad P, integrated along the streamlines
+	// (no time delay or adjoint enters that). A load turning once per
+	// revolution, cos(m psi - t), and one switched on 5 rad ago.
+	immutable double speed = 0.06;
+	immutable double h = PI/90.0;
+	immutable double scale = 50.6; // the largest steady velocity at the points
+
+	// [Re v_x, Im v_x, Re v_y, Im v_y, Re v_z, Im v_z] of v = Re(V exp(i t))
+	immutable double[6][5] turning = [
+		[0.383, 0.2762, -1.3498, 1.1881, -0.9845, -3.9439],
+		[-0.4111, -0.3205, 0.9809, 3.9705, -4.7318, -5.5314],
+		[-0.0833, 1.2458, 6.4867, -1.5577, -3.5837, 0.4294],
+		[1.0709, -3.2822, -4.5794, -0.0638, -1.6595, -3.3464],
+		[-3.4173, -1.5014, -2.6754, 3.7264, -0.6049, -3.8778]
+	];
+	{
+		// The mean inflow is held near zero, so that V_T = V = speed.
+		auto hp = axial_huang_peters(speed, 1.0e-30, 4, 2);
+		immutable long revolution = 180;
+		double[6][5] response = 0;
+		foreach(step; 0..21*revolution) {
+			immutable double t = h*step;
+			load_modes(hp, cos(t), sin(t));
+			hp.advance_states(h);
+			hp.average_inflow = 1.0e-30;
+			if(step >= 20*revolution && (step % 15) == 0) {
+				foreach(p, point; unsteady_points) {
+					immutable v = velocity_at(hp, point);
+					foreach(k; 0..3) {
+						response[p][2*k] += v[k]*cos(t)/6.0;
+						response[p][2*k + 1] -= v[k]*sin(t)/6.0;
+					}
+				}
+			}
+		}
+		foreach(p; 0..unsteady_points.length) {
+			foreach(k; 0..6) {
+				assert(abs(response[p][k] - turning[p][k]) < 0.04*scale);
+			}
+		}
+	}
+
+	immutable double[3][5] switched_on = [
+		[-1.9105, -3.1749, 14.7675],
+		[-0.9453, -3.5276, 28.2358],
+		[-1.3473, -1.0657, 26.9405],
+		[-3.6657, 8.1443, 2.7567],
+		[-0.3006, -4.8751, 5.6631]
+	];
+	{
+		auto hp = axial_huang_peters(speed, 1.0e-30, 4, 2);
+		foreach(step; 0..200 + lround(5.0/h)) {
+			immutable double on = step >= 200 ? 1.0 : 0.0;
+			load_modes(hp, on, 0.5*on);
+			hp.advance_states(h);
+			hp.average_inflow = 1.0e-30;
+		}
+		foreach(p, point; unsteady_points) {
+			immutable v = velocity_at(hp, point);
+			foreach(k; 0..3) {
+				assert(abs(v[k] - switched_on[p][k]) < 0.025*scale);
+			}
+		}
+	}
+}
+
+unittest {
+	// Hover, with the mean inflow following a thrust that varies by 2% every
+	// four revolutions. The variation is convected at V, twice the mean inflow
+	// (here 0.1), so its field is the linear one of a stream at V.
+	immutable double h = PI/90.0;
+	immutable double w = 0.25;
+	immutable double mean = 0.001429;
+	immutable double variation = 0.02*mean;
+	immutable double scale = 14.0;
+	// [Re v_z, Im v_z] per unit of the varying load
+	immutable double[2][5] expected = [
+		[3.06514, -3.86247],
+		[5.6123, -6.53234],
+		[5.99742, -8.00161],
+		[5.02854, -9.68512],
+		[1.49202, -12.85276]
+	];
+	auto hp = axial_huang_peters(0.0, 0.05, 4, 2);
+	hp.tau_c[] = 0;
+	hp.tau_s[] = 0;
+	immutable long cycle = 720;
+	double[2][5] response = 0;
+	foreach(step; 0..7*cycle) {
+		immutable double t = h*step;
+		hp.tau_c[0] = mean + variation*cos(w*t);
+		hp.advance_states(h);
+		if(step >= 6*cycle && (step % 60) == 0) {
+			foreach(p, point; unsteady_points) {
+				immutable v = velocity_at(hp, point);
+				response[p][0] += v[2]*cos(w*t)/(6.0*variation);
+				response[p][1] -= v[2]*sin(w*t)/(6.0*variation);
+			}
+		}
+	}
+	foreach(p; 0..unsteady_points.length) {
+		foreach(k; 0..2) {
+			assert(abs(response[p][k] - expected[p][k]) < 0.025*scale);
+		}
 	}
 }

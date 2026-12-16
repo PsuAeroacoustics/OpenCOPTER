@@ -216,11 +216,15 @@ package auto compute_velocities_bl(ArrayContainer AC, T)(HuangPetersInflowT!AC i
 	return 1.84*sqrt(cos_incl) - 4.06*cos_incl + 11.84*cos_incl^^(1.5);
 }
 
-/// Takes each delayed time back by whole revolutions to no later than t_now.
+/// Takes each delayed time back by whole revolutions to no later than t_now,
+/// and one from before the start of the run up to the start.
 @nogc private void wrap_to_past(ref Chunk t_delay, double t_now) {
 	foreach(ref t_d; t_delay) {
 		while(t_d > t_now) {
 			t_d -= 2.0*PI;
+		}
+		if(t_d < 0.0) {
+			t_d = 0.0;
 		}
 	}
 }
@@ -296,10 +300,7 @@ package auto compute_velocities_final(ArrayContainer AC, T)(HuangPetersInflowT!A
 	Chunk V_ds = 0.0;
 	if(compute_ds) {
 
-		double devisor;
-		devisor = infl.advance_ratio;
-
-		Chunk t_delay = t[] - sigma[]*infl.sin_chi;
+		Chunk t_delay = t[] - sigma[]*(infl.sin_chi/infl.convection_speed);
 
 		foreach(c_idx, ref t_d; t_delay) {
 			if(t_d > infl.times[infl.get_circular_index(infl.curr_state)]) {
@@ -313,7 +314,7 @@ package auto compute_velocities_final(ArrayContainer AC, T)(HuangPetersInflowT!A
 			}
 		}
 
-		//t_delay[] = t_delay[]/devisor;
+		wrap_to_past(t_delay, infl.times[infl.get_circular_index(infl.curr_state)]);
 
 		infl.interpolate_to_time(t_delay, infl.time_delay_alpha_2, infl.time_delay_a_2, infl.time_delay_beta_2, infl.time_delay_b_2);
 
@@ -391,10 +392,7 @@ package auto compute_velocities_final_adjoint(ArrayContainer AC, T)(HuangPetersI
 	Chunk V_ds = 0.0;
 
 	if(compute_ds) {
-		double devisor;
-		devisor = infl.advance_ratio;
-
-		Chunk t_delay = t[] + sigma[]*infl.sin_chi;
+		Chunk t_delay = t[] + sigma[]*(infl.sin_chi/infl.convection_speed);
 
 		wrap_to_past(t_delay, infl.times[infl.get_circular_index(infl.curr_state)]);
 
@@ -497,7 +495,8 @@ package auto inflow_at_impl(ArrayContainer AC, C)(HuangPetersInflowT!AC infl, au
 		s = sqrt(s);
 		immutable Chunk t = infl.times[infl.get_circular_index(infl.curr_state)];
 
-		Chunk t_minus = s[];
+		// s is a distance, in radii; the wake covers it at convection_speed.
+		immutable Chunk t_minus = s[]/infl.convection_speed;
 		Chunk t_delay = t[] - t_minus[];
 
 		wrap_to_past(t_delay, infl.times[infl.get_circular_index(infl.curr_state)]);
@@ -823,7 +822,7 @@ package Chunk[2] compute_velocities_final_in_plane(ArrayContainer AC, T)(HuangPe
 
 	if(compute_ds) {
 		immutable double delay_sign = adjoint ? 1.0 : -1.0;
-		Chunk t_delay = t[] + sigma[]*(delay_sign*infl.sin_chi);
+		Chunk t_delay = t[] + sigma[]*(delay_sign*infl.sin_chi/infl.convection_speed);
 
 		wrap_to_past(t_delay, infl.times[infl.get_circular_index(infl.curr_state)]);
 
@@ -897,7 +896,7 @@ package Chunk[2] in_plane_inflow_at_impl(ArrayContainer AC, C)(HuangPetersInflow
 		immutable Chunk t = t_now;
 		immutable Chunk s_sq = z[]*z[] + x_offset[]*x_offset[];
 		immutable Chunk s = sqrt(s_sq);
-		Chunk t_delay = t[] - s[];
+		Chunk t_delay = t[] - s[]/infl.convection_speed;
 		wrap_to_past(t_delay, t_now);
 
 		if(!delayed_states_ready) {
