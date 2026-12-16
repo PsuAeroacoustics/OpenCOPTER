@@ -241,6 +241,14 @@ class HuangPeters : Inflow {
 		return huang_peters.in_plane_velocities;
 	}
 
+	void set_release_point_advection(bool enabled) {
+		huang_peters.release_point_advection = enabled;
+	}
+
+	bool get_release_point_advection() {
+		return huang_peters.release_point_advection;
+	}
+
 	double[] in_plane_inflow_at(double x, double y, double z) {
 		auto xyz = Vector!(4, Chunk)(0);
 		xyz[0][] = x;
@@ -2931,6 +2939,16 @@ extern(C) void PydMain() {
 		}),
 		Def!(HuangPeters.get_in_plane_velocities, bool function(), Docstring!q{
 			:return: Whether the wake is convected with the in-plane components of the induced velocity.
+		}),
+		Def!(HuangPeters.set_release_point_advection, void function(bool), Docstring!q{
+			Convect the trailed vortices of the rotor by where they left the blade, with the
+			velocity at their undeformed positions, and scale the loads of the model to the
+			thrust of the rotor. Off by default. Set it before the first step.
+
+			:param enabled: Whether to convect the wake by its release points.
+		}),
+		Def!(HuangPeters.get_release_point_advection, bool function(), Docstring!q{
+			:return: Whether the trailed vortices are convected by where they left the blade.
 		}),
 		Def!(HuangPeters.in_plane_inflow_at, double[] function(double, double, double), Docstring!q{
 			The in-plane components of the induced velocity at one point.

@@ -34,6 +34,9 @@ extern (C++) struct FilamentChunk {
 	Chunk v_z;
 	Chunk volume;
 	Chunk d_volume;
+	Chunk release_x; // Where the point left the blade, in the frame of the rotor's inflow model, over the radius.
+	Chunk release_y;
+	Chunk release_peak; // Radius of the blade's circulation peak then, over the radius.
 }
 
 extern (C++) struct VortexFilamentT(ArrayContainer AC) {
@@ -1518,6 +1521,24 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 				}
 			}
 
+			// Record where this step's points left the blade, for inflow models
+			// that convect the wake by it (see InflowT.trailed_velocity_at).
+			immutable double peak_r = r_elements[release.peak.index];
+			void record_release(FC)(auto ref FC chunk) {
+				auto position = Vector!(4, Chunk)(1);
+				position[0][] = chunk.x[0];
+				position[1][] = chunk.y[0];
+				position[2][] = chunk.z[0];
+				immutable local = rotor.inflow_model.frame.inverse_global_matrix * position;
+				chunk.release_x[0] = local[0][0]/ac.rotors[rotor_idx].radius;
+				chunk.release_y[0] = local[1][0]/ac.rotors[rotor_idx].radius;
+				chunk.release_peak[0] = peak_r;
+			}
+			record_release(current_tip_filament.chunks[0]);
+			foreach(t_idx; 0..num_inboard) {
+				record_release(wake_history.history[0].rotor_wakes[rotor_idx].inboard_trailers[blade_idx].trailing_filaments[t_idx].chunks[0]);
+			}
+
 			// Convect the trailed filaments one step, the tip vortex first: the
 			// previous step's points move with the freestream and the inflow,
 			// age by one point and grow their cores.
@@ -1547,7 +1568,16 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 
 							auto xyz_tpp = interacting_rotor.inflow_model.frame.inverse_global_matrix * xyz_chunk; //back corrected!!
 
-							immutable local_inflow = interacting_rotor.inflow_model.induced_velocity_at(xyz_tpp);
+							Vector!(4, Chunk) local_inflow;
+							if(i_rotor_idx == rotor_idx) {
+								TrailedPoints points = { x: chunk.release_x, y: chunk.release_y, peak: chunk.release_peak, tip_vortex: trailer_idx == 0 };
+								foreach(p_idx; 0..chunk_size) {
+									points.age[p_idx] = (c_idx*chunk_size + p_idx)*dt*omega;
+								}
+								local_inflow = interacting_rotor.inflow_model.trailed_velocity_at(xyz_tpp, points);
+							} else {
+								local_inflow = interacting_rotor.inflow_model.induced_velocity_at(xyz_tpp);
+							}
 
 							global_infow += interacting_rotor.inflow_model.frame.global_matrix * local_inflow; //back corrected!!
 						}
@@ -1595,6 +1625,9 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 					(*current_chunks)[c_idx].v_z[1..$] = v_z[0..$-1];
 					(*current_chunks)[c_idx].x_e[1..$] = chunk.x_e[0..$-1];
 					(*current_chunks)[c_idx].gamma[1..$] = chunk.gamma[0..$-1];
+					(*current_chunks)[c_idx].release_x[1..$] = chunk.release_x[0..$-1];
+					(*current_chunks)[c_idx].release_y[1..$] = chunk.release_y[0..$-1];
+					(*current_chunks)[c_idx].release_peak[1..$] = chunk.release_peak[0..$-1];
 
 					(*current_chunks)[c_idx].dx[0..$-1] = (*current_chunks)[c_idx].x[0..$-1] - (*current_chunks)[c_idx].x[1..$];
 					(*current_chunks)[c_idx].dy[0..$-1] = (*current_chunks)[c_idx].y[0..$-1] - (*current_chunks)[c_idx].y[1..$];
@@ -1638,6 +1671,9 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 						(*current_chunks)[c_idx + 1].v_z[0] = v_z[$-1];
 						(*current_chunks)[c_idx + 1].x_e[0] = chunk.x_e[$-1];
 						(*current_chunks)[c_idx + 1].gamma[0] = chunk.gamma[$-1];
+						(*current_chunks)[c_idx + 1].release_x[0] = chunk.release_x[$-1];
+						(*current_chunks)[c_idx + 1].release_y[0] = chunk.release_y[$-1];
+						(*current_chunks)[c_idx + 1].release_peak[0] = chunk.release_peak[$-1];
 						(*current_chunks)[c_idx + 1].l_0[0] = l[$-1];
 						(*current_chunks)[c_idx + 1].r_0[0] = chunk.r_0[$-1];
 						(*current_chunks)[c_idx + 1].phi[0] = tmp_phi[$-1];

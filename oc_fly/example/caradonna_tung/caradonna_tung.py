@@ -4,18 +4,20 @@
 Each case holds the measured collective, rotor speed and tip Mach number;
 nothing is trimmed. The wake is convected with the axial and the in-plane
 Huang-Peters induced velocity (inflow_in_plane), so it contracts;
---no-contraction leaves the in-plane part out. `compare` puts the thrust,
+--no-contraction leaves the in-plane part out, and --release-point convects
+the vortices by where they left the blades (inflow_release_point) with the
+in-plane part on. `compare` puts the thrust,
 the section lift at the five pressure stations and the tip-vortex geometry
 next to the measurements. The test did not measure torque.
 
     caradonna_tung.py list
-    caradonna_tung.py run OUT [CASE ...] [--no-contraction] [--revs 40] [--jobs 1] [--dry-run]
+    caradonna_tung.py run OUT [CASE ...] [--no-contraction | --release-point] [--revs 40] [--jobs 1] [--dry-run]
     caradonna_tung.py compare OUT [--plots DIR]
 
 Cases are named by collective and rpm, as in `list`; `subset` (the default)
-is 5, 8 and 12 deg at M_tip 0.44 and 0.79, `all` every case. Runs with and
-without contraction go to separate directories under OUT, and `compare`
-shows both.
+is 5, 8 and 12 deg at M_tip 0.44 and 0.79, `all` every case. The three kinds
+of run go to separate directories under OUT, and `compare` shows those it
+finds.
 
 Run with the OpenCOPTER python module importable (PYTHONPATH at the
 repository root, as for oc_fly).
@@ -37,7 +39,7 @@ ORDER = (6, 4)                      # Huang-Peters inflow; oc_fly's (2, 1) for t
 D_PSI = 1.0                         # deg; also the spacing of the wake ages
 STATIONS = (0.50, 0.68, 0.80, 0.89, 0.96)
 SUBSET = ('c05_1250', 'c08_1250', 'c12_1250', 'c05_2268', 'c08_2250', 'c12_2280')
-VARIANTS = ('contraction', 'no_contraction')
+VARIANTS = ('contraction', 'no_contraction', 'release_point')
 
 
 def read_csv(name):
@@ -58,7 +60,7 @@ def load_cases():
     return cases
 
 
-def params(tag, case, contraction, revs, order):
+def params(tag, case, variant, revs, order):
     return {
         "computational_parameters": {
             "d_psi": D_PSI, "spanwise_elements": 48, "shed_history_angle": [45],
@@ -76,7 +78,8 @@ def params(tag, case, contraction, revs, order):
                 {"frame": "flap hinge", "blade_element_func": "flapping",
                  "cos": [-math.radians(PRECONE), 0.0], "sin": [0.0]},
             ],
-            "inflow_model": "huang_peters", "inflow_in_plane": contraction,
+            "inflow_model": "huang_peters", "inflow_in_plane": variant != 'no_contraction',
+            "inflow_release_point": variant == 'release_point',
             "inflow_order": list(order), "run_for": revs,
             # Relative to the geometry file. oc_fly needs both, though nothing here uses them.
             "observer_file": "../observer_points.json",
@@ -95,7 +98,7 @@ def run_case(out, variant, tag, case, revs, order, dry_run):
     os.makedirs(d, exist_ok=True)
     pf = os.path.join(d, 'params.json')
     with open(pf, 'w') as f:
-        json.dump(params(tag, case, variant == 'contraction', revs, order), f, indent=1)
+        json.dump(params(tag, case, variant, revs, order), f, indent=1)
     cmd = [sys.executable, OC_FLY, '--aero', '-input_geom', os.path.join(HERE, 'caradonna_tung.json5'), '-input_param', pf]
     if dry_run:
         return f'{variant}/{tag}: wrote {pf}; would run {" ".join(cmd)}'
@@ -199,7 +202,7 @@ def compare(out, plots):
         matplotlib.use('Agg')
         import matplotlib.pyplot as plt
         os.makedirs(plots, exist_ok=True)
-        colour = dict(contraction='C3', no_contraction='C0')
+        colour = dict(contraction='C3', no_contraction='C0', release_point='C2')
         for tag, pred in done:
             c, m = cases[tag], measured_wake(cases[tag]['collective'])
             fig, axs = plt.subplots(1, 3, figsize=(14, 4.2))
@@ -236,7 +239,11 @@ def main():
     p = sub.add_parser('run')
     p.add_argument('out')
     p.add_argument('cases', nargs='*', default=['subset'])
-    p.add_argument('--no-contraction', action='store_true', help='convect the wake with the axial induced velocity only')
+    kind = p.add_mutually_exclusive_group()
+    kind.add_argument('--no-contraction', dest='variant', action='store_const', const='no_contraction', default='contraction',
+                      help='convect the wake with the axial induced velocity only')
+    kind.add_argument('--release-point', dest='variant', action='store_const', const='release_point',
+                      help='convect the vortices by where they left the blades')
     p.add_argument('--revs', type=int, default=40)
     p.add_argument('--order', type=int, nargs=2, default=ORDER, metavar=('MO', 'ME'), help='Huang-Peters inflow order (default 6 4)')
     p.add_argument('--jobs', type=int, default=1)
@@ -258,7 +265,7 @@ def main():
         unknown = [t for t in tags if t not in cases]
         if unknown:
             ap.error(f'unknown cases {unknown}; see `list`')
-        out, variant = os.path.abspath(a.out), VARIANTS[a.no_contraction]
+        out, variant = os.path.abspath(a.out), a.variant
         failed = False
         with ThreadPoolExecutor(a.jobs) as ex:
             for line in ex.map(lambda t: run_case(out, variant, t, cases[t], a.revs, a.order, a.dry_run), tags):

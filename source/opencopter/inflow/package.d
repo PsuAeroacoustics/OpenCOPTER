@@ -24,6 +24,15 @@ enum Direction {
 
 alias Inflow = InflowT!(ArrayContainer.none);
 
+/// Where points of a trailed vortex left the blade, for
+/// InflowT.trailed_velocity_at.
+struct TrailedPoints {
+	Chunk x; /// Release position in the inflow frame, over the rotor radius.
+	Chunk y; /// ditto
+	Chunk peak; /// Radius of the blade's circulation peak at release, over the rotor radius.
+	Chunk age; /// Rotor rotation since release, radians.
+	bool tip_vortex; /// The tip vortex, rather than an inboard trailer.
+}
 
 class InflowT(ArrayContainer AC = ArrayContainer.none) {
 	void update(AircraftStateT!AC ac_state, WakeT!AC wake, double dt) { assert(0); };
@@ -41,6 +50,13 @@ class InflowT(ArrayContainer AC = ArrayContainer.none) {
 		auto v = Vector!(4, Chunk)(0);
 		v[2][] = inflow_at(xyz)[];
 		return v;
+	}
+
+	/// The induced velocity that convects points of the rotor's own trailed
+	/// vortices, now at xyz. A model may use where they left the blade; by
+	/// default it is the field at xyz.
+	Vector!(4, Chunk) trailed_velocity_at(immutable Vector!(4, Chunk) xyz, ref const TrailedPoints points) {
+		return induced_velocity_at(xyz);
 	}
 }
 

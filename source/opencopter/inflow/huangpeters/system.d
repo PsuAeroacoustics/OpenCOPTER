@@ -530,6 +530,31 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 	/// set.
 	bool in_plane_velocities = false;
 
+	/// Convect the rotor's own trailed vortices by where they left the blade
+	/// (see trailed_velocity_at), with the loads of the states scaled to the
+	/// rotor's thrust (see load_scale).
+	bool release_point_advection = false;
+
+	/// The scale of the blade loads in the pressure coefficients. The disk
+	/// carries a pressure jump of twice the odd pressure field, so a
+	/// coefficient is half that of the jump: 1/4 of the integral of dC_T times
+	/// the shape function for m = 0 and 1/2 for m > 0. Without
+	/// release_point_advection it is 2/pi of that, as it has always been, and
+	/// the induced velocities are that much too small for the thrust;
+	/// mean_inflow_scale nearly makes up for it in the mean inflow alone.
+	package double load_scale(long m) const {
+		if(release_point_advection) {
+			return m == 0 ? 0.25 : 0.5;
+		}
+		return m == 0 ? 1.0/(2.0*PI) : 1.0/PI;
+	}
+
+	/// The mean inflow over the first term of L^-1 M alpha: 2/sqrt(3), for
+	/// C_T/(2 V_T) in steady flow (Peters and He, 1989).
+	package double mean_inflow_scale() const {
+		return release_point_advection ? 2.0/sqrt(3.0) : sqrt(3.0);
+	}
+
 	/// Whether the contraction mapping is applied: it is ignored while the
 	/// in-plane components convect the wake.
 	private bool mapping_active() const {
@@ -1429,6 +1454,7 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 			size_t sin_idx = 0;
 			auto _idx = iterate_odds!(
 				(m, n, idx) {
+					immutable double scale = load_scale(m);
 					foreach(c_idx, ref chunk; rotor.blades[b_idx].chunks) {
 						Chunk atan_num = -omega_sgn*chunk.xi[];
 						immutable Chunk psi_r = atan2(atan_num, chunk.r);
@@ -1437,12 +1463,12 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 						Chunk cos_mpsi;
 						Chunk sin_mpsi;
 						if(m == 0) {
-							cos_mpsi[] = 1.0/(2.0*PI);
+							cos_mpsi[] = scale;
 							sin_mpsi[] = 0;
 						} else {
 							immutable Chunk[2] sin_cos = sincos(mpsi)[];
-							cos_mpsi[] = 1.0/(PI)*sin_cos[1][];
-							sin_mpsi[] = 1.0/(PI)*sin_cos[0][];
+							cos_mpsi[] = scale*sin_cos[1][];
+							sin_mpsi[] = scale*sin_cos[0][];
 						}
 
 						// Chunk nu = 1.0 - chunk.r[]*chunk.r[];
@@ -1478,6 +1504,7 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 
 			iterate_evens!(
 				(m, n, idx) {
+					immutable double scale = load_scale(m);
 					foreach(c_idx, ref chunk; rotor.blades[b_idx].chunks) {
 						Chunk atan_num = -omega_sgn*chunk.xi[];
 						immutable Chunk psi_r = atan2(atan_num, chunk.r);
@@ -1486,12 +1513,12 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 						Chunk cos_mpsi;
 						Chunk sin_mpsi;
 						if(m == 0) {
-							cos_mpsi[] = 1.0/(2.0*PI);
+							cos_mpsi[] = scale;
 							sin_mpsi[] = 0;
 						} else {
 							immutable Chunk[2] sin_cos = sincos(mpsi)[];
-							cos_mpsi[] = 1.0/(PI)*sin_cos[1][];
-							sin_mpsi[] = 1.0/(PI)*sin_cos[0][];
+							cos_mpsi[] = scale*sin_cos[1][];
+							sin_mpsi[] = scale*sin_cos[0][];
 						}
 						
 						// Chunk nu = 1.0 - chunk.r[]*chunk.r[];
@@ -1655,7 +1682,7 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 
 		immutable alpha_0_1 = LM_c_scratch.sum;
 
-		average_inflow = sqrt(3.0)*alpha_0_1;
+		average_inflow = mean_inflow_scale*alpha_0_1;
 
 		march_adjoint(h);
 
@@ -1847,6 +1874,94 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 		}
 		return v;
 	}
+
+	/// With release_point_advection, the velocity of the model at each point's
+	/// undeformed position: carried from its release along the axis of the
+	/// model's skewed wake, as far down as the mean flow takes it in the time
+	/// since. That is the position linear theory evaluates its field at, and
+	/// it keeps every point on the streamtube it left the disk in, however
+	/// the real wake contracts.
+	///
+	/// A tip vortex lies on the edge of the wake, where the axial velocity
+	/// jumps. The series is good inside the wake and poor outside it (30-50%
+	/// out at a skew of 85 deg), so the vortex takes the velocity inside, at
+	/// the radius of the circulation peak, less edge_fraction of it. An
+	/// inboard trailer takes the velocity at its own radius.
+	///
+	/// With in_plane_velocities, the in-plane components at xyz are scaled
+	/// with the axial one, which keeps the direction of the streamline.
+	override Vector!(4, Chunk) trailed_velocity_at(immutable Vector!(4, Chunk) xyz, ref const TrailedPoints points) {
+		if(!release_point_advection) {
+			return induced_velocity_at(xyz);
+		}
+
+		// Depth below the disk, like model_coordinates, whichever way the
+		// wake leaves it.
+		immutable double through_flow = abs(average_inflow + axial_advance_ratio);
+		bool[chunk_size] released;
+		bool all_released = true;
+		Chunk x_0 = 0, y_0 = 0, z_0 = min_release_depth;
+		Chunk kept = 1.0;
+		foreach(idx; 0..chunk_size) {
+			immutable double r = sqrt(points.x[idx]*points.x[idx] + points.y[idx]*points.y[idx]);
+			// False for points that never left the blade (NaN or zero).
+			released[idx] = r > 1.0e-2 && r < 2.0 && through_flow > min_convection_speed*0.1;
+			if(!released[idx]) {
+				all_released = false;
+				continue;
+			}
+			double inside = 1.0;
+			if(points.tip_vortex) {
+				inside = fmin(points.peak[idx], r)/r;
+				kept[idx] = 1.0 - edge_fraction(points.x[idx]/r);
+			}
+			z_0[idx] = fmax(min_release_depth, through_flow*points.age[idx]);
+			x_0[idx] = points.x[idx]*inside - z_0[idx]*tan_chi;
+			y_0[idx] = points.y[idx]*inside;
+		}
+
+		immutable double tip_speed = abs(omega*rotor.radius);
+		immutable Chunk x = x_0[], y = y_0[], z = z_0[];
+		Chunk axial = inflow_at_impl(this, x, y, z)[]*tip_speed;
+		axial[] *= kept[];
+
+		if(all_released && !in_plane_velocities) {
+			auto v = Vector!(4, Chunk)(0);
+			v[2][] = axial[];
+			return v;
+		}
+
+		auto v = induced_velocity_at(xyz);
+		foreach(idx; 0..chunk_size) {
+			if(!released[idx]) continue;
+			immutable double ratio = v[2][idx] > 1.0e-3*tip_speed ? fmin(1.5, fmax(0.0, axial[idx]/v[2][idx])) : 1.0;
+			v[0][idx] *= ratio;
+			v[1][idx] *= ratio;
+			v[2][idx] = axial[idx];
+		}
+		return v;
+	}
+
+	/// How much of the axial velocity inside the wake a tip vortex on its edge
+	/// is without, released where the cosine of the azimuth is cos_psi (1 and
+	/// -1 at the front and back of the disk).
+	///
+	/// The vorticity of the edge runs around the wake, so the velocity jumps
+	/// by its strength along the wake's surface. The axial part of that is all
+	/// of it at the sides, and cos(chi) of it at the front and back, where the
+	/// surface of a skewed wake lies flat:
+	/// cos(chi)/sqrt(cos^2(chi) + cos^2(psi) sin^2(chi)).
+	/// cos(chi) is kept above edge_width, for the finite width of the rolled-up
+	/// edge. A vortex in the sheet moves at the mean of the two sides, so in
+	/// hover, with still air outside, it is without half the velocity. Outside
+	/// the sides of a flat wake the flow goes up about as fast as it comes down
+	/// inside, so there it is without all of it.
+	package double edge_fraction(double cos_psi) const {
+		immutable double c = fmax(cos_chi, edge_width);
+		return (0.5 + 0.5*sin_chi)*c/sqrt(c*c + cos_psi*cos_psi*(1.0 - c*c));
+	}
+	private enum double edge_width = 0.2; /// ditto
+	private enum double min_release_depth = 1.0e-4; /// Just below the disk.
 
 	/// The x and y components of the induced velocity at xyz, both in the
 	/// inflow frame; inflow_at gives the z component. They are the gradient of
@@ -2045,6 +2160,116 @@ unittest {
 		}
 	}
 	assert(nonzero > 0);
+}
+
+unittest {
+	// With release_point_advection, blade loads give the mean inflow and the
+	// far wake that momentum theory asks of their thrust, whatever the radial
+	// distribution and the harmonics of the blades. The loads of the states
+	// are 2/pi of that without it.
+	import opencopter.aircraft : BladeLoadFrame;
+	static struct TestChunk { Chunk dC_T; }
+	static struct TestBlade { BladeLoadFrame* load_frame; TestChunk[] chunks; double azimuth; }
+	static struct TestRotor { double advance_ratio = 0; TestBlade[] blade_states; }
+
+	immutable double mu_z = 0.04;
+	double[2] far;
+	foreach(on; 0..2) {
+		auto hp = test_huang_peters(6, 4);
+		hp.omega = 109.12;
+		hp.release_point_advection = on == 1;
+		TestRotor loads;
+		double C_T = 0;
+		foreach(b_idx; 0..4) {
+			TestBlade blade = { load_frame: new BladeLoadFrame, azimuth: 0.3 + 0.5*PI*b_idx };
+			auto dC_T = new Chunk[hp.rotor.blades[b_idx].chunks.length];
+			foreach(c_idx, ref chunk; hp.rotor.blades[b_idx].chunks) {
+				TestChunk test_chunk;
+				foreach(k; 0..chunk_size) {
+					immutable double r = chunk.r[k];
+					test_chunk.dC_T[k] = 0.01*r*r*sqrt(1.0 - r*r);
+				}
+				dC_T[c_idx] = test_chunk.dC_T;
+				blade.chunks ~= test_chunk;
+			}
+			C_T += integrate_trapaziodal(dC_T, hp.rotor.blades[b_idx]);
+			loads.blade_states ~= blade;
+		}
+		hp.compute_loading(loads);
+		if(on == 1) assert(isClose(abs(hp.tau_c[0]), 0.25*sqrt(3.0)*C_T, 1.0e-9));
+		hp.tau_c[] *= sgn(hp.tau_c[0]);
+
+		// The steady mean inflow lambda, from lambda (mu_z + lambda) = C_T/2.
+		immutable double lambda = 0.5*(-mu_z + sqrt(mu_z*mu_z + 2.0*C_T));
+		hold_steady_solution(hp, 0.0, mu_z, lambda);
+		immutable double V_T = mu_z + lambda;
+		immutable double mean_inflow = hp.mean_inflow_scale*iota(hp.total_states).map!(k => hp.LM_c_scratch[k]*hp.alpha[k]).sum;
+		assert(isClose(mean_inflow, C_T/(2.0*V_T), on == 1 ? 1.0e-6 : 0.06));
+
+		// Mean axial velocity over the wake far below the disk.
+		immutable Chunk z = 6.0;
+		double sum = 0;
+		foreach(i; 0..16) {
+			foreach(j; 0..20) {
+				immutable double r = (j + 0.5)/20.0;
+				immutable Chunk x = r*cos(2.0*PI*i/16.0), y = r*sin(2.0*PI*i/16.0);
+				sum += 2.0*r/(16.0*20.0)*inflow_at_impl(hp, x, y, z)[0];
+			}
+		}
+		far[on] = sum/(C_T/V_T);
+	}
+	assert(isClose(far[1], 1.0, 0.03));
+	assert(isClose(far[0], 2.0/PI, 0.03));
+}
+
+unittest {
+	// Trailed vortices with release_point_advection: an inboard trailer takes
+	// the field at its undeformed position, wherever it really is; a tip
+	// vortex half the velocity inside the wake in hover, and in edgewise
+	// flight nearly all of it over the middle of the wake and almost none at
+	// the sides; points that never left the blade the field where they are.
+	auto hp = test_huang_peters();
+	in_plane_test_state(hp, 0.0, 0.0, 0.05, 0);
+	hp.axial_advance_ratio = 0;
+	immutable double tip_speed = hp.omega*hp.rotor.radius;
+	TrailedPoints points;
+	points.x[] = 0.3;
+	points.y[] = 0.4;
+	points.peak[] = 0.8;
+	points.age[] = 4.0;
+	auto at = Vector!(4, Chunk)(1);
+	at[0][] = 0.9*hp.rotor.radius;
+	at[1][] = 0.1*hp.rotor.radius;
+	at[2][] = 0.7*hp.rotor.radius;
+	immutable Vector!(4, Chunk) now = at;
+
+	double field(double x, double y, double z) {
+		immutable Chunk cx = x, cy = y, cz = z;
+		return inflow_at_impl(hp, cx, cy, cz)[0]*tip_speed;
+	}
+
+	assert(hp.trailed_velocity_at(now, points)[2][0] == hp.induced_velocity_at(now)[2][0]);
+	hp.release_point_advection = true;
+	assert(isClose(hp.trailed_velocity_at(now, points)[2][0], field(0.3, 0.4, 0.2), 1.0e-12));
+
+	points.tip_vortex = true;
+	points.x[] = 0.6*0.95;
+	points.y[] = 0.8*0.95;
+	assert(isClose(hp.trailed_velocity_at(now, points)[2][0], 0.5*field(0.6*0.8, 0.8*0.8, 0.2), 1.0e-12));
+
+	points.x[0] = double.nan;
+	points.x[1] = 0;
+	points.y[1] = 0;
+	immutable v = hp.trailed_velocity_at(now, points);
+	assert(v[2][0] == hp.induced_velocity_at(now)[2][0] && v[2][1] == v[2][0]);
+	assert(isClose(v[2][2], 0.5*field(0.6*0.8, 0.8*0.8, 0.2), 1.0e-12));
+
+	in_plane_test_state(hp, 0.15, 0.0, 0.004, 0);
+	assert(hp.edge_fraction(1.0) < 0.25 && hp.edge_fraction(0.0) > 0.99);
+	points.tip_vortex = false;
+	points.x[] = 0.3;
+	points.y[] = 0.4;
+	assert(isClose(hp.trailed_velocity_at(now, points)[2][3], field(0.3 - 4.0*0.15, 0.4, 4.0*0.004), 1.0e-9));
 }
 
 version(unittest) private void in_plane_test_state(HuangPetersInflow hp, double mu, double mu_z, double average_inflow, size_t load_idx) {

@@ -480,6 +480,7 @@ The ```flight_conditions``` field is an array of ```flight_condition``` objects 
 | ```elastic_twist``` | Optional. A prescribed elastic twist for the blades of one or more rotors, added to each section's geometric twist (the solver's structural state is not changed; this is an input, not a structural model). A list of objects ```{"rotor": "<rotor frame name>", "cos": [&theta;<sub>e0</sub>, &theta;<sub>e1c</sub>, ...], "sin": [&theta;<sub>e1s</sub>, ...]}```, in radians at the tip: &theta;<sub>e</sub>(r, &psi;) = (r/R)(&theta;<sub>e0</sub> + &theta;<sub>e1c</sub> cos &psi; + &theta;<sub>e1s</sub> sin &psi; + ...), with &psi; the standard azimuth (0 downstream), positive nose up |
 | ```inflow_order``` | Optional. The order of the ```huang_peters``` inflow as ```[Mo, Me]```, the highest harmonics of its odd (pressure) and even (mass source) terms, each from 1 to 8; or an array with one pair per rotor. The default is ```[4, 2]```, or ```[2, 1]``` for a two-bladed rotor. See [Inflow Order](#inflow-order) |
 | ```inflow_in_plane``` | Optional, default ```false```. One value, or an array with one per rotor. When ```true``` the wake is convected with the in-plane (radial and azimuthal) components of the ```huang_peters``` induced velocity as well as the axial one. See [In-Plane Inflow](#in-plane-inflow) |
+| ```inflow_release_point``` | Optional, default ```false```. One value, or an array with one per rotor. When ```true``` each rotor's ```huang_peters``` inflow convects its trailed vortices by where they left the blade, and is scaled to the rotor's thrust. See [Release-Point Advection](#release-point-advection) |
 
 If multiple ```flight_condition```s are specified, oc_fly will simulate each one.
 
@@ -509,6 +510,17 @@ It is meant for hover and low speed, where the wake is convected by the inflow m
 The wake contracts to the right radius, but more slowly than measured wakes do over the first revolution, and it still descends too slowly. The run took 19% longer. The contraction mapping failed on this case after nine revolutions (a non-finite circulation).
 
 In forward flight the in-plane components are not validated and are off in the examples. Against the exact linear solution for single pressure terms, they are within 1&ndash;25% on the disk and above it, but 15&ndash;120% out in the wake downstream of the disk and below it outside the wake, where the axial component is also poor.
+
+### Release-Point Advection
+
+By default a wake point moves with the Huang&ndash;Peters velocity at the place it has reached. The model's wake is a straight, skewed tube, so where the real wake contracts or distorts, its points drift off the part of the tube they belong to: the tip vortices of a hovering rotor move into the jet and descend at nearly its full speed, though a vortex on the edge of a jet moves at about half of it. `inflow_release_point` changes two things, for the rotor's own trailed vortices:
+
+- **Where the field is read.** Each point keeps the position it left the blade at. It moves with the velocity at its undeformed position: that release position, carried along the axis of the model's wake for the time since. This is where linear theory evaluates its field, and it keeps every point on its own streamtube without fitting a tube to the wake. An inboard trailer takes the velocity there. A tip vortex lies on the edge of the wake, where the axial velocity jumps, and takes the velocity just inside, at the radius of the circulation peak, less a fraction of it: half in hover, and in a flat wake all of it at the sides and little at the front and back, where the wake's surface lies flat and the velocity does not jump. The fraction follows from the skew and the release azimuth, with two choices of ours: a width of 0.2 for the edge, and no net descent at the sides of a flat wake. With `inflow_in_plane`, the in-plane velocity is scaled with the axial one.
+- **How strong the field is.** The blade loads enter the model with the factors 1/4 (steady) and 1/2 (harmonics) its pressure jump calls for, and the mean inflow is 2/&radic;3 times the first pressure term (Peters and He, 1989). The default uses 1/(2&pi;), 1/&pi; and &radic;3. Those give nearly the right mean inflow but a velocity field 2/&pi; of what the thrust needs; the unit tests check both against momentum theory. Other rotors, whose blades and wakes feel the field directly, feel the stronger one too.
+
+The two go together: the stronger field alone makes the wakes of both test rotors worse.
+
+On the Caradonna&ndash;Tung rotor it takes the excess thrust from 23&ndash;79% to 13&ndash;52% (see [below](#caradonnatung-rotor-in-hover)). On HART-II the result is mixed. The BVI airloads keep about their measured size (10&ndash;50/rev, predicted/measured RMS 1.15 / 0.93 / 1.08 for BL / MN / MV) but follow the measured waveform less well, and the tip vortices are 0.048&ndash;0.062 R RMS from the measured heights, against 0.039&ndash;0.056 R by default. Noise and multi-rotor cases have not been compared. It is off by default for those reasons.
 
 ### HART-II Airloads and Noise
 
@@ -545,10 +557,11 @@ The sweep was run before the circulation-peak, flapping-velocity and solver corr
 ```
 	python3 oc_fly/example/caradonna_tung/caradonna_tung.py run runs/ct
 	python3 oc_fly/example/caradonna_tung/caradonna_tung.py run runs/ct --no-contraction
+	python3 oc_fly/example/caradonna_tung/caradonna_tung.py run runs/ct --release-point
 	python3 oc_fly/example/caradonna_tung/caradonna_tung.py compare runs/ct --plots cmp
 ```
 
-The wake contracts through `inflow_in_plane` (see [In-Plane Inflow](#in-plane-inflow)); `--no-contraction` turns it off, and `compare` shows both. The default cases are 5&deg;, 8&deg; and 12&deg; at tip Mach numbers of about 0.44 and 0.79; `list` names the rest, and `--dry-run` writes the input files only. The inflow order is (6,4) (`--order`; see [Inflow Order](#inflow-order)).
+The wake contracts through `inflow_in_plane` (see [In-Plane Inflow](#in-plane-inflow)); `--no-contraction` turns it off, `--release-point` adds `inflow_release_point` (see [Release-Point Advection](#release-point-advection)), and `compare` shows those it finds. The default cases are 5&deg;, 8&deg; and 12&deg; at tip Mach numbers of about 0.44 and 0.79; `list` names the rest, and `--dry-run` writes the input files only. The inflow order is (6,4) (`--order`; see [Inflow Order](#inflow-order)).
 
 The report prints most of its section lift rows in a different order from their column headings (0.96 R comes third). `section_lift.csv` has them at their true stations; its header gives the evidence and the digits that are unclear in the scan. The root cutout is not given, and 0.2 R is scaled from a sketch.
 
@@ -563,7 +576,20 @@ Results, as C<sub>T</sub> and the tip vortex's r/R and descent z/R at wake ages 
 | 8&deg; | 0.794 | 0.00462 | 0.00656 | 0.00461 | 0.903 / 0.874 | 0.897 / 0.847 | 0.087 / 0.273 | 0.110 / 0.322 |
 | 12&deg; | 0.794 | 0.00792 | 0.01064 | 0.00773 | 0.877 / 0.848 | 0.875 / 0.812 | 0.112 / 0.393 | 0.155 / 0.437 |
 
-The first revolution of the wake is close to the measured one, but the thrust is too high in every case, by 23% at 12&deg; and Mach 0.43 up to 79% at 5&deg; and Mach 0.79. The excess is inboard: at 8&deg; and Mach 0.44 the section lift is 0.37 at 0.50 R, against 0.23 measured, and 0.26 at 0.96 R, against 0.27. The cause is not known; the wake older than one revolution contributes part of it. Without contraction C<sub>T</sub> is closer (&minus;11% to +25%), but for the wrong reason: the vortices stay at 0.98 R, and the figure of merit is 0.35&ndash;0.48.
+The first revolution of the wake is close to the measured one, but the thrust is too high in every case, by 23% at 12&deg; and Mach 0.43 up to 79% at 5&deg; and Mach 0.79. The excess is inboard: at 8&deg; and Mach 0.44 the section lift is 0.37 at 0.50 R, against 0.23 measured, and 0.26 at 0.96 R, against 0.27. Most of it comes from the wake older than one revolution, where the tip vortices descend at nearly the speed of the jet inside them and the inboard wake does not outrun them as it should: prescribing the measured tip path and Landgrebe's rates for the inboard sheet removes three quarters of the excess at 8&deg;. Without contraction C<sub>T</sub> is closer (&minus;11% to +25%), but for the wrong reason: the vortices stay at 0.98 R, and the figure of merit is 0.35&ndash;0.48.
+
+With `--release-point` the same cases give:
+
+| Case | M<sub>tip</sub> | C<sub>T</sub>, measured | C<sub>T</sub>, oc_fly | r/R, measured | r/R, oc_fly | z/R, measured | z/R, oc_fly |
+|---|---|---|---|---|---|---|---|
+| 5&deg; | 0.433 | 0.00213 | 0.00277 | 0.917 / 0.877 | 0.916 / 0.885 | 0.050 / 0.195 | 0.088 / 0.181 |
+| 8&deg; | 0.439 | 0.00459 | 0.00526 | 0.903 / 0.874 | 0.893 / 0.858 | 0.087 / 0.273 | 0.129 / 0.259 |
+| 12&deg; | 0.433 | 0.00796 | 0.00902 | 0.877 / 0.848 | 0.873 / 0.834 | 0.112 / 0.393 | 0.179 / 0.352 |
+| 5&deg; | 0.794 | 0.00200 | 0.00303 | 0.917 / 0.877 | 0.913 / 0.883 | 0.050 / 0.195 | 0.095 / 0.194 |
+| 8&deg; | 0.794 | 0.00462 | 0.00576 | 0.903 / 0.874 | 0.891 / 0.856 | 0.087 / 0.273 | 0.139 / 0.278 |
+| 12&deg; | 0.794 | 0.00792 | 0.00974 | 0.877 / 0.848 | 0.872 / 0.834 | 0.112 / 0.393 | 0.190 / 0.371 |
+
+The thrust is 13&ndash;52% high. The vortices are 0.04&ndash;0.08 R too low when the next blade passes, at 180&deg;, and within 0.04 R at 360&deg;.
 
 ### H-34 at High Advance Ratio
 

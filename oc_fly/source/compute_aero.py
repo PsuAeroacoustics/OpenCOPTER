@@ -945,6 +945,16 @@ def compute_aero(log_file, args, output_base, do_compute, case, result_queue):
 			rotor_inflow.set_in_plane_velocities(True)
 			log_file.write(f"Rotor {r_idx}: wake convected with the in-plane induced velocity\n")
 
+	# Convect each rotor's trailed vortices by where they left the blade, with
+	# the inflow scaled to the rotor's thrust. One value, or one per rotor.
+	release_point = flight_condition.get("inflow_release_point", False)
+	for r_idx, rotor_inflow in enumerate(rotorcraft_inflows):
+		if release_point[r_idx] if isinstance(release_point, list) else release_point:
+			if not isinstance(rotor_inflow, HuangPeters):
+				raise ValueError("inflow_release_point needs the huang_peters inflow model")
+			rotor_inflow.set_release_point_advection(True)
+			log_file.write(f"Rotor {r_idx}: trailed vortices convected by their release points\n")
+
 	wing_inflows = [WingInflow(rotorcraft_system.wings[w_idx], rotorcraft_input_state.wing_inputs[w_idx], wing_lift_surfaces[w_idx]) for w_idx in range(num_wings)]
 	#print(len(wing_inflows))
 	print("instantiated inflows")
