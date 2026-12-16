@@ -321,7 +321,7 @@ Limitations of the circulation models:
 - **Inboard-trailer binning.** The inboard trailers bin the sheet into equal radial widths. For a distribution with more than one extremum, opposite gradients in one bin cancel. In a test with a secondary peak 60% of the main one, one inboard trailer misplaced the sheet's first moment by 4% of R&Gamma;<sub>peak</sub> and gave an RMS induced-velocity error of 90% of the peak, against 0.2% and 3.5% with eight trailers. For a monotonic distribution the first moment is exact with any number of trailers.
 - **Tangential induction.** The section's tangential velocity includes the wing's induced velocity but not the wake's. On HART-II BL the wake's tangential induction is 1.1% of u<sub>T</sub> (RMS outboard of 0.5R, at most 5.9%); including it lowers the power by 0.4% and the 10&ndash;50/rev airloads amplitude by 4%.
 - **No true free wake.** Wake filaments are convected by the freestream and the dynamic-inflow velocity, not by their mutual induction, so wake roll-up and the vortex-pair interactions behind BVI are not modelled.
-- **Validation range.** The near-wake model has been compared with measurement only for the three HART-II descent cases (&mu; &asymp; 0.15), and the vortex-core radius was chosen on those cases. The model runs in hover, but hover has not been compared with measurement (the [Caradonna&ndash;Tung case](#caradonnatung-rotor-in-hover) is set up for it but not yet run). At high advance ratio it has been compared with the H-34 zero-flapping trims (see *H-34 at High Advance Ratio*): thrust and torque fall within the spread of three comprehensive codes, with the prescribed elastic twist the longitudinal cyclic is 0.8&deg; low and the H-force a third low.
+- **Validation range.** The near-wake model has been compared with measurement only for the three HART-II descent cases (&mu; &asymp; 0.15), and the vortex-core radius was chosen on those cases. In hover it has been compared with the [Caradonna&ndash;Tung rotor](#caradonnatung-rotor-in-hover): the tip vortices follow the measured path, but the thrust is 23&ndash;79% high. At high advance ratio it has been compared with the H-34 zero-flapping trims (see *H-34 at High Advance Ratio*): thrust and torque fall within the spread of three comprehensive codes, with the prescribed elastic twist the longitudinal cyclic is 0.8&deg; low and the H-force a third low.
 
 ## OC Fly
 OC Fly is a python front-end for OpenCOPTER. It takes input files in the form of JSON describing a vehicle configuration and flight conditions. OC Fly can be run in parallel using MPI, running one input case per provided core.
@@ -478,11 +478,21 @@ The ```flight_conditions``` field is an array of ```flight_condition``` objects 
 | ```V_inf``` | The reference free-stream velocity |
 | ```inflow_model``` | Optional. The far-field inflow model that convects the wake: ```huang_peters``` (the default) or ```null_inflow```. One value, or an array with one per rotor |
 | ```elastic_twist``` | Optional. A prescribed elastic twist for the blades of one or more rotors, added to each section's geometric twist (the solver's structural state is not changed; this is an input, not a structural model). A list of objects ```{"rotor": "<rotor frame name>", "cos": [&theta;<sub>e0</sub>, &theta;<sub>e1c</sub>, ...], "sin": [&theta;<sub>e1s</sub>, ...]}```, in radians at the tip: &theta;<sub>e</sub>(r, &psi;) = (r/R)(&theta;<sub>e0</sub> + &theta;<sub>e1c</sub> cos &psi; + &theta;<sub>e1s</sub> sin &psi; + ...), with &psi; the standard azimuth (0 downstream), positive nose up |
+| ```inflow_order``` | Optional. The order of the ```huang_peters``` inflow as ```[Mo, Me]```, the highest harmonics of its odd (pressure) and even (mass source) terms, each from 1 to 8; or an array with one pair per rotor. The default is ```[4, 2]```, or ```[2, 1]``` for a two-bladed rotor. See [Inflow Order](#inflow-order) |
 | ```inflow_in_plane``` | Optional, default ```false```. One value, or an array with one per rotor. When ```true``` the wake is convected with the in-plane (radial and azimuthal) components of the ```huang_peters``` induced velocity as well as the axial one. See [In-Plane Inflow](#in-plane-inflow) |
 
 If multiple ```flight_condition```s are specified, oc_fly will simulate each one.
 
 Setting `results: {blade_load_history: true}` adds every blade's spanwise loads over the output revolutions to `results.mat`: `blade_load_dC_T` and `blade_load_dC_Db` (rotor &times; blade &times; step &times; element; the normal force and the in-plane force, positive against the rotation, per unit r/R, normalised by &rho;&pi;R<sup>2</sup>(&Omega;R)<sup>2</sup>), `blade_load_azimuth` (rotor &times; blade &times; step, radians), `blade_load_r` (rotor &times; element), `blade_load_dC_R` (the spanwise force, outward, normalised as dC<sub>T</sub>; zero without [yawed flow](#yawed-flow)), `blade_load_totals` (rotor &times; blade &times; step &times; 5: each blade's C<sub>T</sub>, in-plane force against the rotation, spanwise force, and moments about the hub of the normal and in-plane forces, including the [root end](#root-end-drag), which the spanwise arrays leave out), and the section velocities `blade_load_u_t`, `blade_load_u_p` and `blade_load_u_r` (on &Omega;R, u<sub>p</sub> positive down through the disk, u<sub>r</sub> outward along the span) with the effective angle of attack the polar is read at, `blade_load_aoa_eff` (radians). From them a script can form hub loads the rotor state does not carry, such as the in-plane H and Y forces or the flap-hinge moments.
+
+### Inflow Order
+
+The Huang&ndash;Peters field convects the free wake, and its order sets how sharply it resolves the blades. Below the disk the field depends on the loads of the past: they reach a point a distance s down the wake after s/V, with V the model's mass flow parameter (twice the mean inflow in hover), and on the adjoint states, which are marched back in time from the present at every step (Huang, 2015, eq. 3.27; Fei, 2013, eq. 4.41). The unit tests check the field of unsteady loads above and below the disk against the linear momentum equation integrated along the streamlines.
+
+- **Hover.** `[6, 4]` or higher. With two blades `[2, 1]` does not resolve the tip vortex's slow descent before the next blade passes: on the Caradonna&ndash;Tung rotor at 8&deg; it is 0.167 R down at a wake age of 180&deg;, against 0.099 R with `[6, 4]` and 0.087 R measured.
+- **Forward flight.** Keep the default with two blades. At a wake skew near 90&deg; a few states resolve the field of loads at the blade passage frequency poorly, and the higher states kink the wake: on the AH-1/OLS rotor at &mu; = 0.164 a tip vortex departs from its smoothed path by up to 0.14 chords with `[2, 1]`, 1.7 with `[4, 2]` and 2.6 with `[6, 4]`.
+
+The wake is taken as straight and moving at the present V, so the delay does not include its acceleration below the disk, and fast manoeuvres are approximate.
 
 ### In-Plane Inflow
 
@@ -493,8 +503,8 @@ It is meant for hover and low speed, where the wake is convected by the inflow m
 | | Tip-vortex r/R at a wake age of 180&deg; / 360&deg; / 720&deg; | Descent z/R at 180&deg; / 360&deg; / 720&deg; | Power | Figure of merit |
 |---|---|---|---|---|
 | Landgrebe | 0.874 / 0.821 / 0.787 | 0.118 / 0.313 / 0.704 | | |
-| `inflow_in_plane` off | 0.978 / 0.978 / 0.978 | 0.045 / 0.143 / 0.383 | 69.0 kW | 0.50 |
-| `inflow_in_plane` on | 0.921 / 0.868 / 0.786 | 0.075 / 0.200 / 0.505 | 51.5 kW | 0.67 |
+| `inflow_in_plane` off | 0.978 / 0.978 / 0.978 | 0.047 / 0.153 / 0.392 | 70.2 kW | 0.50 |
+| `inflow_in_plane` on | 0.921 / 0.866 / 0.787 | 0.078 / 0.205 / 0.508 | 52.7 kW | 0.66 |
 
 The wake contracts to the right radius, but more slowly than measured wakes do over the first revolution, and it still descends too slowly. The run took 19% longer. The contraction mapping failed on this case after nine revolutions (a non-finite circulation).
 
@@ -538,11 +548,22 @@ The sweep was run before the circulation-peak, flapping-velocity and solver corr
 	python3 oc_fly/example/caradonna_tung/caradonna_tung.py compare runs/ct --plots cmp
 ```
 
-The wake contracts through `inflow_in_plane` (see [In-Plane Inflow](#in-plane-inflow)); `--no-contraction` turns it off, and `compare` shows both. The default cases are 5&deg;, 8&deg; and 12&deg; at tip Mach numbers of about 0.44 and 0.79; `list` names the rest, and `--dry-run` writes the input files only. Two-bladed rotors use the Huang&ndash;Peters order (2,1), with which the in-plane components have not been tested.
+The wake contracts through `inflow_in_plane` (see [In-Plane Inflow](#in-plane-inflow)); `--no-contraction` turns it off, and `compare` shows both. The default cases are 5&deg;, 8&deg; and 12&deg; at tip Mach numbers of about 0.44 and 0.79; `list` names the rest, and `--dry-run` writes the input files only. The inflow order is (6,4) (`--order`; see [Inflow Order](#inflow-order)).
 
 The report prints most of its section lift rows in a different order from their column headings (0.96 R comes third). `section_lift.csv` has them at their true stations; its header gives the evidence and the digits that are unclear in the scan. The root cutout is not given, and 0.2 R is scaled from a sketch.
 
-This case has not been run yet, so there are no results to report.
+Results, as C<sub>T</sub> and the tip vortex's r/R and descent z/R at wake ages of 180&deg; and 360&deg; (25 revolutions):
+
+| Case | M<sub>tip</sub> | C<sub>T</sub>, measured | C<sub>T</sub>, oc_fly | C<sub>T</sub>, no contraction | r/R, measured | r/R, oc_fly | z/R, measured | z/R, oc_fly |
+|---|---|---|---|---|---|---|---|---|
+| 5&deg; | 0.433 | 0.00213 | 0.00322 | 0.00232 | 0.917 / 0.877 | 0.924 / 0.880 | 0.050 / 0.195 | 0.067 / 0.198 |
+| 8&deg; | 0.439 | 0.00459 | 0.00594 | 0.00423 | 0.903 / 0.874 | 0.902 / 0.854 | 0.087 / 0.273 | 0.099 / 0.296 |
+| 12&deg; | 0.433 | 0.00796 | 0.00981 | 0.00710 | 0.877 / 0.848 | 0.879 / 0.821 | 0.112 / 0.393 | 0.143 / 0.413 |
+| 5&deg; | 0.794 | 0.00200 | 0.00357 | 0.00250 | 0.917 / 0.877 | 0.920 / 0.876 | 0.050 / 0.195 | 0.074 / 0.216 |
+| 8&deg; | 0.794 | 0.00462 | 0.00656 | 0.00461 | 0.903 / 0.874 | 0.897 / 0.847 | 0.087 / 0.273 | 0.110 / 0.322 |
+| 12&deg; | 0.794 | 0.00792 | 0.01064 | 0.00773 | 0.877 / 0.848 | 0.875 / 0.812 | 0.112 / 0.393 | 0.155 / 0.437 |
+
+The first revolution of the wake is close to the measured one, but the thrust is too high in every case, by 23% at 12&deg; and Mach 0.43 up to 79% at 5&deg; and Mach 0.79. The excess is inboard: at 8&deg; and Mach 0.44 the section lift is 0.37 at 0.50 R, against 0.23 measured, and 0.26 at 0.96 R, against 0.27. The cause is not known; the wake older than one revolution contributes part of it. Without contraction C<sub>T</sub> is closer (&minus;11% to +25%), but for the wrong reason: the vortices stay at 0.98 R, and the figure of merit is 0.35&ndash;0.48.
 
 ### H-34 at High Advance Ratio
 
@@ -597,18 +618,18 @@ Current results (C81, `near_wake`, Huang&ndash;Peters (2,1), `r_0` 0.85):
 |---|---|---|
 | &theta;<sub>75</sub> | 6.14&deg; | 6.50&deg; |
 | &theta;<sub>1c</sub> | 0.9&deg; | 1.38&deg; |
-| &theta;<sub>1s</sub> | &minus;1.39&deg; | &minus;2.98&deg; |
-| &Delta;p at 0.96 R, 3% c: mean / 1/rev amplitude | 43.8 / 17.8 kPa | 23.8 / 5.7 kPa |
+| &theta;<sub>1s</sub> | &minus;1.39&deg; | &minus;2.96&deg; |
+| &Delta;p at 0.96 R, 3% c: mean / 1/rev amplitude | 43.8 / 17.8 kPa | 23.7 / 5.8 kPa |
 
 | Mic | Position | Peak-to-peak, measured / oc_fly | BVISPL (6&ndash;40 BPF), measured / oc_fly | Correlation |
 |---|---|---|---|---|
 | 2 | upstream, in plane | 61.6 / 30.9 Pa | 106.7 / 102.0 dB | 0.91 |
-| 3 | upstream, 30&deg; down | 63.2 / 30.2 Pa | 107.5 / 102.0 dB | 0.75 |
-| 4 | upstream, 45&deg; down | 48.1 / 31.1 Pa | 107.0 / 103.5 dB | 0.23 |
-| 6 | advancing side, in plane | 56.0 / 35.2 Pa | 106.7 / 103.2 dB | 0.95 |
-| 7 | advancing side, 30&deg; down | 33.0 / 33.6 Pa | 103.8 / 104.3 dB | 0.75 |
+| 3 | upstream, 30&deg; down | 63.2 / 30.9 Pa | 107.5 / 102.2 dB | 0.75 |
+| 4 | upstream, 45&deg; down | 48.1 / 32.6 Pa | 107.0 / 103.9 dB | 0.22 |
+| 6 | advancing side, in plane | 56.0 / 35.4 Pa | 106.7 / 103.3 dB | 0.95 |
+| 7 | advancing side, 30&deg; down | 33.0 / 35.9 Pa | 103.8 / 104.8 dB | 0.73 |
 | 8 | retreating side, in plane | 40.5 / 21.6 Pa | 102.8 / 98.2 dB | 0.89 |
-| 9 | retreating side, 30&deg; down | 42.1 / 22.9 Pa | 104.7 / 98.4 dB | 0.70 |
-| 10 | retreating side, 45&deg; down | 48.1 / 22.8 Pa | 105.7 / 101.0 dB | 0.30 |
+| 9 | retreating side, 30&deg; down | 42.1 / 23.3 Pa | 104.7 / 98.6 dB | 0.70 |
+| 10 | retreating side, 45&deg; down | 48.1 / 23.6 Pa | 105.7 / 101.4 dB | 0.30 |
 
-The in-plane thickness pulses line up in shape and time. The BVI pulses below the rotor have the measured sign and timing to within a few degrees, but about half the measured amplitude, and at mics 4 and 10 they arrive early, so their correlation is low. Thrust needs 0.36&deg; more collective than measured and the longitudinal cyclic is 1.6&deg; off, which the inflow model does not explain. The leading-edge pressure has the measured shape and BVI events (correlation 0.78) but half the level, at a station within half a chord of the tip.
+The in-plane thickness pulses line up in shape and time. The BVI pulses below the rotor have the measured sign and timing to within a few degrees, but about half the measured amplitude, and at mics 4 and 10 they arrive early, so their correlation is low. Thrust needs 0.36&deg; more collective than measured and the longitudinal cyclic is 1.6&deg; off, which the inflow model does not explain. The leading-edge pressure has the measured shape and BVI events (correlation 0.77) but half the level, at a station within half a chord of the tip.

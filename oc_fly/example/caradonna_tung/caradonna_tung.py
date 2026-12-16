@@ -33,6 +33,7 @@ SIGMA = BLADES*C/(math.pi*R)
 R_CUTOUT = 0.2
 PRECONE = 0.5                       # deg
 RHO = 1.225                         # not in the report; no coefficient here depends on it
+ORDER = (6, 4)                      # Huang-Peters inflow; oc_fly's (2, 1) for two blades does not resolve the early descent
 D_PSI = 1.0                         # deg; also the spacing of the wake ages
 STATIONS = (0.50, 0.68, 0.80, 0.89, 0.96)
 SUBSET = ('c05_1250', 'c08_1250', 'c12_1250', 'c05_2268', 'c08_2250', 'c12_2280')
@@ -57,7 +58,7 @@ def load_cases():
     return cases
 
 
-def params(tag, case, contraction, revs):
+def params(tag, case, contraction, revs, order):
     return {
         "computational_parameters": {
             "d_psi": D_PSI, "spanwise_elements": 48, "shed_history_angle": [45],
@@ -75,7 +76,8 @@ def params(tag, case, contraction, revs):
                 {"frame": "flap hinge", "blade_element_func": "flapping",
                  "cos": [-math.radians(PRECONE), 0.0], "sin": [0.0]},
             ],
-            "inflow_model": "huang_peters", "inflow_in_plane": contraction, "run_for": revs,
+            "inflow_model": "huang_peters", "inflow_in_plane": contraction,
+            "inflow_order": list(order), "run_for": revs,
             # Relative to the geometry file. oc_fly needs both, though nothing here uses them.
             "observer_file": "../observer_points.json",
             "acoustics_file": "../acoustics_total_noise.json",
@@ -88,12 +90,12 @@ def results_file(out, variant, tag):
     return os.path.join(out, variant, tag, 'caradonna_tung', tag, 'results.mat')
 
 
-def run_case(out, variant, tag, case, revs, dry_run):
+def run_case(out, variant, tag, case, revs, order, dry_run):
     d = os.path.join(out, variant, tag)
     os.makedirs(d, exist_ok=True)
     pf = os.path.join(d, 'params.json')
     with open(pf, 'w') as f:
-        json.dump(params(tag, case, variant == 'contraction', revs), f, indent=1)
+        json.dump(params(tag, case, variant == 'contraction', revs, order), f, indent=1)
     cmd = [sys.executable, OC_FLY, '--aero', '-input_geom', os.path.join(HERE, 'caradonna_tung.json5'), '-input_param', pf]
     if dry_run:
         return f'{variant}/{tag}: wrote {pf}; would run {" ".join(cmd)}'
@@ -236,6 +238,7 @@ def main():
     p.add_argument('cases', nargs='*', default=['subset'])
     p.add_argument('--no-contraction', action='store_true', help='convect the wake with the axial induced velocity only')
     p.add_argument('--revs', type=int, default=40)
+    p.add_argument('--order', type=int, nargs=2, default=ORDER, metavar=('MO', 'ME'), help='Huang-Peters inflow order (default 6 4)')
     p.add_argument('--jobs', type=int, default=1)
     p.add_argument('--dry-run', action='store_true', help='write the parameters files and print the commands, without running oc_fly')
     p = sub.add_parser('compare')
@@ -258,7 +261,7 @@ def main():
         out, variant = os.path.abspath(a.out), VARIANTS[a.no_contraction]
         failed = False
         with ThreadPoolExecutor(a.jobs) as ex:
-            for line in ex.map(lambda t: run_case(out, variant, t, cases[t], a.revs, a.dry_run), tags):
+            for line in ex.map(lambda t: run_case(out, variant, t, cases[t], a.revs, a.order, a.dry_run), tags):
                 print(line, flush=True)
                 failed |= 'FAILED' in line
         sys.exit(int(failed))
