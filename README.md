@@ -515,12 +515,21 @@ In forward flight the in-plane components are not validated and are off in the e
 
 By default a wake point moves with the Huang&ndash;Peters velocity at the place it has reached. The model's wake is a straight, skewed tube, so where the real wake contracts or distorts, its points drift off the part of the tube they belong to: the tip vortices of a hovering rotor move into the jet and descend at nearly its full speed, though a vortex on the edge of a jet moves at about half of it. `inflow_release_point` changes two things, for the rotor's own trailed vortices:
 
-- **Where the field is read.** Each point keeps the position it left the blade at. It moves with the velocity at its undeformed position: that release position, carried along the axis of the model's wake for the time since. This is where linear theory evaluates its field, and it keeps every point on its own streamtube without fitting a tube to the wake. An inboard trailer takes the velocity there. A tip vortex lies on the edge of the wake, where the axial velocity jumps, and takes the velocity just inside, at the radius of the circulation peak, less a fraction of it: half in hover, and in a flat wake all of it at the sides and little at the front and back, where the wake's surface lies flat and the velocity does not jump. The fraction follows from the skew and the release azimuth, with two choices of ours: a width of 0.2 for the edge, and no net descent at the sides of a flat wake. With `inflow_in_plane`, the in-plane velocity is scaled with the axial one.
+- **Where the field is read.** Each point keeps the position it left the blade at. It moves with the velocity at its undeformed position: that release position, carried along the axis of the model's wake for the time since. This is where linear theory evaluates its field, and it keeps every point on its own streamtube without fitting a tube to the wake. An inboard trailer takes the velocity there. A tip vortex lies on the edge of the wake, where the axial velocity jumps, and takes the velocity just inside, at 0.85 R, less a fraction of it: half in hover, and in a flat wake all of it at the sides and little at the front and back, where the wake's surface lies flat and the velocity does not jump. The fraction follows from the skew and the release azimuth, with two choices of ours: a width of 0.2 for the edge, and no net descent at the sides of a flat wake. With `inflow_in_plane`, the in-plane velocity is scaled with the axial one.
 - **How strong the field is.** The blade loads enter the model with the factors 1/4 (steady) and 1/2 (harmonics) its pressure jump calls for, and the mean inflow is 2/&radic;3 times the first pressure term (Peters and He, 1989). The default uses 1/(2&pi;), 1/&pi; and &radic;3. Those give nearly the right mean inflow but a velocity field 2/&pi; of what the thrust needs; the unit tests check both against momentum theory. Other rotors, whose blades and wakes feel the field directly, feel the stronger one too.
 
 The two go together: the stronger field alone makes the wakes of both test rotors worse.
 
-On the Caradonna&ndash;Tung rotor it takes the excess thrust from 23&ndash;79% to 13&ndash;52% (see [below](#caradonnatung-rotor-in-hover)). On HART-II the result is mixed. The BVI airloads keep about their measured size (10&ndash;50/rev, predicted/measured RMS 1.15 / 0.93 / 1.08 for BL / MN / MV) but follow the measured waveform less well, and the tip vortices are 0.048&ndash;0.062 R RMS from the measured heights, against 0.039&ndash;0.056 R by default. Noise and multi-rotor cases have not been compared. It is off by default for those reasons.
+On the Caradonna&ndash;Tung rotor it takes the excess thrust from 23&ndash;79% to 13&ndash;58% (see [below](#caradonnatung-rotor-in-hover)). On HART-II it is not an improvement yet, for BL / MN / MV:
+
+| | default | `inflow_release_point` |
+|---|---|---|
+| Tip vortices, RMS height error | 0.057 / 0.046 / 0.054 R | 0.050 / 0.047 / 0.058 R |
+| the same, mean of each slice removed | 0.019 / 0.011 / 0.010 R | 0.034 / 0.020 / 0.026 R |
+| 10&ndash;50/rev airloads, correlation | 0.54 / 0.51 / 0.26 | 0.48 / 0.40 / 0.46 |
+| BVISPL mean error | +1.8 / &minus;2.1 / &minus;2.2 dB | +0.8 / &minus;3.5 / &minus;7.1 dB |
+
+The vortices are less low on average on the advancing side, but they do not come down fast enough over the rear of the disk, so the shape of their path is worse, and MV loses most of its BVI noise. It is off by default for that reason. Multi-rotor cases have not been compared.
 
 ### HART-II Airloads and Noise
 
@@ -546,7 +555,7 @@ The tip-vortex core radius `r_0` (in average chords) is an effective core, not t
 | 0.7 | 1.41 / 1.07 / 1.46 | +4.7 / &minus;0.6 / +2.5 dB | 6.5 dB |
 | 0.5 | 2.22 / 1.34 / 1.90 | +8.2 / +2.7 / +5.4 dB | 9.3 dB |
 
-The sweep was run before the circulation-peak, flapping-velocity and solver corrections described under [Bound Circulation and Near Wake](#bound-circulation-and-near-wake). The core was not refitted after them. With `r_0` held at 0.85, the 10&ndash;50/rev airloads ratio is now 1.15 / 0.94 / 1.13, the BVISPL mean error +1.9 / &minus;3.1 / &minus;0.6 dB and the worst BVISPL RMS error 4.9 dB. Almost all of the change comes from the circulation peak: in 12&ndash;13% of the blade's time steps the peak lies among the inboard third of the elements, which the old search skipped, and the old tip vortex was then 8&ndash;23% too weak. BL, MN and MV all took part in choosing `r_0`, so these are calibration cases rather than an independent check. No HART-II run outside the three, and no other rotor with measured BVI airloads, is included to validate it.
+The sweep was run before the circulation-peak, flapping-velocity and solver corrections described under [Bound Circulation and Near Wake](#bound-circulation-and-near-wake). The core was not refitted after them. With `r_0` held at 0.85, the 10&ndash;50/rev airloads ratio is now 1.15 / 0.94 / 1.13, the BVISPL mean error +1.9 / &minus;3.1 / &minus;0.6 dB and the worst BVISPL RMS error 4.9 dB. Almost all of the change comes from the circulation peak: in 12&ndash;13% of the blade's time steps the peak lies among the inboard third of the elements, which the old search skipped, and the old tip vortex was then 8&ndash;23% too weak. Those runs also had errors in the prescribed flapping, since corrected: the mean and even harmonics of the measured deflection were applied upside down, which put the blade tips 0.012 R too high in BL, and the flapping velocity was too small by a factor of &Omega; (oc_fly passed it per radian, the solver takes rad/s). With both corrected the airloads ratio is 1.08 / 0.89 / 1.08 and the BVISPL mean error +1.8 / &minus;2.1 / &minus;2.2 dB, with a worst RMS error of 4.6 dB. The correlation of the 1&ndash;9/rev airloads goes from 0.70 / 0.91 / 0.77 to 0.66 / 0.89 / 0.92. BL, MN and MV all took part in choosing `r_0`, so these are calibration cases rather than an independent check. No HART-II run outside the three, and no other rotor with measured BVI airloads, is included to validate it.
 
 ### Caradonna&ndash;Tung Rotor in Hover
 
@@ -582,14 +591,14 @@ With `--release-point` the same cases give:
 
 | Case | M<sub>tip</sub> | C<sub>T</sub>, measured | C<sub>T</sub>, oc_fly | r/R, measured | r/R, oc_fly | z/R, measured | z/R, oc_fly |
 |---|---|---|---|---|---|---|---|
-| 5&deg; | 0.433 | 0.00213 | 0.00277 | 0.917 / 0.877 | 0.916 / 0.885 | 0.050 / 0.195 | 0.088 / 0.181 |
-| 8&deg; | 0.439 | 0.00459 | 0.00526 | 0.903 / 0.874 | 0.893 / 0.858 | 0.087 / 0.273 | 0.129 / 0.259 |
-| 12&deg; | 0.433 | 0.00796 | 0.00902 | 0.877 / 0.848 | 0.873 / 0.834 | 0.112 / 0.393 | 0.179 / 0.352 |
-| 5&deg; | 0.794 | 0.00200 | 0.00303 | 0.917 / 0.877 | 0.913 / 0.883 | 0.050 / 0.195 | 0.095 / 0.194 |
-| 8&deg; | 0.794 | 0.00462 | 0.00576 | 0.903 / 0.874 | 0.891 / 0.856 | 0.087 / 0.273 | 0.139 / 0.278 |
-| 12&deg; | 0.794 | 0.00792 | 0.00974 | 0.877 / 0.848 | 0.872 / 0.834 | 0.112 / 0.393 | 0.190 / 0.371 |
+| 5&deg; | 0.433 | 0.00213 | 0.00287 | 0.917 / 0.877 | 0.910 / 0.881 | 0.050 / 0.195 | 0.096 / 0.191 |
+| 8&deg; | 0.439 | 0.00459 | 0.00535 | 0.903 / 0.874 | 0.890 / 0.855 | 0.087 / 0.273 | 0.135 / 0.267 |
+| 12&deg; | 0.433 | 0.00796 | 0.00901 | 0.877 / 0.848 | 0.873 / 0.835 | 0.112 / 0.393 | 0.179 / 0.352 |
+| 5&deg; | 0.794 | 0.00200 | 0.00315 | 0.917 / 0.877 | 0.908 / 0.878 | 0.050 / 0.195 | 0.103 / 0.205 |
+| 8&deg; | 0.794 | 0.00462 | 0.00586 | 0.903 / 0.874 | 0.888 / 0.853 | 0.087 / 0.273 | 0.146 / 0.286 |
+| 12&deg; | 0.794 | 0.00792 | 0.00974 | 0.877 / 0.848 | 0.872 / 0.834 | 0.112 / 0.393 | 0.189 / 0.371 |
 
-The thrust is 13&ndash;52% high. The vortices are 0.04&ndash;0.08 R too low when the next blade passes, at 180&deg;, and within 0.04 R at 360&deg;.
+The thrust is 13&ndash;58% high. The vortices are 0.05&ndash;0.08 R too low when the next blade passes, at 180&deg;, and within 0.04 R at 360&deg;.
 
 ### H-34 at High Advance Ratio
 
@@ -642,20 +651,20 @@ Current results (C81, `near_wake`, Huang&ndash;Peters (2,1), `r_0` 0.85):
 
 | | measured | oc_fly |
 |---|---|---|
-| &theta;<sub>75</sub> | 6.14&deg; | 6.50&deg; |
-| &theta;<sub>1c</sub> | 0.9&deg; | 1.38&deg; |
-| &theta;<sub>1s</sub> | &minus;1.39&deg; | &minus;2.96&deg; |
-| &Delta;p at 0.96 R, 3% c: mean / 1/rev amplitude | 43.8 / 17.8 kPa | 23.7 / 5.8 kPa |
+| &theta;<sub>75</sub> | 6.14&deg; | 6.38&deg; |
+| &theta;<sub>1c</sub> | 0.9&deg; | 1.39&deg; |
+| &theta;<sub>1s</sub> | &minus;1.39&deg; | &minus;1.95&deg; |
+| &Delta;p at 0.96 R, 3% c: mean / 1/rev amplitude | 43.8 / 17.8 kPa | 23.5 / 5.8 kPa |
 
 | Mic | Position | Peak-to-peak, measured / oc_fly | BVISPL (6&ndash;40 BPF), measured / oc_fly | Correlation |
 |---|---|---|---|---|
-| 2 | upstream, in plane | 61.6 / 30.9 Pa | 106.7 / 102.0 dB | 0.91 |
-| 3 | upstream, 30&deg; down | 63.2 / 30.9 Pa | 107.5 / 102.2 dB | 0.75 |
-| 4 | upstream, 45&deg; down | 48.1 / 32.6 Pa | 107.0 / 103.9 dB | 0.22 |
-| 6 | advancing side, in plane | 56.0 / 35.4 Pa | 106.7 / 103.3 dB | 0.95 |
-| 7 | advancing side, 30&deg; down | 33.0 / 35.9 Pa | 103.8 / 104.8 dB | 0.73 |
-| 8 | retreating side, in plane | 40.5 / 21.6 Pa | 102.8 / 98.2 dB | 0.89 |
-| 9 | retreating side, 30&deg; down | 42.1 / 23.3 Pa | 104.7 / 98.6 dB | 0.70 |
-| 10 | retreating side, 45&deg; down | 48.1 / 23.6 Pa | 105.7 / 101.4 dB | 0.30 |
+| 2 | upstream, in plane | 61.6 / 32.2 Pa | 106.7 / 102.2 dB | 0.90 |
+| 3 | upstream, 30&deg; down | 63.2 / 33.2 Pa | 107.5 / 102.4 dB | 0.77 |
+| 4 | upstream, 45&deg; down | 48.1 / 33.2 Pa | 107.0 / 104.0 dB | 0.26 |
+| 6 | advancing side, in plane | 56.0 / 35.9 Pa | 106.7 / 103.2 dB | 0.96 |
+| 7 | advancing side, 30&deg; down | 33.0 / 37.1 Pa | 103.8 / 105.0 dB | 0.74 |
+| 8 | retreating side, in plane | 40.5 / 22.6 Pa | 102.8 / 98.2 dB | 0.89 |
+| 9 | retreating side, 30&deg; down | 42.1 / 24.0 Pa | 104.7 / 98.7 dB | 0.71 |
+| 10 | retreating side, 45&deg; down | 48.1 / 23.8 Pa | 105.7 / 101.4 dB | 0.31 |
 
-The in-plane thickness pulses line up in shape and time. The BVI pulses below the rotor have the measured sign and timing to within a few degrees, but about half the measured amplitude, and at mics 4 and 10 they arrive early, so their correlation is low. Thrust needs 0.36&deg; more collective than measured and the longitudinal cyclic is 1.6&deg; off, which the inflow model does not explain. The leading-edge pressure has the measured shape and BVI events (correlation 0.77) but half the level, at a station within half a chord of the tip.
+The in-plane thickness pulses line up in shape and time. The BVI pulses below the rotor have the measured sign and timing to within a few degrees, but about half the measured amplitude, and at mics 4 and 10 they arrive early, so their correlation is low. Thrust needs 0.24&deg; more collective than measured and &theta;<sub>1s</sub> is 0.56&deg; off (1.6&deg; before oc_fly passed the flapping velocity in the right units). The leading-edge pressure has the measured shape and BVI events (correlation 0.77) but half the level, at a station within half a chord of the tip.

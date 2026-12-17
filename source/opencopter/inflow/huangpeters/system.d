@@ -1885,8 +1885,8 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 	/// A tip vortex lies on the edge of the wake, where the axial velocity
 	/// jumps. The series is good inside the wake and poor outside it (30-50%
 	/// out at a skew of 85 deg), so the vortex takes the velocity inside, at
-	/// the radius of the circulation peak, less edge_fraction of it. An
-	/// inboard trailer takes the velocity at its own radius.
+	/// edge_sample_radius, less edge_fraction of it. An inboard trailer takes
+	/// the velocity at its own radius.
 	///
 	/// With in_plane_velocities, the in-plane components at xyz are scaled
 	/// with the axial one, which keeps the direction of the streamline.
@@ -1912,7 +1912,7 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 			}
 			double inside = 1.0;
 			if(points.tip_vortex) {
-				inside = fmin(points.peak[idx], r)/r;
+				inside = fmin(edge_sample_radius, r)/r;
 				kept[idx] = 1.0 - edge_fraction(points.x[idx]/r);
 			}
 			z_0[idx] = fmax(min_release_depth, through_flow*points.age[idx]);
@@ -1961,6 +1961,12 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 		return (0.5 + 0.5*sin_chi)*c/sqrt(c*c + cos_psi*cos_psi*(1.0 - c*c));
 	}
 	private enum double edge_width = 0.2; /// ditto
+
+	/// Where the velocity inside the edge is read, over the radius: about
+	/// where the model's downwash peaks under a lifting blade. The blade's own
+	/// circulation peak will not do; on the advancing side it can move so far
+	/// inboard that it misses the upwash behind the front of the disk.
+	private enum double edge_sample_radius = 0.85;
 	private enum double min_release_depth = 1.0e-4; /// Just below the disk.
 
 	/// The x and y components of the induced velocity at xyz, both in the
@@ -2235,7 +2241,6 @@ unittest {
 	TrailedPoints points;
 	points.x[] = 0.3;
 	points.y[] = 0.4;
-	points.peak[] = 0.8;
 	points.age[] = 4.0;
 	auto at = Vector!(4, Chunk)(1);
 	at[0][] = 0.9*hp.rotor.radius;
@@ -2255,14 +2260,14 @@ unittest {
 	points.tip_vortex = true;
 	points.x[] = 0.6*0.95;
 	points.y[] = 0.8*0.95;
-	assert(isClose(hp.trailed_velocity_at(now, points)[2][0], 0.5*field(0.6*0.8, 0.8*0.8, 0.2), 1.0e-12));
+	assert(isClose(hp.trailed_velocity_at(now, points)[2][0], 0.5*field(0.6*0.85, 0.8*0.85, 0.2), 1.0e-12));
 
 	points.x[0] = double.nan;
 	points.x[1] = 0;
 	points.y[1] = 0;
 	immutable v = hp.trailed_velocity_at(now, points);
 	assert(v[2][0] == hp.induced_velocity_at(now)[2][0] && v[2][1] == v[2][0]);
-	assert(isClose(v[2][2], 0.5*field(0.6*0.8, 0.8*0.8, 0.2), 1.0e-12));
+	assert(isClose(v[2][2], 0.5*field(0.6*0.85, 0.8*0.85, 0.2), 1.0e-12));
 
 	in_plane_test_state(hp, 0.15, 0.0, 0.004, 0);
 	assert(hp.edge_fraction(1.0) < 0.25 && hp.edge_fraction(0.0) > 0.99);

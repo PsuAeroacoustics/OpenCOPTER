@@ -29,7 +29,6 @@ alias Inflow = InflowT!(ArrayContainer.none);
 struct TrailedPoints {
 	Chunk x; /// Release position in the inflow frame, over the rotor radius.
 	Chunk y; /// ditto
-	Chunk peak; /// Radius of the blade's circulation peak at release, over the rotor radius.
 	Chunk age; /// Rotor rotation since release, radians.
 	bool tip_vortex; /// The tip vortex, rather than an inboard trailer.
 }
