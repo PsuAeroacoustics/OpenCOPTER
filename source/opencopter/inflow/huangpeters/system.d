@@ -2649,16 +2649,14 @@ unittest {
 	immutable double weak_error = 0.75;
 
 	// [Re v_x, Im v_x, Re v_y, Im v_y, Re v_z, Im v_z] of v = Re(V exp(i t)).
-	// Reference: scripts/huang_peters_unsteady_reference.py. This table is
-	// within 1-7% of its values, and equals them with the modes scaled by
-	// (0,1) x1.0000, (1,2) x0.99897, (2,3) x0.99838, (1,3) x1.0500, of
-	// unknown origin; the tolerances below are far wider.
+	// From scripts/huang_peters_unsteady_reference.py, which does not use the
+	// model.
 	immutable double[6][5] turning = [
-		[0.383, 0.2762, -1.3498, 1.1881, -0.9845, -3.9439],
-		[-0.4111, -0.3205, 0.9809, 3.9705, -4.7318, -5.5314],
-		[-0.0833, 1.2458, 6.4867, -1.5577, -3.5837, 0.4294],
-		[1.0709, -3.2822, -4.5794, -0.0638, -1.6595, -3.3464],
-		[-3.4173, -1.5014, -2.6754, 3.7264, -0.6049, -3.8778]
+		[0.3738, 0.2688, -1.3414, 1.1800, -0.9770, -3.9151],
+		[-0.4405, -0.3261, 1.0055, 3.9545, -4.6320, -5.5492],
+		[-0.1011, 1.2580, 6.5014, -1.5871, -3.6015, 0.2494],
+		[1.0666, -3.2918, -4.5848, -0.0641, -1.5912, -3.2150],
+		[-3.4132, -1.4800, -2.6651, 3.7205, -0.5633, -3.7466]
 	];
 	{
 		// The mean inflow is held near zero, so that V_T = V = speed.
@@ -2680,10 +2678,10 @@ unittest {
 				}
 			}
 		}
-		// Errors over the expected amplitude: axial at most 0.13 (just below
-		// the disk, at the third point), in-plane 0.29. The weak x components
-		// at the first three points (0.47, 0.52 and 1.25) are out by 66%, 97%
-		// and 133% of themselves; the last, 1.67, is held to 2.5.
+		// Errors over the expected amplitude: axial at most 0.12, in-plane
+		// 0.29. The weak x components at the first three points (0.46, 0.55
+		// and 1.26) are out by 66%, 87% and 132% of themselves; the last,
+		// 1.66, is held to 2.5.
 		foreach(p; 0..unsteady_points.length) {
 			foreach(k; 0..3) {
 				immutable double error = hypot(response[p][2*k] - turning[p][2*k], response[p][2*k + 1] - turning[p][2*k + 1]);
@@ -2699,15 +2697,14 @@ unittest {
 		}
 	}
 
-	// Reference: scripts/huang_peters_unsteady_reference.py. Within 1-7% of
-	// its values (18% for the weak v_x at the last point), with the same
-	// per-mode factors as the turning table; the tolerances are far wider.
+	// From scripts/huang_peters_unsteady_reference.py, at the 143 steps the
+	// loads have been on.
 	immutable double[3][5] switched_on = [
-		[-1.9105, -3.1749, 14.7675],
-		[-0.9453, -3.5276, 28.2358],
-		[-1.3473, -1.0657, 26.9405],
-		[-3.6657, 8.1443, 2.7567],
-		[-0.3006, -4.8751, 5.6631]
+		[-1.8788, -3.1528, 14.6553],
+		[-0.8780, -3.4757, 28.0612],
+		[-1.2816, -1.0070, 26.9161],
+		[-3.7512, 8.1142, 2.7761],
+		[-0.3562, -4.8681, 5.5759]
 	];
 	{
 		auto hp = axial_huang_peters(speed, 1.0e-30, 4, 2);
@@ -2719,8 +2716,8 @@ unittest {
 		}
 		foreach(p, point; unsteady_points) {
 			immutable v = velocity_at(hp, point);
-			// Errors over the expected value: axial at most 0.077, in-plane
-			// 0.32; the weak components (0.30 to 1.07) are out by up to 0.43.
+			// Errors over the expected value: axial at most 0.063, in-plane
+			// 0.31; the weak components (0.36 to 1.28) are out by up to 0.36.
 			foreach(k; 0..3) {
 				immutable double error = abs(v[k] - switched_on[p][k]);
 				if(k == 2) {

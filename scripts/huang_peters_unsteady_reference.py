@@ -28,20 +28,13 @@ doubles far below). The loads, points and times are those of the tests,
 including the switched-on load's 143 steps of pi/90 (lround(5/h)), which stop
 just short of the time the fluid at the fourth point crossed the disk.
 
-What it shows:
-
-- The hover table `expected` is reproduced to about 2e-5 of its values.
-- The tables `turning` and `switched_on` differ from this script's values by
-  constant factors per mode, the same in both tables, at every point and
-  component: (m, n) = (0, 1) x1.0000, (1, 2) x0.99897, (2, 3) x0.99838,
-  (1, 3) x1.0500. With those factors, and T = 5 rad for `switched_on`
-  (without the disk crossing at the fourth point, which T = 5 just reaches),
-  they agree to about 5e-5. As printed here, with no factors and the 143
-  steps the test runs, each component is within 1-7% of the table's value,
-  except the weak v_x at the last point of `switched_on` (-0.30 in the table,
-  -0.36 here). Where the factors come from is not known: they are not in the
-  model's normalisation (the self-checks below). The tests' tolerances are far
-  wider than these differences.
+The three tables in system.d are this script's values (the hover table to
+about 2e-5; the other two were regenerated from it). An earlier version of the
+`turning` and `switched_on` tables differed from these by 1-7%: it had each
+mode's amplitude fitted to the model's own steady axial velocity at the first
+point, which at order (4, 2) is 5% high for the (1, 3) term (10.154 against
+9.670) and within 1% for the others, so the model's error there was in the
+reference.
 
 Self-checks, which support the normalisation used here:
 
@@ -238,20 +231,20 @@ def step_response(loads, point, V, T):
     return [c.real for c in v]
 
 
-# The tables in system.d, as they stand.
+# The tables in system.d.
 TABLE_TURNING = [
-    [0.383, 0.2762, -1.3498, 1.1881, -0.9845, -3.9439],
-    [-0.4111, -0.3205, 0.9809, 3.9705, -4.7318, -5.5314],
-    [-0.0833, 1.2458, 6.4867, -1.5577, -3.5837, 0.4294],
-    [1.0709, -3.2822, -4.5794, -0.0638, -1.6595, -3.3464],
-    [-3.4173, -1.5014, -2.6754, 3.7264, -0.6049, -3.8778],
+    [0.3738, 0.2688, -1.3414, 1.1800, -0.9770, -3.9151],
+    [-0.4405, -0.3261, 1.0055, 3.9545, -4.6320, -5.5492],
+    [-0.1011, 1.2580, 6.5014, -1.5871, -3.6015, 0.2494],
+    [1.0666, -3.2918, -4.5848, -0.0641, -1.5912, -3.2150],
+    [-3.4132, -1.4800, -2.6651, 3.7205, -0.5633, -3.7466],
 ]
 TABLE_SWITCHED_ON = [
-    [-1.9105, -3.1749, 14.7675],
-    [-0.9453, -3.5276, 28.2358],
-    [-1.3473, -1.0657, 26.9405],
-    [-3.6657, 8.1443, 2.7567],
-    [-0.3006, -4.8751, 5.6631],
+    [-1.8788, -3.1528, 14.6553],
+    [-0.8780, -3.4757, 28.0612],
+    [-1.2816, -1.0070, 26.9161],
+    [-3.7512, 8.1142, 2.7761],
+    [-0.3562, -4.8681, 5.5759],
 ]
 TABLE_HOVER = [
     [3.06514, -3.86247],
