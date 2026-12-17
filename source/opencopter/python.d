@@ -953,6 +953,14 @@ void write_rotor_vtu(string base_filename, size_t iteration, size_t rotor_idx, o
 	opencopter.vtk.write_rotor_vtu(base_filename, iteration, rotor_idx, rotor, rotor_state, rotor_geom);
 }
 
+opencopter.vtk.VtkRotorSurface build_base_vtu_rotor_surface(PyRotorGeometry* rotor, double[] contour_x, double[] contour_z) {
+	return opencopter.vtk.build_base_vtu_rotor_surface(rotor, contour_x, contour_z);
+}
+
+void write_rotor_surface_vtu(string base_filename, size_t iteration, size_t rotor_idx, opencopter.vtk.VtkRotorSurface surface, PyRotorState* rotor_state, PyRotorGeometry* rotor_geom) {
+	opencopter.vtk.write_rotor_surface_vtu(base_filename, iteration, rotor_idx, surface, rotor_state, rotor_geom);
+}
+
 void write_rotors_vtu(string base_filename, size_t iteration, opencopter.vtk.VtkRotor[] rotors, PyAircraftState* ac_state, PyAircraft* aircraft) {
 	foreach(r_idx; 0..aircraft.rotors.length()) {
 		opencopter.vtk.write_rotor_vtu(base_filename, iteration, r_idx, rotors[r_idx], ac_state.rotor_states[r_idx], aircraft.rotors[r_idx]);
@@ -1153,6 +1161,28 @@ extern(C) void PydMain() {
 		:param vtk_rotor: The :class:`VtkRotor` object to save out
 		:param rotor_state: The :class:`RotorState` object containing the rotor state data to save
 		:param rotor_geom: the :class:`RotorGeometry` object containing the rotor position data
+	});
+
+	def!(build_base_vtu_rotor_surface, Docstring!q{
+		Set up the surface of the blades of a rotor, to draw them with their chord, thickness,
+		pitch and flapping. The aerodynamics does not use it.
+
+		:param rotor: An instance of a :class:`RotorGeometry` object
+		:param contour_x: Chordwise positions of the points around a section, over the chord: from the
+			trailing edge (1) over the upper surface to the leading edge (0) and back along the lower surface
+		:param contour_z: Heights of those points over the chord, for each point of each element of each
+			blade, in one list with the points fastest
+		:return: An initialized :class:`VtkRotorSurface` object
+	});
+	def!(write_rotor_surface_vtu, Docstring!q{
+		Save the surface of the blades of a rotor to base_filename + "_" + rotor_idx + "_" + iteration + ".vtu"
+
+		:param base_filename: The filename to save the data to
+		:param iteration: The iteration of the saved data
+		:param rotor_idx: The index of the rotor being saved
+		:param surface: The :class:`VtkRotorSurface` object to save out
+		:param rotor_state: The :class:`RotorState` object containing the rotor state data to save
+		:param rotor_geom: the :class:`RotorGeometry` object of the rotor
 	});
 
 	def!(write_rotors_vtu, Docstring!q{
@@ -2310,6 +2340,16 @@ extern(C) void PydMain() {
 			.. attention::
 				
 				Do not instantiate one of these yourself. Instead use :func:`build_base_vtu_rotor`
+		}
+	);
+
+	wrap_class!(
+		opencopter.vtk.VtkRotorSurface,
+		Docstring!q{
+			Contains the data required to write the surface of the blades of a rotor to a vtu file.
+
+			This class should not be constructed directly. Instead
+			use :func:`build_base_vtu_rotor_surface` to create it.
 		}
 	);
 

@@ -490,6 +490,18 @@ If multiple ```flight_condition```s are specified, oc_fly will simulate each one
 
 Setting `results: {blade_load_history: true}` adds every blade's spanwise loads over the output revolutions to `results.mat`: `blade_load_dC_T` and `blade_load_dC_Db` (rotor &times; blade &times; step &times; element; the normal force and the in-plane force, positive against the rotation, per unit r/R, normalised by &rho;&pi;R<sup>2</sup>(&Omega;R)<sup>2</sup>), `blade_load_azimuth` (rotor &times; blade &times; step, radians), `blade_load_r` (rotor &times; element), `blade_load_dC_R` (the spanwise force, outward, normalised as dC<sub>T</sub>; zero without [yawed flow](#yawed-flow)), `blade_load_totals` (rotor &times; blade &times; step &times; 5: each blade's C<sub>T</sub>, in-plane force against the rotation, spanwise force, and moments about the hub of the normal and in-plane forces, including the [root end](#root-end-drag), which the spanwise arrays leave out), and the section velocities `blade_load_u_t`, `blade_load_u_p` and `blade_load_u_r` (on &Omega;R, u<sub>p</sub> positive down through the disk, u<sub>r</sub> outward along the span) with the effective angle of attack the polar is read at, `blade_load_aoa_eff` (radians). From them a script can form hub loads the rotor state does not carry, such as the in-plane H and Y forces or the flap-hinge moments.
 
+#### ParaView Output
+
+`-ws` writes the last revolutions of a run to `vtu` files for ParaView, if OpenCOPTER was built with VTK: the blades, and in separate files for each blade the tip vortices (`wake_*`), the inboard trailers (`wake_inboard_*`) and the shed wake (`wake_shed_*`). `--blades` sets how the blades are drawn:
+
+| `--blades` | Files | Content |
+|---|---|---|
+| `line` | `rotor_<rotor>_<step>.vtu` | The lifting lines, as the aerodynamics sees the blades |
+| `surface` | `rotor_surface_<rotor>_<step>.vtu` | The blades' surfaces, with their chord, airfoil, pitch, twist and flapping. Each section's loads are repeated around it |
+| `both` | both | The default |
+
+The surface is only for drawing. An airfoil's shape comes from its `coordinates` or `naca`; one with neither, such as a C81 deck, is drawn as a NACA 00xx of its `thickness`, and either key can be added to it to draw the right shape. From Python, `build_base_vtu_rotor_surface` and `write_rotor_surface_vtu` do the same for any section shapes; C and C++ have matching functions.
+
 ### Inflow Order
 
 The Huang&ndash;Peters field convects the free wake, and its order sets how sharply it resolves the blades. Below the disk the field depends on the loads of the past: they reach a point a distance s down the wake after s/V, with V the model's mass flow parameter (twice the mean inflow in hover), and on the adjoint states, which are marched back in time from the present at every step (Huang, 2015, eq. 3.27; Fei, 2013, eq. 4.41). The unit tests compare the field of unsteady loads with the linear momentum equation integrated along the streamlines (`scripts/huang_peters_unsteady_reference.py` computes the reference values). At order (4, 2), for a load turning once per revolution at a mass flow parameter of 0.06, the axial velocity is within about 15% of the amplitude of the unsteady velocity and the in-plane components within about 30&ndash;45%, and weak in-plane components are not resolved. For a load switched on, the axial velocity is within about 6%, and for a slow variation of thrust in hover, within about 5%.

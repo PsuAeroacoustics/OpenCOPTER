@@ -392,6 +392,9 @@ def build_component(component_json, parent_frame, components_ref_dict, component
 		"angle": angle
 	}
 
+	if "airfoils" in component_json:
+		components_dict[actual_name]["airfoils"] = component_json["airfoils"]
+
 	if trim_frame_name is not None and trim_frame_name == name:
 		trim_axis_dict[actual_name] = angle_axis
 
@@ -1074,7 +1077,9 @@ def compute_aero(log_file, args, output_base, do_compute, case, result_queue):
 			results,
 			wopwop_motion,
 			bwi_params,
-			args.geom_directory
+			args.geom_directory,
+			args.blades,
+			case.component_dict
 		)
 
 		if do_compute:

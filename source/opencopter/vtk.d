@@ -574,6 +574,198 @@ VtkRotor build_base_vtu_rotor(RG)(auto ref RG rotor_geo) {
 	
 }
 
+/// The shape of one blade section in global axes, for drawing it.
+struct SectionAxes {
+	Vec3 forward; /// From the quarter chord toward the leading edge, unit length.
+	Vec3 up; /// Normal to the chord, toward the upper surface, unit length.
+}
+
+/++
+ +	The directions of a section's chord and of its upper surface.
+ +
+ +	Sections lie square to the blade's span axis, swept or not, as the chord
+ +	and the offset of the quarter chord do. The flow angles and loads are in
+ +	the blade's aerodynamic frame, which has no feathering, so the pitch turns
+ +	the section from that frame's axes.
+ +
+ +	Params:
+ +		load_frame = The frame of the blade's loads, from its state.
+ +		pitch = Pitch of the section with its twist, radians, nose up.
+ +/
+SectionAxes section_axes(const BladeLoadFrame load_frame, double pitch) {
+	static import std.math;
+	immutable double c = std.math.cos(pitch);
+	immutable double s = std.math.sin(pitch);
+	SectionAxes axes;
+	foreach(i; 0..3) {
+		immutable double forward = load_frame.rotation_sign*load_frame.frame.to_global[i, 1];
+		immutable double normal = load_frame.frame.to_global[i, 2];
+		axes.forward[i] = c*forward + s*normal;
+		axes.up[i] = c*normal - s*forward;
+	}
+	return axes;
+}
+
+unittest {
+	import std.math : abs, cos, sin, PI;
+
+	immutable double pitch = 10*PI/180;
+	foreach(sign; [1.0, -1.0]) {
+		BladeLoadFrame frame;
+		frame.rotation_sign = sign;
+		// Nose up lifts the leading edge whichever way the rotor turns, and
+		// leaves the upper surface on top.
+		auto axes = section_axes(frame, pitch);
+		assert(abs(axes.forward[0]) < 1e-14 && abs(axes.forward[1] - sign*cos(pitch)) < 1e-14);
+		assert(abs(axes.forward[2] - sin(pitch)) < 1e-14);
+		assert(abs(axes.up[1] + sign*sin(pitch)) < 1e-14 && abs(axes.up[2] - cos(pitch)) < 1e-14);
+	}
+}
+
+/// The surface of a rotor's blades. See build_base_vtu_rotor_surface.
+class VtkRotorSurface {
+	this() {
+	}
+
+	version(Have_vtkd) {
+		private vtkUnstructuredGrid* grid;
+		private vtkPoints* points;
+		private size_t num_contour;
+		private double[] contour_x;
+		private double[] contour_z;
+		private vtkDoubleArray*[surface_fields.length] fields;
+	}
+}
+
+private immutable string[] surface_fields = ["dC_T", "dC_N", "dC_D", "gamma", "aoa_eff", "theta", "u_t"];
+
+/++
+ +	Set up the surface of a rotor's blades, for write_rotor_surface_vtu.
+ +
+ +	The aerodynamics has a lifting line; this is only for drawing it with the
+ +	blade's chord, thickness, pitch and flapping.
+ +
+ +	Params:
+ +		rotor_geo = The rotor.
+ +		contour_x = Chordwise positions of the points around a section over the
+ +			chord, 0 at the leading edge, from the trailing edge over the upper
+ +			surface and back along the lower one. The same for all sections.
+ +		contour_z = Heights of those points over the chord, for each point of
+ +			each element of each blade, points fastest.
+ +/
+VtkRotorSurface build_base_vtu_rotor_surface(RG)(auto ref RG rotor_geo, double[] contour_x, double[] contour_z) {
+	import std.exception : enforce;
+
+	immutable size_t elements = rotor_geo.blades[0].chunks.length*chunk_size;
+	immutable size_t num_blades = rotor_geo.blades.length;
+	immutable size_t m = contour_x.length;
+	enforce(m >= 3, "a blade section needs at least three points");
+	enforce(contour_z.length == num_blades*elements*m,
+		"contour_z needs one height per point of each element of each blade");
+
+	auto surface = new VtkRotorSurface();
+	version(Have_vtkd) {
+		enum int VTK__QUAD = 9;
+
+		surface.num_contour = m;
+		surface.contour_x = contour_x.dup;
+		surface.contour_z = contour_z.dup;
+		surface.grid = vtkUnstructuredGrid.New;
+		surface.points = vtkPoints.New;
+		foreach(i; 0..num_blades*elements*m) {
+			surface.points.InsertNextPoint(0, 0, 0);
+		}
+
+		void quad(size_t a, size_t b, size_t c, size_t d) {
+			vtkIdType[4] ids = [cast(vtkIdType)a, cast(vtkIdType)b, cast(vtkIdType)c, cast(vtkIdType)d];
+			surface.grid.InsertNextCell(VTK__QUAD, ids.length, ids.ptr);
+		}
+
+		// The faces point out of a counter-clockwise rotor's blades.
+		foreach(blade_idx; 0..num_blades) {
+			immutable size_t blade_start = blade_idx*elements*m;
+			foreach(e; 0..elements - 1) {
+				immutable size_t start = blade_start + e*m;
+				// The last strip closes a blunt trailing edge.
+				foreach(i; 0..m) {
+					immutable size_t next = (i + 1)%m;
+					quad(start + i, start + m + i, start + m + next, start + next);
+				}
+			}
+			// Flat ends, between the upper and lower surface.
+			immutable size_t tip = blade_start + (elements - 1)*m;
+			foreach(i; 0..(m - 1)/2) {
+				immutable size_t j = m - 1 - i;
+				quad(blade_start + i, blade_start + i + 1, blade_start + j - 1, blade_start + j);
+				quad(tip + i, tip + j, tip + j - 1, tip + i + 1);
+			}
+		}
+
+		auto point_data = surface.grid.GetPointData;
+		foreach(f_idx, name; surface_fields) {
+			import std.string : toStringz;
+			surface.fields[f_idx] = vtkDoubleArray.New;
+			surface.fields[f_idx].SetNumberOfComponents(1);
+			surface.fields[f_idx].SetNumberOfTuples(num_blades*elements*m);
+			surface.fields[f_idx].SetName(name.toStringz);
+			point_data.AddArray(surface.fields[f_idx]);
+		}
+	}
+	return surface;
+}
+
+/++
+ +	Write the surface of a rotor's blades, where they are now, to
+ +	base_filename_<rotor_idx>_<iteration>.vtu. Lengths are in meters, in global
+ +	axes; each section's loads are repeated around it.
+ +/
+void write_rotor_surface_vtu(RS, RG)(string base_filename, size_t iteration, size_t rotor_idx, VtkRotorSurface surface, auto ref RS rotor_state, auto ref RG rotor_geom) {
+	version(Have_vtkd) {
+		import std.string : toStringz;
+		static import std.math;
+
+		immutable size_t m = surface.num_contour;
+		size_t id = 0;
+		foreach(blade_idx, ref blade; rotor_state.blade_states) {
+			foreach(chunk_idx, ref chunk; blade.chunks) {
+				immutable Chunk sweep = rotor_geom.blades[blade_idx].chunks[chunk_idx].sweep;
+				immutable Chunk chords = rotor_geom.blades[blade_idx].chunks[chunk_idx].chord;
+				foreach(c_idx; 0..chunk_size) {
+					// theta has the cosine of the sweep in it.
+					immutable double pitch = chunk.theta[c_idx]/std.math.cos(sweep[c_idx]);
+					auto axes = section_axes(*blade.load_frame, pitch);
+					immutable double chord = chords[c_idx]*rotor_geom.radius;
+					immutable double[surface_fields.length] values = [
+						chunk.dC_T[c_idx], chunk.dC_N[c_idx], chunk.dC_D[c_idx], chunk.gamma[c_idx],
+						chunk.aoa_eff[c_idx]*(180.0/PI), chunk.theta[c_idx]*(180.0/PI), chunk.u_t[c_idx]
+					];
+					foreach(i; 0..m) {
+						// The lifting line is the quarter chord.
+						immutable double ahead = chord*(0.25 - surface.contour_x[i]);
+						immutable double above = chord*surface.contour_z[id];
+						surface.points.SetPoint(id,
+							chunk.x[c_idx] + ahead*axes.forward[0] + above*axes.up[0],
+							chunk.y[c_idx] + ahead*axes.forward[1] + above*axes.up[1],
+							chunk.z[c_idx] + ahead*axes.forward[2] + above*axes.up[2]);
+						foreach(f_idx, value; values) {
+							surface.fields[f_idx].SetTuple1(id, value);
+						}
+						id++;
+					}
+				}
+			}
+		}
+		surface.grid.SetPoints(surface.points);
+
+		auto writer = vtkXMLUnstructuredGridWriter.New;
+		scope(exit) writer.Delete;
+		auto filename = base_filename~"_"~rotor_idx.to!string~"_"~iteration.to!string~".vtu";
+		writer.SetFileName(filename.toStringz);
+		writer.SetInputData(surface.grid);
+		writer.Write;
+	}
+}
+
 class VtkWake {
 	this() {
 

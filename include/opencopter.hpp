@@ -156,6 +156,7 @@ class WingInputState;
 class WingState;
 class WingLiftSurf;
 class VtkRotor;
+class VtkRotorSurface;
 class VtkWing;
 class VtkWake;
 class VtkWingWake;
@@ -471,6 +472,7 @@ private:
     friend class HuangPetersInflow;
     friend class NullInflow;
     friend class VtkRotor;
+    friend class VtkRotorSurface;
 
     void* ptr_ = nullptr;
 
@@ -1165,6 +1167,34 @@ public:
     operator bool() const { return ptr_ != nullptr; }
 };
 
+class VtkRotorSurface {
+private:
+    friend struct detail::ptr_accessor;
+
+    void* ptr_ = nullptr;
+    bool owned_ = true;
+
+    explicit VtkRotorSurface(void*);
+
+public:
+    VtkRotorSurface() = default;
+
+    /** @brief Set up the surface of a rotor's blades. See oc_build_vtu_rotor_surface for the contour. */
+    static VtkRotorSurface build(const RotorGeometry& rotor, const std::vector<double>& contour_x,
+                                 const std::vector<double>& contour_z);
+
+    /** @brief Non-owning copy. The copy shares the D-side object but does not destroy it. */
+    VtkRotorSurface(const VtkRotorSurface& o) : ptr_(o.ptr_), owned_(false) {}
+    VtkRotorSurface& operator=(const VtkRotorSurface&) = delete;
+
+    ~VtkRotorSurface();
+
+    VtkRotorSurface(VtkRotorSurface&& o) noexcept;
+    VtkRotorSurface& operator=(VtkRotorSurface&& o) noexcept;
+
+    operator bool() const { return ptr_ != nullptr; }
+};
+
 class VtkWing {
 private:
     friend struct detail::ptr_accessor;
@@ -1241,6 +1271,11 @@ public:
 void write_rotor_vtu(std::string_view filename, size_t step, size_t iteration,
                      const VtkRotor& vtk, const AircraftState& ac_state,
                      const RotorGeometry& geom);
+
+/** @brief Write the surface of a rotor's blades, where they are now. */
+void write_rotor_surface_vtu(std::string_view filename, size_t step, size_t rotor_idx,
+                             const VtkRotorSurface& vtk, const AircraftState& ac_state,
+                             const RotorGeometry& geom);
 
 void write_rotors_vtu(std::string_view filename, size_t step,
                       const std::vector<VtkRotor>& vtks,
@@ -1322,6 +1357,7 @@ namespace detail {
         static void* get(WingState& x) { return x.ptr_; }
         static void* get(WingLiftSurf& x) { return x.ptr_; }
         static void* get(VtkRotor& x) { return x.ptr_; }
+        static void* get(VtkRotorSurface& x) { return x.ptr_; }
         static void* get(VtkWing& x) { return x.ptr_; }
         static void* get(VtkWake& x) { return x.ptr_; }
         static void* get(VtkWingWake& x) { return x.ptr_; }

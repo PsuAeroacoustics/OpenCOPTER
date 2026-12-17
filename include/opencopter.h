@@ -124,6 +124,7 @@ typedef struct OC_WingLiftSurf OC_WingLiftSurf;
 typedef struct OC_WingPartGeometry OC_WingPartGeometry;
 typedef struct OC_WingState OC_WingState;
 typedef struct OC_VtkRotor OC_VtkRotor;
+typedef struct OC_VtkRotorSurface OC_VtkRotorSurface;
 typedef struct OC_VtkWing OC_VtkWing;
 typedef struct OC_VtkWake OC_VtkWake;
 typedef struct OC_VtkWingWake OC_VtkWingWake;
@@ -599,6 +600,12 @@ OC_VtkRotor* oc_build_vtu_rotor(OC_RotorGeometry* rotor);
 void oc_write_rotor_vtu(const char*, size_t, size_t, OC_VtkRotor*, OC_AircraftState*, OC_RotorGeometry*);
 void oc_write_rotors_vtu(const char*, size_t, OC_VtkRotor**, size_t, OC_AircraftState*, OC_Aircraft*);
 void oc_vtk_rotor_destroy(OC_VtkRotor* vtk);
+/* The surface of the blades, for drawing them: contour_x holds the chordwise positions of the points around a section (1 at the
+ * trailing edge, over the upper surface to 0 and back along the lower one), contour_z their heights over the chord, for each element
+ * of each blade, points fastest. Returns NULL if num_z isn't num_contour times the number of elements of all blades. */
+OC_VtkRotorSurface* oc_build_vtu_rotor_surface(OC_RotorGeometry* rotor, const double* contour_x, size_t num_contour, const double* contour_z, size_t num_z);
+void oc_write_rotor_surface_vtu(const char*, size_t iteration, size_t rotor_idx, OC_VtkRotorSurface*, OC_AircraftState*, OC_RotorGeometry*);
+void oc_vtk_rotor_surface_destroy(OC_VtkRotorSurface* vtk);
 OC_VtkWing* oc_build_vtu_wing(OC_WingGeometry* wing);
 void oc_write_wing_vtu(const char*, size_t, size_t, OC_VtkWing*, OC_AircraftState*, OC_WingGeometry*);
 void oc_vtk_wing_destroy(OC_VtkWing* vtk);

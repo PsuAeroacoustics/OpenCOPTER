@@ -9,6 +9,7 @@ sys.path.append(f'{os.path.dirname(os.path.realpath(__file__))}/dependencies/wop
 from libopencopter import *
 from libwopwopd import *
 import wopwop_input_files_generator
+import blade_surface
 import numpy as np
 from scipy.integrate import simpson
 import scipy.io
@@ -65,7 +66,7 @@ def elastic_twist_at_azimuth(a: list[float], b: list[float], azimuth: float):
 	h, _ = fourier_series(a, b, 1.0, azimuth)
 	return h
 
-def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write_wake, output_base, vtu_output_path, wopwop_output_path, do_compute, flight_condition, computational_parameters, observer, acoustics, wake_lengths, results, wopwop_motion, bwi_params, geom_directory):
+def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write_wake, output_base, vtu_output_path, wopwop_output_path, do_compute, flight_condition, computational_parameters, observer, acoustics, wake_lengths, results, wopwop_motion, bwi_params, geom_directory, blade_output = "both", component_dict = {}):
 	if not path.isdir(wopwop_output_path):
 		makedirs(wopwop_output_path, exist_ok=True)
 
@@ -97,6 +98,12 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 	d_psi = d_psi*np.abs(omegas)/np.max(np.abs(omegas))
 
 	vtk_rotors = [build_base_vtu_rotor(vehicle.aircraft.rotors[rotor_idx]) for rotor_idx in range(num_rotors)]
+	vtk_surfaces = []
+	if write_wake and blade_output != "line":
+		vtk_surfaces = [
+			build_base_vtu_rotor_surface(rotor, blade_surface.CONTOUR_X.tolist(), blade_surface.rotor_contours(rotor, component_dict, geom_directory))
+			for rotor in vehicle.aircraft.rotors
+		]
 	vtk_wake = build_base_vtu_wake(vehicle.wake_history.history[0])
 	vtk_wing = [build_base_vtu_wing(vehicle.aircraft.wings[w_idx]) for w_idx in range(num_wings)]
 
@@ -1011,7 +1018,10 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 				if write_wake and (converged_revolutions >= (post_conv_revolutions - 1)):
 					for rotor_idx in range(num_rotors):
 						print("writing rotor and wake vtu")
-						write_rotor_vtu(f"{vtu_output_path}/rotor", acoustic_iteration, rotor_idx, vtk_rotors[rotor_idx], vehicle.ac_state.rotor_states[rotor_idx], vehicle.aircraft.rotors[rotor_idx])
+						if blade_output != "surface":
+							write_rotor_vtu(f"{vtu_output_path}/rotor", acoustic_iteration, rotor_idx, vtk_rotors[rotor_idx], vehicle.ac_state.rotor_states[rotor_idx], vehicle.aircraft.rotors[rotor_idx])
+						if blade_output != "line":
+							write_rotor_surface_vtu(f"{vtu_output_path}/rotor_surface", acoustic_iteration, rotor_idx, vtk_surfaces[rotor_idx], vehicle.ac_state.rotor_states[rotor_idx], vehicle.aircraft.rotors[rotor_idx])
 						write_wake_vtu(f"{vtu_output_path}/wake", acoustic_iteration, vtk_wake, vehicle.wake_history.history[0])
 					
 					for wing_idx in range(num_wings):

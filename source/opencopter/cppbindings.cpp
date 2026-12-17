@@ -59,6 +59,7 @@ CAST(OC_WingState)
 CAST(OC_WingLiftSurf)
 CAST(OC_WingPartGeometry)
 CAST(OC_VtkRotor)
+CAST(OC_VtkRotorSurface)
 CAST(OC_VtkWing)
 CAST(OC_VtkWake)
 CAST(OC_VtkWingWake)
@@ -107,6 +108,7 @@ CAST(OC_VtkWingWake)
     static inline OC_WingLiftSurf* wls(const WingLiftSurf& x){ return cast_OC_WingLiftSurf(detail::ptr_accessor::get(const_cast<WingLiftSurf&>(x))); }
     static inline OC_VtkRotor* vr(VtkRotor& x){ return cast_OC_VtkRotor(detail::ptr_accessor::get(x)); }
     static inline OC_VtkRotor* vr(const VtkRotor& x){ return cast_OC_VtkRotor(detail::ptr_accessor::get(const_cast<VtkRotor&>(x))); }
+    static inline OC_VtkRotorSurface* vrs(const VtkRotorSurface& x){ return cast_OC_VtkRotorSurface(detail::ptr_accessor::get(const_cast<VtkRotorSurface&>(x))); }
     static inline OC_VtkWing* vw(VtkWing& x){ return cast_OC_VtkWing(detail::ptr_accessor::get(x)); }
     static inline OC_VtkWing* vw(const VtkWing& x){ return cast_OC_VtkWing(detail::ptr_accessor::get(const_cast<VtkWing&>(x))); }
     static inline OC_VtkWake* vkw(VtkWake& x){ return cast_OC_VtkWake(detail::ptr_accessor::get(x)); }
@@ -1191,6 +1193,23 @@ VtkWingWake VtkWingWake::build(const WingGeometry& w, const WingLiftSurf& l) {
     return VtkWingWake(raw);
 }
 
+VtkRotorSurface::VtkRotorSurface(void* p) : ptr_(p), owned_(true) {
+#ifndef NDEBUG
+    if (!p) std::cerr << "WARNING: VtkRotorSurface constructed with null pointer\n";
+#endif
+}
+VtkRotorSurface::~VtkRotorSurface() { if(owned_ && ptr_) { oc_vtk_rotor_surface_destroy(vrs(*this)); ptr_ = nullptr; } }
+VtkRotorSurface::VtkRotorSurface(VtkRotorSurface&& o) noexcept : ptr_(o.ptr_), owned_(o.owned_) { o.ptr_=nullptr; o.owned_=false; }
+VtkRotorSurface& VtkRotorSurface::operator=(VtkRotorSurface&& o) noexcept {
+    if(this!=&o){if(owned_&&ptr_)oc_vtk_rotor_surface_destroy(vrs(*this));ptr_=o.ptr_;owned_=o.owned_;o.ptr_=nullptr;o.owned_=false;} return *this;
+}
+VtkRotorSurface VtkRotorSurface::build(const RotorGeometry& r, const std::vector<double>& contour_x,
+                                        const std::vector<double>& contour_z) {
+    OC_VtkRotorSurface* raw = oc_build_vtu_rotor_surface(rgp(r), contour_x.data(), contour_x.size(), contour_z.data(), contour_z.size());
+    OC_CHECK(raw, "VtkRotorSurface::build: contour_z needs one height per contour point per element of each blade");
+    return VtkRotorSurface(raw);
+}
+
 // ========================================================================
 //  VTK Write Functions
 // ========================================================================
@@ -1198,6 +1217,11 @@ VtkWingWake VtkWingWake::build(const WingGeometry& w, const WingLiftSurf& l) {
 void write_rotor_vtu(std::string_view filename, size_t step, size_t iteration,
     const VtkRotor& vtk, const AircraftState& ac_state, const RotorGeometry& geom) {
     oc_write_rotor_vtu(std::string(filename).c_str(), step, iteration, vr(vtk), ast(ac_state), rgp(geom));
+}
+
+void write_rotor_surface_vtu(std::string_view filename, size_t step, size_t rotor_idx,
+    const VtkRotorSurface& vtk, const AircraftState& ac_state, const RotorGeometry& geom) {
+    oc_write_rotor_surface_vtu(std::string(filename).c_str(), step, rotor_idx, vrs(vtk), ast(ac_state), rgp(geom));
 }
 
 void write_rotors_vtu(std::string_view filename, size_t step,
