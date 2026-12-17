@@ -249,6 +249,14 @@ class HuangPeters : Inflow {
 		return huang_peters.release_point_advection;
 	}
 
+	void set_thrust_scaled_loads(bool enabled) {
+		huang_peters.thrust_scaled_loads = enabled;
+	}
+
+	bool get_thrust_scaled_loads() {
+		return huang_peters.thrust_scaled_loads;
+	}
+
 	double[] in_plane_inflow_at(double x, double y, double z) {
 		auto xyz = Vector!(4, Chunk)(0);
 		xyz[0][] = x;
@@ -2942,13 +2950,24 @@ extern(C) void PydMain() {
 		}),
 		Def!(HuangPeters.set_release_point_advection, void function(bool), Docstring!q{
 			Convect the trailed vortices of the rotor by where they left the blade, with the
-			velocity at their undeformed positions, and scale the loads of the model to the
-			thrust of the rotor. Off by default. Set it before the first step.
+			velocity at their undeformed positions. It changes only where the wake reads the
+			induced velocity, not the scale of the loads (see set_thrust_scaled_loads). Off by
+			default.
 
 			:param enabled: Whether to convect the wake by its release points.
 		}),
 		Def!(HuangPeters.get_release_point_advection, bool function(), Docstring!q{
 			:return: Whether the trailed vortices are convected by where they left the blade.
+		}),
+		Def!(HuangPeters.set_thrust_scaled_loads, void function(bool), Docstring!q{
+			Scale the loads of the model to the thrust of the rotor, so that the induced
+			velocities are those momentum theory asks of the thrust. Off by default, which
+			keeps the old scale, 2/pi of that. Set it before the first step.
+
+			:param enabled: Whether to scale the loads to the thrust.
+		}),
+		Def!(HuangPeters.get_thrust_scaled_loads, bool function(), Docstring!q{
+			:return: Whether the loads of the model are scaled to the thrust of the rotor.
 		}),
 		Def!(HuangPeters.in_plane_inflow_at, double[] function(double, double, double), Docstring!q{
 			The in-plane components of the induced velocity at one point.
