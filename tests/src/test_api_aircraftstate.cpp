@@ -468,6 +468,27 @@ TEST(AircraftState, BladeStateDCMZeroWhenAirfoilHasNoMoment) {
     }
 }
 
+TEST(AircraftState, BladeTorquesSumToTheRotors) {
+    // Each blade's C_Q is its share of the rotor's torque.
+    oc_test::SmallRotor rotor(-2.0*M_PI/180.0, false, 50, true);
+    for (size_t i = 0; i < 3; ++i) ASSERT_EQ(rotor.step(i), 0) << oc_simulation_last_error();
+
+    OC_RotorState* rs = oc_aircraft_state_get_rotor_state(rotor.state, 0);
+    double rotor_C_Q = 0.0;
+    oc_rotor_state_get_C_Q(rs, &rotor_C_Q);
+    ASSERT_TRUE(std::isfinite(rotor_C_Q));
+    EXPECT_GT(rotor_C_Q, 0.0);
+
+    double sum = 0.0;
+    for (size_t b = 0; b < rotor.num_blades; ++b) {
+        const double blade_C_Q = oc_blade_state_get_C_Q(oc_rotor_state_get_blade_state(rs, b));
+        ASSERT_TRUE(std::isfinite(blade_C_Q)) << "blade " << b;
+        EXPECT_GT(blade_C_Q, 0.0) << "blade " << b;
+        sum += blade_C_Q;
+    }
+    EXPECT_NEAR(sum, rotor_C_Q, 1.0e-12*std::abs(rotor_C_Q));
+}
+
 TEST(AircraftState, BladeStateDCMFollowsAirfoilMoment) {
     if (!oc_neuralfoil_available()) GTEST_SKIP() << "built without libNeuralFoil";
     OC_NeuralFoilOptions options;

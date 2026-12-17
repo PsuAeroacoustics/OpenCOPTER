@@ -1058,6 +1058,10 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 		blade_state.C_Mz += root.C_Mz;
 	}
 
+	// The blade's share of the rotor's torque: its moments about the shaft,
+	// through the aerodynamic frame, as compute_rotor_properties sums them.
+	blade_state.C_Q = (rotor.frame.parent.inverse_global_matrix*(aero_frame.to_global*Vec4(0.0, blade_state.C_My, blade_state.C_Mz, 0.0)))[2];
+
 	// Nitya, 09.14
 	
 	static if(!isInstanceOf!(DynamicInflowWake, W))
