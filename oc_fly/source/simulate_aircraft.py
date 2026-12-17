@@ -23,20 +23,32 @@ TRIM_MODE_COLLECTIVE = 0
 TRIM_MODE_SHARED_COLLECTIVE = 1
 TRIM_MODE_RPM = 2
 
-def flapping_at_azimuth(a: list[float], b: list[float], w: float, azimuth: float):
+def fourier_series(a: list[float], b: list[float], w: float, azimuth: float):
+	"""A Fourier series in the azimuth and its derivative by azimuth.
+
+	a[0] + sum over k >= 1 of a[k] cos(k w azimuth) + b[k-1] sin(k w azimuth):
+	a holds the mean and the cosine terms, b the sine terms from k = 1. Either
+	list may be short or empty, and a missing entry counts as zero.
+	"""
 	h = 0
 	h_star = 0
 
-	for idx in range(len(a)):
+	for idx in range(max(len(a), len(b) + 1)):
+		a_k = a[idx] if idx < len(a) else 0.0
+		b_k = b[idx - 1] if 0 < idx <= len(b) else 0.0
+
 		cos = math.cos(w*float(idx)*azimuth)
 		sin = math.sin(w*float(idx)*azimuth)
 
-		h = h + a[idx]*cos + b[idx - 1]*sin
+		h = h + a_k*cos + b_k*sin
 
 		if idx > 0:
-			h_star = h_star + (-w*float(idx)*a[idx]*sin) + w*float(idx)*b[idx - 1]*cos
+			h_star = h_star + (-w*float(idx)*a_k*sin) + w*float(idx)*b_k*cos
 
 	return (h, h_star)
+
+def flapping_at_azimuth(a: list[float], b: list[float], w: float, azimuth: float):
+	return fourier_series(a, b, w, azimuth)
 
 def upward_flapping_at_azimuth(a: list[float], b: list[float], axis_y: float, azimuth: float):
 	"""The upward flapping angle of a blade, and its derivative by azimuth.
@@ -50,14 +62,7 @@ def upward_flapping_at_azimuth(a: list[float], b: list[float], axis_y: float, az
 	return (-axis_y*h, -axis_y*h_star)
 
 def elastic_twist_at_azimuth(a: list[float], b: list[float], azimuth: float):
-	h = 0
-
-	for idx in range(len(a)):
-		cos = math.cos(float(idx)*azimuth)
-		sin = math.sin(float(idx)*azimuth)
-
-		h = h + a[idx]*cos + b[idx - 1]*sin
-
+	h, _ = fourier_series(a, b, 1.0, azimuth)
 	return h
 
 def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write_wake, output_base, vtu_output_path, wopwop_output_path, do_compute, flight_condition, computational_parameters, observer, acoustics, wake_lengths, results, wopwop_motion, bwi_params, geom_directory):
@@ -602,9 +607,9 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 				if m['blade_element_func'] == 'flapping':
 					hinges = [name for name in wopwop_motion if m['frame'] in (name, name[0:-2])]
 					axis_y = wopwop_motion[hinges[0]]["vector"][1] if hinges else 1.0
-					blade_flapping = lambda az, a=m['cos'], b=m['sin'], axis_y=axis_y: upward_flapping_at_azimuth(a, b, axis_y, az)
+					blade_flapping = lambda az, a=m['cos'], b=m.get('sin', []), axis_y=axis_y: upward_flapping_at_azimuth(a, b, axis_y, az)
 				elif m['blade_element_func'] == 'pitching':
-					elastic_twist = lambda az, a=m['cos'], b=m['sin']: elastic_twist_at_azimuth(a, b, az)
+					elastic_twist = lambda az, a=m['cos'], b=m.get('sin', []): elastic_twist_at_azimuth(a, b, az)
 
 		# Prescribed elastic twist of a rotor's blades, linear in r/R from
 		# zero at the centre: r/R times a Fourier series in the standard
@@ -984,13 +989,18 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 
 					betas[rotor_idx,0,:] = betas[rotor_idx,0,:] + dt*abs(omegas[rotor_idx])*flapping_ode(betas[rotor_idx,0,:])
 
+					# betas[..., 1] is d(beta)/d(psi); the solver takes the
+					# flapping rate in rad/s (the ODE above is advanced with
+					# dt*|omega|), so scale by |omega|.
+					flap_rate = abs(omegas[rotor_idx])*betas[rotor_idx, 0, 1]
+
 					for blade_idx in range(rotor_state.blade_states.length()):
 						if blade_idx == 0:
 							vehicle.aircraft.rotors[rotor_idx].blades[blade_idx].frame.parent.set_rotation(Vec3([math.sin(delta_3), math.cos(delta_3), 0]), -betas[rotor_idx, 0, 0])
-							vehicle.input_state.rotor_inputs[rotor_idx].blade_flapping_rate[blade_idx] = -betas[rotor_idx, 0, 1]
+							vehicle.input_state.rotor_inputs[rotor_idx].blade_flapping_rate[blade_idx] = -flap_rate
 						else:
 							vehicle.aircraft.rotors[rotor_idx].blades[blade_idx].frame.parent.set_rotation(Vec3([math.sin(delta_3), math.cos(delta_3), 0]), betas[rotor_idx, 0, 0])
-							vehicle.input_state.rotor_inputs[rotor_idx].blade_flapping_rate[blade_idx] = betas[rotor_idx, 0, 1]
+							vehicle.input_state.rotor_inputs[rotor_idx].blade_flapping_rate[blade_idx] = flap_rate
 
 			loading_data.time = dt*acoustic_iteration
 
@@ -1610,7 +1620,7 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 		min_obs_dist = math.inf
 		max_obs_dist = -math.inf
 
-		dist_multiplier = vehicle.aircraft.rotors[observer["reference_rotor"]].radius if observer["radii_relative"] else 1.0
+		dist_multiplier = vehicle.aircraft.rotors[observer["reference_rotor"]].radius if observer.get("radii_relative", False) else 1.0
 
 		if observer["type"] == "plane":
 			obs_x = np.linspace(observer['min'][0], observer['max'][0], observer['nb'][0])

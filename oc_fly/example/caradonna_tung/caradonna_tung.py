@@ -17,7 +17,8 @@ next to the measurements. The test did not measure torque.
 Cases are named by collective and rpm, as in `list`; `subset` (the default)
 is 5, 8 and 12 deg at M_tip 0.44 and 0.79, `all` every case. The three kinds
 of run go to separate directories under OUT, and `compare` shows those it
-finds.
+finds. Each case's directory also holds run_settings.json, the --order and
+--revs it was run with, which `compare` prints.
 
 Run with the OpenCOPTER python module importable (PYTHONPATH at the
 repository root, as for oc_fly).
@@ -40,6 +41,7 @@ D_PSI = 1.0                         # deg; also the spacing of the wake ages
 STATIONS = (0.50, 0.68, 0.80, 0.89, 0.96)
 SUBSET = ('c05_1250', 'c08_1250', 'c12_1250', 'c05_2268', 'c08_2250', 'c12_2280')
 VARIANTS = ('contraction', 'no_contraction', 'release_point')
+SETTINGS_FILE = 'run_settings.json'
 
 
 def read_csv(name):
@@ -93,6 +95,15 @@ def results_file(out, variant, tag):
     return os.path.join(out, variant, tag, 'caradonna_tung', tag, 'results.mat')
 
 
+def run_settings(out, variant, tag):
+    """The --order and --revs a case was run with, or None if no run_settings.json is there (a run from before they were recorded)."""
+    try:
+        with open(os.path.join(out, variant, tag, SETTINGS_FILE)) as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return None
+
+
 def run_case(out, variant, tag, case, revs, order, dry_run):
     d = os.path.join(out, variant, tag)
     os.makedirs(d, exist_ok=True)
@@ -105,6 +116,8 @@ def run_case(out, variant, tag, case, revs, order, dry_run):
     mat = results_file(out, variant, tag)
     if os.path.exists(mat):
         os.remove(mat)              # so that a failed rerun does not leave the old result
+    with open(os.path.join(d, SETTINGS_FILE), 'w') as f:
+        json.dump({'order': list(order), 'revs': revs}, f)
     env = dict(os.environ, PYTHONPATH=os.pathsep.join(filter(None, [REPO, os.environ.get('PYTHONPATH')])))
     with open(os.path.join(d, 'stdout.log'), 'w') as log:
         subprocess.run(cmd, cwd=d, stdout=log, stderr=subprocess.STDOUT, env=env)
@@ -174,6 +187,10 @@ def compare(out, plots):
         print(f'\n{tag}: collective {c["collective"]:g} deg, {c["rpm"]:g} rpm, M_tip {c["M_tip"]:.3f} (Table {c["table"]})')
         if c['note']:
             print(f'  measured data: {c["note"]}')
+        for v in names:
+            settings = run_settings(out, v, tag)
+            if settings:
+                print(f'  {v} run with Huang-Peters order ({settings["order"][0]}, {settings["order"][1]}), {settings["revs"]} revolutions')
         print(f'{"":>18}{"measured":>10}{head}')
         row('C_T', c['C_T'], [p['C_T'] for p in pred.values()], '.5f')
         row('C_T, 5 stations', station_thrust(c['cl']), [station_thrust(np.interp(STATIONS, p['x'], p['cl'])) for p in pred.values()], '.5f')

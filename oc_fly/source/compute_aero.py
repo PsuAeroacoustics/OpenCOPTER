@@ -28,17 +28,7 @@ def static_motion(angle, vec, frame, rotor_inputs, r_idx):
 	frame.set_rotation(vec, angle)
 
 def fourier_motion(a: list[float], b: list[float], dt: float, frame: Frame, motion_axis: Vec3, azimuth_offset: float, rotor_inputs, _r_idx):
-	h = 0
-	h_star = 0
-
-	for idx in range(len(a)):
-		cos = math.cos(float(idx)*(rotor_inputs[_r_idx].azimuth + azimuth_offset))
-		sin = math.sin(float(idx)*(rotor_inputs[_r_idx].azimuth + azimuth_offset))
-
-		h = h + a[idx]*cos + b[idx - 1]*sin
-
-		if idx > 0:
-			h_star = h_star + (-float(idx)*a[idx]*sin) + float(idx)*b[idx - 1]*cos
+	h, _ = simulate_aircraft.fourier_series(a, b, 1.0, rotor_inputs[_r_idx].azimuth + azimuth_offset)
 
 	frame.set_rotation(motion_axis, h)
 
@@ -647,6 +637,35 @@ def build_aircraft(geometry, requested_elements, geom_directory, motion, trim_fr
 
 	return aircraft, motion_dict, trim_axis_dict, components_dict
 
+MAX_INFLOW_ORDER = 8	# some pairs above this are numerically unstable
+
+def per_rotor_bools(settings, name, num_rotors, default):
+	"""One bool per rotor from a setting that is a bool (for every rotor) or a list of exactly one bool per rotor; default (a list, one per rotor) if the setting is absent."""
+	if name not in settings:
+		return list(default)
+	value = settings[name]
+	if isinstance(value, bool):
+		return [value]*num_rotors
+	if isinstance(value, list) and len(value) == num_rotors and all(isinstance(v, bool) for v in value):
+		return list(value)
+	raise ValueError(f"{name} must be true or false, or a list of {num_rotors} of them, one per rotor; got {value!r}")
+
+def per_rotor_inflow_orders(settings, num_rotors):
+	"""One Huang-Peters order (Mo, Me) per rotor from "inflow_order", one pair [Mo, Me] of integers from 1 to MAX_INFLOW_ORDER for every rotor or a list of exactly one such pair per rotor; None if the setting is absent."""
+	value = settings.get("inflow_order")
+	if value is None:
+		return None
+
+	def is_pair(pair):
+		return (isinstance(pair, (list, tuple)) and len(pair) == 2
+				and all(isinstance(o, int) and not isinstance(o, bool) and 1 <= o <= MAX_INFLOW_ORDER for o in pair))
+
+	if is_pair(value):
+		return [tuple(value)]*num_rotors
+	if isinstance(value, (list, tuple)) and len(value) == num_rotors and all(is_pair(pair) for pair in value):
+		return [tuple(pair) for pair in value]
+	raise ValueError(f"inflow_order must be one pair [Mo, Me] of integers from 1 to {MAX_INFLOW_ORDER}, or a list of {num_rotors} such pairs, one per rotor; got {value!r}")
+
 def shed_wake_counts(computational_parameters, omegas):
 	"""Time steps between shed vortex releases, and shed vortices kept, per
 	rotor; both must round to at least 1."""
@@ -745,8 +764,8 @@ def compute_aero(log_file, args, output_base, do_compute, case, result_queue):
 					if (child.name == child_motion["frame"]) or (child.name[0:-2] == child_motion["frame"]):
 						if motion_vec_dict[child.name][1] == "fourier":
 							log_file.write(f"Adding fourier motion lambda for frame {child.name} with azimuth offset {azimuth_offset}. Part of rotor {r_idx}\n")
-							motion_lambda = lambda rotor_inputs, cos=child_motion["cos"], sin=child_motion["sin"], dt=dt, frame=child, vec=motion_vec_dict[child.name][0], azimuth_offset=azimuth_offset, _r_idx=r_idx: fourier_motion(cos, sin, dt, frame, vec, azimuth_offset, rotor_inputs, _r_idx)
-							wopwop_motion[child.name] = {"type": "fourier", "A": child_motion["cos"], "B": child_motion["sin"], "vector": motion_vec_dict[child.name][0]}
+							motion_lambda = lambda rotor_inputs, cos=child_motion["cos"], sin=child_motion.get("sin", []), dt=dt, frame=child, vec=motion_vec_dict[child.name][0], azimuth_offset=azimuth_offset, _r_idx=r_idx: fourier_motion(cos, sin, dt, frame, vec, azimuth_offset, rotor_inputs, _r_idx)
+							wopwop_motion[child.name] = {"type": "fourier", "A": child_motion["cos"], "B": child_motion.get("sin", []), "vector": motion_vec_dict[child.name][0]}
 
 						elif motion_vec_dict[child.name][1] == "constant":
 							omega = child_motion["omega"]
@@ -905,14 +924,11 @@ def compute_aero(log_file, args, output_base, do_compute, case, result_queue):
 	# states are forced at twice per revolution. At a shallow wake angle a few
 	# states resolve that poorly: at mu 0.164 the 1/7-scale AH-1/OLS wake is
 	# smooth with (2, 1) but kinks by a chord or more with (4, 2) or (6, 4).
-	inflow_order = flight_condition.get("inflow_order")
-	MAX_INFLOW_ORDER = 8	# some pairs above this are numerically unstable
+	inflow_orders = per_rotor_inflow_orders(flight_condition, num_rotors)
 	def huang_peters(rotor_idx):
 		order = (2, 1) if num_blades[rotor_idx] == 2 else (4, 2)
-		if inflow_order is not None:
-			order = inflow_order[rotor_idx] if isinstance(inflow_order[0], list) else inflow_order
-			if len(order) != 2 or not all(isinstance(o, int) and 1 <= o <= MAX_INFLOW_ORDER for o in order):
-				raise ValueError(f"inflow_order must be two integers from 1 to {MAX_INFLOW_ORDER}, or one such pair per rotor; got {order}")
+		if inflow_orders is not None:
+			order = inflow_orders[rotor_idx]
 			log_file.write(f"Rotor {rotor_idx}: Huang-Peters inflow of order ({order[0]}, {order[1]})\n")
 		return HuangPeters(*order, rotorcraft_system.rotors[rotor_idx], rotorcraft_input_state.rotor_inputs[rotor_idx], dt)
 
@@ -934,26 +950,37 @@ def compute_aero(log_file, args, output_base, do_compute, case, result_queue):
 	else:
 		rotorcraft_inflows = [huang_peters(r_idx) for r_idx in range(num_rotors)]
 	
-	# Convect the wake with the in-plane components of the Huang-Peters
-	# induced velocity as well as the axial one. One value, or one per rotor.
-	in_plane = flight_condition.get("inflow_in_plane", False)
+	# Each of these settings is one bool for every rotor, or one per rotor.
+	#  inflow_in_plane: convect the wake with the in-plane components of the
+	#    Huang-Peters induced velocity as well as the axial one.
+	#  inflow_release_point: convect each rotor's trailed vortices by where
+	#    they left the blade.
+	#  inflow_thrust_scaled_loads: scale the loads of the model to the rotor's
+	#    thrust; by default as inflow_release_point is, as it has always been.
+	all_off = [False]*num_rotors
+	in_plane = per_rotor_bools(flight_condition, "inflow_in_plane", num_rotors, all_off)
+	release_point = per_rotor_bools(flight_condition, "inflow_release_point", num_rotors, all_off)
+	thrust_scaled_loads = per_rotor_bools(flight_condition, "inflow_thrust_scaled_loads", num_rotors, release_point)
+
+	def huang_peters_only(name, r_idx, rotor_inflow):
+		if not isinstance(rotor_inflow, HuangPeters):
+			raise ValueError(f"{name} needs the huang_peters inflow model (rotor {r_idx})")
+
 	for r_idx, rotor_inflow in enumerate(rotorcraft_inflows):
-		rotor_in_plane = in_plane[r_idx] if isinstance(in_plane, list) else in_plane
-		if rotor_in_plane:
-			if not isinstance(rotor_inflow, HuangPeters):
-				raise ValueError("inflow_in_plane needs the huang_peters inflow model")
+		if in_plane[r_idx]:
+			huang_peters_only("inflow_in_plane", r_idx, rotor_inflow)
 			rotor_inflow.set_in_plane_velocities(True)
 			log_file.write(f"Rotor {r_idx}: wake convected with the in-plane induced velocity\n")
 
-	# Convect each rotor's trailed vortices by where they left the blade, with
-	# the inflow scaled to the rotor's thrust. One value, or one per rotor.
-	release_point = flight_condition.get("inflow_release_point", False)
-	for r_idx, rotor_inflow in enumerate(rotorcraft_inflows):
-		if release_point[r_idx] if isinstance(release_point, list) else release_point:
-			if not isinstance(rotor_inflow, HuangPeters):
-				raise ValueError("inflow_release_point needs the huang_peters inflow model")
+		if release_point[r_idx]:
+			huang_peters_only("inflow_release_point", r_idx, rotor_inflow)
 			rotor_inflow.set_release_point_advection(True)
 			log_file.write(f"Rotor {r_idx}: trailed vortices convected by their release points\n")
+
+		if thrust_scaled_loads[r_idx]:
+			huang_peters_only("inflow_thrust_scaled_loads", r_idx, rotor_inflow)
+			rotor_inflow.set_thrust_scaled_loads(True)
+			log_file.write(f"Rotor {r_idx}: loads of the inflow model scaled to the thrust\n")
 
 	wing_inflows = [WingInflow(rotorcraft_system.wings[w_idx], rotorcraft_input_state.wing_inputs[w_idx], wing_lift_surfaces[w_idx]) for w_idx in range(num_wings)]
 	#print(len(wing_inflows))
