@@ -1691,6 +1691,28 @@ extern(C) void oc_aircraft_state_get_freestream(const OC_AircraftState* state, O
     if (s !is null && result_out !is null) *result_out = vec4_to_oc_vec4((*s).freestream);
 }
 
+extern(C) int oc_aircraft_state_set_fuselage(OC_AircraftState* state, OC_Frame* frame, OC_Vec3 hub, double length, double center_height, double lowest) {
+    auto s = cast(AircraftState*)state;
+    if (s is null || frame is null) return -1;
+    try {
+        (*s).set_fuselage(cast(Frame*)frame, oc_vec3_to_vec3(hub), length, center_height, lowest);
+    } catch (Exception) {
+        return -1;
+    }
+    return 0;
+}
+
+extern(C) int oc_aircraft_state_add_fuselage_term(OC_AircraftState* state, double amplitude, double decay, double x_0, double stretch_x, double stretch_y, double exponent) {
+    auto s = cast(AircraftState*)state;
+    if (s is null) return -1;
+    try {
+        (*s).add_fuselage_term(amplitude, decay, x_0, stretch_x, stretch_y, exponent);
+    } catch (Exception) {
+        return -1;
+    }
+    return 0;
+}
+
 // ========================================================================
 //  WakeHistory accessor functions
 // ========================================================================

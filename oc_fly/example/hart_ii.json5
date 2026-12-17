@@ -127,8 +127,8 @@
 						// n_crit 4 corresponds to about 0.55% turbulence
 						// (Mack: n_crit = -8.43 - 2.4 ln Tu). On the BL case it
 						// gives 17.4 kW against 18.3 kW measured; n_crit 9
-						// gives 15.5 kW, and tripping both surfaces (xtr: 0.05)
-						// gives 22.0 kW (all with r_0 1.0). NeuralFoil is incompressible, so
+						// gives 15.6 kW, and tripping both surfaces (xtr: 0.05)
+						// gives 21.7 kW (all with r_0 1.0 and no fuselage). NeuralFoil is incompressible, so
 						// Prandtl-Glauert lift scaling and a drag-divergence
 						// increment are added.
 						type: "neuralfoil",
@@ -140,7 +140,7 @@
 						n_crit: 4.0,
 						compressibility: "prandtl_glauert_drag_divergence",
 
-						// The C81 deck behaves as fully turbulent: 22.0 kW on the
+						// The C81 deck behaves as fully turbulent: 21.7 kW on the
 						// BL case, about three quarters of it profile power.
 						// type: "C81",
 						// extent: [

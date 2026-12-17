@@ -281,20 +281,20 @@ Each blade's bound circulation comes from a Weissinger-L lifting-line solution. 
 
 The `legacy` model keeps the earlier circulation model. Its results can still differ from earlier versions when the blade's frame chain rotates the blade about its span (feathering or elastic twist). Section pitch now enters only through theta, and inflow angles and section loads are taken in the blade frame with that rotation removed. Previously such a rotation also tilted the section forces, which leaked thrust moment into torque. Frame chains of azimuth, coning, flap and lag rotations give unchanged results. Three later corrections also apply to the legacy model and change its results slightly: the flapping velocity now enters the relative velocity exactly (it was a small-angle correction &minus;r&beta;&#775;/(Ω u<sub>T</sub>) to the angle of attack, singular at u<sub>T</sub> = 0, which the force resolution then subtracted out again, so the lift was not tilted by the flapping velocity); the tip vortex takes the circulation peak over the whole span (the search used to skip the inboard third and the last eight elements, so with 48 elements an outboard peak beyond element 39 was missed, and with eight elements nothing was searched); and a section at zero speed keeps its geometric angle instead of a 0/0 effective angle. In the legacy model the Weissinger-L trailers are semi-infinite and the vortex-wake tip vortex also acts on the blade, so the near wake is counted twice; a factor of one half on the Weissinger-L influence matrix compensated for this. The circulation is solved for a 2&pi; section from the geometric angle and converted to an effective angle with the airfoil's lift-curve slope, so the table's lift differs from the circulation's. Only the tip vortex is trailed.
 
-On the HART-II baseline case (trimmed to the measured thrust and hub moments, tip-vortex core `r_0` of 1.0 chord, wake-convergence stopping; 18.3 kW measured):
+On the HART-II baseline case (trimmed to the measured thrust and hub moments, tip-vortex core `r_0` of 1.0 chord, no [fuselage](#fuselage), 40 revolutions; 18.3 kW measured):
 
 | Airfoil data | Model | Power | &theta;<sub>0</sub> |
 |--------------|-------|-------|------|
-| C81 | `legacy` | 18.2 kW | 3.23&deg; |
-| C81 | `near_wake` | 22.0 kW | 3.48&deg; |
-| C81 | `near_wake`, tip vortex only (`num_trailers` 1) | 24.6 kW | 3.71&deg; |
-| NeuralFoil, `n_crit` 9 (XFOIL default) | `near_wake` | 15.5 kW | 3.73&deg; |
-| NeuralFoil, `n_crit` 4, Prandtl-Glauert + drag divergence (the example's setting) | `near_wake` | 17.4 kW | 3.31&deg; |
-| NeuralFoil, tripped at 5% chord, Prandtl-Glauert + drag divergence | `near_wake` | 22.0 kW | 3.35&deg; |
+| C81 | `legacy` | 17.8 kW | 3.27&deg; |
+| C81 | `near_wake` | 21.7 kW | 3.60&deg; |
+| C81 | `near_wake`, tip vortex only (`num_trailers` 1) | 24.5 kW | 3.81&deg; |
+| NeuralFoil, `n_crit` 9 (XFOIL default) | `near_wake` | 15.6 kW | 3.86&deg; |
+| NeuralFoil, `n_crit` 4, Prandtl-Glauert + drag divergence (the example's setting) | `near_wake` | 17.4 kW | 3.42&deg; |
+| NeuralFoil, tripped at 5% chord, Prandtl-Glauert + drag divergence | `near_wake` | 21.7 kW | 3.42&deg; |
 
-These runs predate the corrections to the prescribed flapping described under [HART-II Airloads and Noise](#hart-ii-airloads-and-noise) (the mean and even harmonics were inverted, and the flapping velocity was too small by &Omega;), and have not been rerun.
+These runs include the corrections to the prescribed flapping described under [HART-II Airloads and Noise](#hart-ii-airloads-and-noise), which moved the powers by at most 0.4 kW. The induced-power factors, and the near-wake angle, trailer and root-vortex studies below, are from before them.
 
-The legacy model's closer C81 power comes from errors that cancel. Its induced power is below the momentum-theory minimum for this thrust (an induced-power factor &kappa; of about 0.6). The near-wake model gives &kappa; &asymp; 1.2, a typical free-wake value, which leaves the C81 deck's fully turbulent profile power (about three quarters of the total) as the main source of the excess. The example's parameters use `r_0` of 0.85, which gives 17.7 kW. With `near_wake`, a near-wake angle of 24&deg;, 40&deg; or 80&deg; changes the power by under 0.4% at azimuth steps of 1&deg; and 0.5&deg;, and by under 0.1% in hover; going from 2 to 5 trailers changed it by under 0.3% before the corrections above. The root vortex matters, though: without it the tip vortex's circulation is never returned, and the power rises by 11%.
+The legacy model's closer C81 power comes from errors that cancel. Its induced power is below the momentum-theory minimum for this thrust (an induced-power factor &kappa; of about 0.6). The near-wake model gives &kappa; &asymp; 1.2, a typical free-wake value, which leaves the C81 deck's fully turbulent profile power (about three quarters of the total) as the main source of the excess. With `r_0` of 0.85, as in the example's parameters, it is 17.5 kW, and 16.9 kW with the fuselage the example also has. With `near_wake`, a near-wake angle of 24&deg;, 40&deg; or 80&deg; changes the power by under 0.4% at azimuth steps of 1&deg; and 0.5&deg;, and by under 0.1% in hover; going from 2 to 5 trailers changed it by under 0.3% before the corrections above. The root vortex matters, though: without it the tip vortex's circulation is never returned, and the power rises by 11%.
 
 Python:
 ```python
@@ -484,6 +484,7 @@ The ```flight_conditions``` field is an array of ```flight_condition``` objects 
 | ```inflow_in_plane``` | Optional, default ```false```. One value, or an array with one per rotor. When ```true``` the wake is convected with the in-plane (radial and azimuthal) components of the ```huang_peters``` induced velocity as well as the axial one. See [In-Plane Inflow](#in-plane-inflow) |
 | ```inflow_release_point``` | Optional, default ```false```. One value, or an array with one per rotor. When ```true``` each rotor's ```huang_peters``` inflow convects its trailed vortices by where they left the blade. See [Release-Point Advection](#release-point-advection) |
 | ```inflow_thrust_scaled_loads``` | Optional, a bool, or an array with one per rotor. When ```true``` each rotor's ```huang_peters``` field is scaled to the rotor's thrust, which makes it stronger than with the default scale. When absent it takes the value of that rotor's ```inflow_release_point```. See [Release-Point Advection](#release-point-advection) |
+| ```fuselage``` | Optional. The velocity of a fuselage on the blades and the wake, as a sum of analytic functions. See [Fuselage](#fuselage) |
 
 If multiple ```flight_condition```s are specified, oc_fly will simulate each one.
 
@@ -534,6 +535,49 @@ On the Caradonna&ndash;Tung rotor they take the excess thrust from 23&ndash;79% 
 
 The vortices are less low on average on the advancing side, but they do not come down fast enough over the rear of the disk, so the shape of their path is worse, and MV loses most of its BVI noise. They are off by default for that reason. Multi-rotor cases have not been compared.
 
+### Fuselage
+
+The flow around a fuselage crosses the rotor as upwash ahead of the hub and downwash behind it. `fuselage` in a flight condition adds that velocity on the blades and on the wake they leave, with the analytic model of van der Wall et al. (NASA/CR-2015-218840, eq. 3). There is none by default. With x aft, y to the advancing side of a counter-clockwise rotor and z up from the hub, all over the rotor radius, and d the height above the fuselage's center, the downwash over the freestream speed is the sum over the terms of
+
+```
+amplitude/(decay*d^2 + 1)/(stretch_x/d^2*|x - x_0|^exponent + stretch_y/d^2*y^2 + 1)
+```
+
+```JSON
+"fuselage": {
+	"center_height": -0.3,
+	"lowest": -0.1,
+	"terms": [
+		{"amplitude": -0.656, "decay": 53.5, "x_0": -0.426, "stretch_x": 1.023, "stretch_y": 1.394},
+		{"amplitude": 2.917, "decay": 198.0, "x_0": 0.232, "stretch_x": 2.615, "stretch_y": 2.921},
+		{"amplitude": 0.098, "decay": 34.0, "x_0": 1.0, "stretch_x": 0.568, "stretch_y": 1.480, "exponent": 6}
+	]
+}
+```
+
+`center_height` is the height of the fuselage's center above the hub, over the radius, and `lowest` the height below which the velocity is held constant: the report's fit covers &minus;0.1 &le; z/R &le; 0.2 and turns singular at the center. `exponent` is 2 unless given, and there are at most four terms. `hub` (m, in the aircraft's frame, default the origin) and `length` (m, default the first rotor's radius) are optional. From Python, `aircraft_state.set_fuselage(...)` and `add_fuselage_term(...)` do the same; C and C++ have functions of the same names.
+
+These are the constants of the HART-II test stand, used in `hart_ii_params.json5`. The report prints them only as curves against the angle of attack (its figs. 36&ndash;38); they are read from the vector graphics of those curves at 4.3&deg;. They hold for one angle of attack and no sideslip.
+
+On HART-II, trimmed, with `r_0` of 0.85, for BL / MN / MV:
+
+| | no fuselage | fuselage | measured |
+|---|---|---|---|
+| Lateral cyclic &Theta;<sub>C</sub> | 1.12 / 1.07 / 1.11&deg; | 1.47 / 1.43 / 1.44&deg; | 1.92 / 2.00 / 2.00&deg; |
+| Collective at 75% R | 3.44 / 3.69 / 3.35&deg; | 3.35 / 3.57 / 3.26&deg; | 3.8 / 3.9 / 3.8&deg; |
+| Power | 17.5 / 19.0 / 18.6 kW | 16.9 / 18.2 / 18.0 kW | 18.3 kW (BL) |
+| 1&ndash;9/rev airloads, correlation | 0.66 / 0.89 / 0.92 | 0.72 / 0.90 / 0.94 | |
+| 10&ndash;50/rev airloads, predicted/measured RMS | 1.08 / 0.89 / 1.08 | 1.29 / 0.93 / 1.11 | |
+| Tip vortices, RMS height error | 0.057 / 0.047 / 0.054 R | 0.053 / 0.045 / 0.050 R | |
+| BVISPL mean error | +1.8 / &minus;2.1 / &minus;2.2 dB | +1.5 / &minus;1.0 / &minus;2.6 dB | |
+
+The measured controls are from Smith et al., CEAS Aeronautical Journal 4 (2013), Table 6. The fuselage's largest effect is on the lateral cyclic. The shift of 0.33&ndash;0.36&deg; agrees with the report's own rotor simulation, about 0.3&deg; at this speed (fig. 63c), and closes about two fifths of the gap to the measurement. The power does not agree: that simulation has it rise by somewhat under 1 kW (fig. 65), and here it falls by 0.6&ndash;0.7 kW, away from the measurement. On BL, with the velocity on the blades alone, the fall is 0.7 kW, of which the fuselage's own velocity does only 0.1 kW; most of it is the wake's induced velocity, which changes as the loads shift around the disk. Which of the two is right is not established.
+
+- Only the component normal to the rotor plane is modelled. The deflection of the flow around the sides of the fuselage, which would also carry the wake sideways, is not.
+- The velocity does not react to the rotor: there is no blockage of the downwash, so this is not for hover or very low speed.
+- The inflow model does not see the fuselage.
+- With it the oldest part of the wake may not repeat from one revolution to the next, and the `wake` convergence test may never pass. The HART-II example runs for a fixed 40 revolutions instead, which gives the isolated rotor the same results as the `wake` test.
+
 ### HART-II Airloads and Noise
 
 `oc_fly/example/hart_ii` holds the HART-II measurements: M<sup>2</sup>c<sub>n</sub> at 87% radius (`CnM2_<case>_ca.tec`) and the BVI noise on the microphone traverse (`<case>-contour-meas.tec`) for the BL, MN and MV cases. Two scripts compare oc_fly runs against them, each taking any number of `LABEL=RUN_DIR` pairs:
@@ -553,12 +597,16 @@ The tip-vortex core radius `r_0` (in average chords) is an effective core, not t
 
 | `r_0` | 10&ndash;50/rev airloads, predicted/measured RMS (BL / MN / MV) | BVISPL mean error (BL / MN / MV) | Worst BVISPL RMS error |
 |-------|---------------------|------------------|-------|
-| 1.0 | 0.87 / 0.81 / 0.92 | &minus;1.1 / &minus;4.9 / &minus;3.1 dB | 6.3 dB |
-| 0.85 | 1.10 / 0.93 / 1.12 | +1.9 / &minus;2.9 / &minus;0.6 dB | 4.8 dB |
-| 0.7 | 1.41 / 1.07 / 1.46 | +4.7 / &minus;0.6 / +2.5 dB | 6.5 dB |
-| 0.5 | 2.22 / 1.34 / 1.90 | +8.2 / +2.7 / +5.4 dB | 9.3 dB |
+| 1.0 | 1.03 / 0.75 / 0.89 | &minus;1.2 / &minus;4.2 / &minus;5.1 dB | 6.4 dB |
+| 0.85 | 1.29 / 0.93 / 1.11 | +1.5 / &minus;1.0 / &minus;2.6 dB | 4.6 dB |
+| 0.7 | 1.44 / 1.12 / 1.39 | +4.8 / +1.4 / +0.2 dB | 6.5 dB |
+| 0.5 | 2.15 / 1.55 / 1.89 | +8.3 / +3.7 / +4.0 dB | 9.3 dB |
 
-The sweep was run before the circulation-peak, flapping-velocity and solver corrections described under [Bound Circulation and Near Wake](#bound-circulation-and-near-wake). The core was not refitted after them. With `r_0` held at 0.85, the 10&ndash;50/rev airloads ratio is now 1.15 / 0.94 / 1.13, the BVISPL mean error +1.9 / &minus;3.1 / &minus;0.6 dB and the worst BVISPL RMS error 4.9 dB. Almost all of the change comes from the circulation peak: in 12&ndash;13% of the blade's time steps the peak lies among the inboard third of the elements, which the old search skipped, and the old tip vortex was then 8&ndash;23% too weak. Those runs also had errors in the prescribed flapping, since corrected: the mean and even harmonics of the measured deflection were applied upside down, which put the blade tips 0.012 R too high in BL, and the flapping velocity was too small by a factor of &Omega; (oc_fly passed it per radian, the solver takes rad/s). With both corrected the airloads ratio is 1.08 / 0.89 / 1.08 and the BVISPL mean error +1.8 / &minus;2.1 / &minus;2.2 dB, with a worst RMS error of 4.6 dB. The correlation of the 1&ndash;9/rev airloads goes from 0.70 / 0.91 / 0.77 to 0.66 / 0.89 / 0.92. BL, MN and MV all took part in choosing `r_0`, so these are calibration cases rather than an independent check. No HART-II run outside the three, and no other rotor with measured BVI airloads, is included to validate it.
+The sweep is with the [fuselage](#fuselage) and with the corrected flapping. 0.85 was first chosen before both, and before the circulation-peak and solver corrections described under [Bound Circulation and Near Wake](#bound-circulation-and-near-wake); repeating the sweep did not move it. No one value suits all three cases: for no mean BVISPL error BL would take about 0.93, MN 0.79 and MV 0.71. The correlation of the 10&ndash;50/rev airloads does not favour 0.85 either: on BL and MN it is higher at 0.7, 0.62 and 0.59 against 0.53.
+
+The earlier flapping errors were that the mean and even harmonics of the measured deflection were applied upside down, which put the blade tips 0.012 R too high in BL, and that the flapping velocity was too small by a factor of &Omega; (oc_fly passed it per radian, the solver takes rad/s). Without the fuselage, correcting them took the airloads ratio at 0.85 from 1.15 / 0.94 / 1.13 to 1.08 / 0.89 / 1.08, the BVISPL mean error from +1.9 / &minus;3.1 / &minus;0.6 dB to +1.8 / &minus;2.1 / &minus;2.2 dB, and the correlation of the 1&ndash;9/rev airloads from 0.70 / 0.91 / 0.77 to 0.66 / 0.89 / 0.92.
+
+BL, MN and MV all took part in choosing `r_0`, so these are calibration cases rather than an independent check. No HART-II run outside the three, and no other rotor with measured BVI airloads, is included to validate it.
 
 ### Caradonna&ndash;Tung Rotor in Hover
 

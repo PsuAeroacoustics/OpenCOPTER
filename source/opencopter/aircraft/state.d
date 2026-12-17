@@ -2,6 +2,7 @@ module opencopter.aircraft.state;
 
 import opencopter.aircraft;
 import opencopter.config;
+import opencopter.fuselage;
 import opencopter.inflow;
 import opencopter.math;
 import opencopter.memory;
@@ -75,6 +76,18 @@ struct AircraftStateT(ArrayContainer _AC) {
 
 	Vec4 freestream;
 	Vec4 forces;
+
+	/// Velocity of the fuselage on the blades and the wake; none by default.
+	FuselageFlow fuselage;
+
+	/// Put a fuselage in the flow, without terms yet. See FuselageFlow.
+	void set_fuselage(Frame* frame, Vec3 hub, double length, double center_height, double lowest) {
+		fuselage = FuselageFlow(frame, hub, length, center_height, lowest);
+	}
+
+	void add_fuselage_term(double amplitude, double decay, double x_0, double stretch_x, double stretch_y, double exponent) {
+		fuselage.add_term(FuselageTerm(amplitude, decay, x_0, stretch_x, stretch_y, exponent));
+	}
 	
 	this(size_t num_rotors, size_t num_blades, size_t num_elements, size_t num_wings, size_t num_wing_parts, size_t num_span_nodes, size_t num_chord_nodes, ref AircraftT!AC ac, InflowT!AC[] rotor_inflows, InflowT!AC[] wing_inflows, const(double[]) direction) {
 		immutable actual_num_elements = num_elements%chunk_size == 0 ? num_elements : num_elements + (chunk_size - num_elements%chunk_size);

@@ -652,3 +652,54 @@ TEST(AircraftState, BladeStateScalarGetters) {
     oc_rotor_geometry_destroy(rotor);
     oc_aircraft_destroy(ac);
 }
+
+/* ================================================================== */
+/*  TEST: Velocity of a fuselage                                        */
+/* ================================================================== */
+namespace {
+
+// Thrust after four steps of the small rotor, with one fuselage term of the given amplitude; NaN for no fuselage.
+double thrust_with_fuselage(double amplitude, double V = 32.9) {
+    oc_test::SmallRotor rotor(0.0, false, 50, false, false, nullptr, 0.0);
+    OC_Vec4 flow{};
+    flow.x = V;
+    oc_aircraft_state_set_freestream(rotor.state, &flow);
+    if (!std::isnan(amplitude)) {
+        OC_Vec3 hub{};
+        EXPECT_EQ(oc_aircraft_state_set_fuselage(rotor.state, rotor.fixed_frame, hub, 2.0, -0.3, -0.1), 0);
+        EXPECT_EQ(oc_aircraft_state_add_fuselage_term(rotor.state, amplitude, 30.0, 0.0, 0.1, 0.1, 2.0), 0);
+    }
+    for (size_t i = 0; i < 4; ++i) {
+        EXPECT_EQ(rotor.step(i), 0) << oc_simulation_last_error();
+    }
+    double C_T = 0.0;
+    oc_rotor_state_get_C_T(oc_aircraft_state_get_rotor_state(rotor.state, 0), &C_T);
+    return C_T;
+}
+
+}  // namespace
+
+// Downwash from the fuselage takes lift off the blades and upwash adds it. No
+// fuselage, one of no strength and one in still air all change nothing.
+TEST(AircraftState, FuselageVelocityChangesThrust) {
+    const double none = thrust_with_fuselage(NAN);
+    ASSERT_GT(none, 0.0);
+    EXPECT_EQ(thrust_with_fuselage(0.0), none);
+    EXPECT_LT(thrust_with_fuselage(0.5), 0.99*none);
+    EXPECT_GT(thrust_with_fuselage(-0.5), 1.01*none);
+    EXPECT_EQ(thrust_with_fuselage(0.5, 0.0), thrust_with_fuselage(NAN, 0.0));
+}
+
+TEST(AircraftState, FuselageRejectsInvalidValues) {
+    oc_test::SmallRotor rotor(0.0, false, 50, false, false, nullptr, 0.0);
+    OC_Vec3 hub{};
+    EXPECT_NE(oc_aircraft_state_add_fuselage_term(rotor.state, 1.0, 1.0, 0.0, 1.0, 1.0, 2.0), 0) << "no fuselage yet";
+    EXPECT_NE(oc_aircraft_state_set_fuselage(nullptr, rotor.fixed_frame, hub, 2.0, -0.3, -0.1), 0);
+    EXPECT_NE(oc_aircraft_state_set_fuselage(rotor.state, nullptr, hub, 2.0, -0.3, -0.1), 0);
+    EXPECT_NE(oc_aircraft_state_set_fuselage(rotor.state, rotor.fixed_frame, hub, 0.0, -0.3, -0.1), 0);
+    EXPECT_NE(oc_aircraft_state_set_fuselage(rotor.state, rotor.fixed_frame, hub, 2.0, -0.3, -0.4), 0);
+    ASSERT_EQ(oc_aircraft_state_set_fuselage(rotor.state, rotor.fixed_frame, hub, 2.0, -0.3, -0.1), 0);
+    EXPECT_NE(oc_aircraft_state_add_fuselage_term(rotor.state, 1.0, -1.0, 0.0, 1.0, 1.0, 2.0), 0);
+    for (int i = 0; i < 4; ++i) EXPECT_EQ(oc_aircraft_state_add_fuselage_term(rotor.state, 1.0, 1.0, 0.0, 1.0, 1.0, 2.0), 0);
+    EXPECT_NE(oc_aircraft_state_add_fuselage_term(rotor.state, 1.0, 1.0, 0.0, 1.0, 1.0, 2.0), 0) << "a fifth term";
+}

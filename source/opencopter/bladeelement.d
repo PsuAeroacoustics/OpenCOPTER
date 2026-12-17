@@ -828,6 +828,10 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 			debug writeln("wing inflow in the global coordinates is calculated to be,", wing_global_infow);
 		}
 
+		if(ac_state.fuselage.active) {
+			wing_global_infow += ac_state.fuselage.velocity_at(blade_state.chunks[chunk_idx].x, blade_state.chunks[chunk_idx].y, blade_state.chunks[chunk_idx].z, ac_state.freestream);
+		}
+
 		auto wake_global_vel = Vector!(4, Chunk)(0);
 		auto shed_wake_global_vel = Vector!(4, Chunk)(0);
 

@@ -394,6 +394,29 @@ void oc_aircraft_state_destroy(OC_AircraftState* state);
 void oc_aircraft_state_set_freestream(OC_AircraftState* state, const OC_Vec4* freestream);
 void oc_aircraft_state_get_freestream(const OC_AircraftState* state, OC_Vec4* result_out);
 
+/*
+ * Velocity of a fuselage without sideslip on the blades and the wake, by the
+ * analytic model of NASA/CR-2015-218840, eq. (3); no fuselage by default.
+ *
+ * set_fuselage: frame holds the fuselage's axes (x aft, y to starboard, z up)
+ * and must outlive the state; hub is the rotor hub in it, m; length is the
+ * rotor radius, m. center_height (negative) and lowest are heights above the
+ * hub over length: of the fuselage's center, and the height below which the
+ * velocity is held constant. It removes any earlier terms.
+ *
+ * add_fuselage_term adds one function, at most four. With d the height above
+ * the center and all lengths over length, its downwash over the freestream
+ * speed is
+ *   amplitude/(decay*d^2 + 1)
+ *     /(stretch_x/d^2*|x - x_0|^exponent + stretch_y/d^2*y^2 + 1)
+ *
+ * Both return 0, or -1 for a null argument or invalid values.
+ */
+int oc_aircraft_state_set_fuselage(OC_AircraftState* state, OC_Frame* frame, OC_Vec3 hub,
+                                   double length, double center_height, double lowest);
+int oc_aircraft_state_add_fuselage_term(OC_AircraftState* state, double amplitude, double decay,
+                                        double x_0, double stretch_x, double stretch_y, double exponent);
+
 // ========================================================================
 //  State accessors
 // ========================================================================

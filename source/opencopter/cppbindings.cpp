@@ -977,6 +977,14 @@ AircraftState& AircraftState::operator=(AircraftState&& o) noexcept {
     if(this!=&o){if(ptr_)oc_aircraft_state_destroy(ast(*this));ptr_=o.ptr_;o.ptr_=nullptr;} return *this;
 }
 
+void AircraftState::set_fuselage(const Frame& frame, Vec3 hub, double length, double center_height, double lowest) {
+    OC_CHECK(ptr_, "AircraftState::set_fuselage called on null object");
+    if (oc_aircraft_state_set_fuselage(ast(*this), fp(frame), to_oc(hub), length, center_height, lowest) != 0) throw std::invalid_argument("AircraftState::set_fuselage: invalid settings");
+}
+void AircraftState::add_fuselage_term(double amplitude, double decay, double x_0, double stretch_x, double stretch_y, double exponent) {
+    OC_CHECK(ptr_, "AircraftState::add_fuselage_term called on null object");
+    if (oc_aircraft_state_add_fuselage_term(ast(*this), amplitude, decay, x_0, stretch_x, stretch_y, exponent) != 0) throw std::invalid_argument("AircraftState::add_fuselage_term: invalid settings, no fuselage, or too many terms");
+}
 void AircraftState::set_freestream(const Vec4& f) { OC_CHECK(ptr_, "AircraftState::set_freestream called on null object"); OC_Vec4 v=to_oc(f); oc_aircraft_state_set_freestream(ast(*this),&v); }
 Vec4 AircraftState::get_freestream() const { OC_Vec4 o{}; if(ptr_) oc_aircraft_state_get_freestream(ast(*this),&o); return from_oc(o); }
 

@@ -6,7 +6,10 @@
 		wake_trail_distance: [4],
 		shed_release_angle: 1.0,
 		convergence_criteria: 5.0e-5,
-		convergence_type: "wake",
+		// A fixed number of revolutions. With the fuselage the oldest part of
+		// the wake may never repeat closely enough for "wake", long after the
+		// loads have settled.
+		convergence_type: "run_for",
 		// Initial tip-vortex core radius, in average chords. This is an
 		// effective core: a compact lifting line responds to the induced
 		// velocity at one point per section, so physical cores (about 0.05-0.12
@@ -36,6 +39,22 @@
 			psi_3: 300,
 			theta_3: 0.0,
 			V_inf: 32.9,
+			run_for: 40,
+			// The fuselage of the test stand: its velocity on the blades and
+			// the wake, by the model of van der Wall et al.,
+			// NASA/CR-2015-218840, eq. (3). The constants are read from the
+			// curves of its figs. 36-38 at 4.3 deg. Upwash ahead of the hub,
+			// downwash behind it, and the tail boom. Remove this for the
+			// isolated rotor.
+			fuselage: {
+				center_height: -0.3,
+				lowest: -0.1,
+				terms: [
+					{amplitude: -0.656, decay: 53.5, x_0: -0.426, stretch_x: 1.023, stretch_y: 1.394},
+					{amplitude: 2.917, decay: 198.0, x_0: 0.232, stretch_x: 2.615, stretch_y: 2.921},
+					{amplitude: 0.098, decay: 34.0, x_0: 1.0, stretch_x: 0.568, stretch_y: 1.480, exponent: 6}
+				]
+			},
 			observer_file: "hart_ii_observers.json5",
 			acoustics_file: "acoustics_total_noise.json",
 			// Indicates that this frame is used to trim the rotor.
@@ -115,6 +134,17 @@
 			psi_3: 300,
 			theta_3: 0.8,
 			V_inf: 32.9,
+			run_for: 40,
+			// As for BL.
+			fuselage: {
+				center_height: -0.3,
+				lowest: -0.1,
+				terms: [
+					{amplitude: -0.656, decay: 53.5, x_0: -0.426, stretch_x: 1.023, stretch_y: 1.394},
+					{amplitude: 2.917, decay: 198.0, x_0: 0.232, stretch_x: 2.615, stretch_y: 2.921},
+					{amplitude: 0.098, decay: 34.0, x_0: 1.0, stretch_x: 0.568, stretch_y: 1.480, exponent: 6}
+				]
+			},
 			observer_file: "hart_ii_observers.json5",
 			acoustics_file: "acoustics_total_noise.json",
 			trim_frame: "pitch hinge",
@@ -191,6 +221,17 @@
 			psi_3: 180,
 			theta_3: 0.8,
 			V_inf: 32.9,
+			run_for: 40,
+			// As for BL.
+			fuselage: {
+				center_height: -0.3,
+				lowest: -0.1,
+				terms: [
+					{amplitude: -0.656, decay: 53.5, x_0: -0.426, stretch_x: 1.023, stretch_y: 1.394},
+					{amplitude: 2.917, decay: 198.0, x_0: 0.232, stretch_x: 2.615, stretch_y: 2.921},
+					{amplitude: 0.098, decay: 34.0, x_0: 1.0, stretch_x: 0.568, stretch_y: 1.480, exponent: 6}
+				]
+			},
 			observer_file: "hart_ii_observers.json5",
 			acoustics_file: "acoustics_total_noise.json",
 			trim_frame: "pitch hinge",

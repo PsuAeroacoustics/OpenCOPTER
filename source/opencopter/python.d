@@ -2873,6 +2873,23 @@ extern(C) void PydMain() {
 		Member!("rotor_states", Docstring!q{An array of :class:`RotorState`, one for each rotor on the aircraft}),
 		Member!"freestream",
 		Member!"forces",
+		Def!(PyAircraftState.set_fuselage, void function(Frame*, Vec3, double, double, double), Docstring!q{
+			Put a fuselage in the flow: its velocity (van der Wall et al., NASA/CR-2015-218840,
+			eq. 3) acts on the blades and moves the wake. Follow with one or more
+			:func:`add_fuselage_term`; calling this again removes them.
+
+			:param frame: The axes of the fuselage: x aft, y to starboard, z up. Must outlive the state
+			:param hub: Position of the rotor hub in the frame, m
+			:param length: Reference length of the model, the rotor radius, m
+			:param center_height: Height of the center of the fuselage above the hub, over length (negative)
+			:param lowest: Height above the hub, over length, below which the velocity is held constant
+		}),
+		Def!(PyAircraftState.add_fuselage_term, void function(double, double, double, double, double, double), Docstring!q{
+			Add one function to the velocity of the fuselage, at most four. With d the height above
+			its center and all lengths over the reference length, its downwash over the
+			freestream speed is
+			amplitude/(decay*d^2 + 1)/(stretch_x/d^2*abs(x - x_0)^exponent + stretch_y/d^2*y^2 + 1).
+		}),
 		Member!("wing_states", Docstring!q{An arrat of :class:`WingState`, one for each wing})
 	);
 

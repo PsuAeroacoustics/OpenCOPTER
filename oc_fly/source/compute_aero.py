@@ -639,6 +639,36 @@ def build_aircraft(geometry, requested_elements, geom_directory, motion, trim_fr
 
 MAX_INFLOW_ORDER = 8	# some pairs above this are numerically unstable
 
+FUSELAGE_TERM = ("amplitude", "decay", "x_0", "stretch_x", "stretch_y")
+
+def set_fuselage(aircraft_state, aircraft, flight_condition, log_file):
+	"""Put the flight condition's "fuselage", if it has one, in the flow.
+
+	The fuselage's axes are the aircraft's: x aft, y to the advancing side of a
+	counter-clockwise rotor, z up, turned by aoa. Lengths are over the radius of
+	the first rotor unless "length" gives another, in m.
+	"""
+	fuselage = flight_condition.get("fuselage")
+	if fuselage is None:
+		return
+
+	unknown = set(fuselage) - {"hub", "length", "center_height", "lowest", "terms"}
+	if unknown:
+		raise ValueError(f"fuselage: unknown settings {sorted(unknown)}")
+	if not fuselage.get("terms"):
+		raise ValueError("fuselage needs at least one of terms")
+	for term in fuselage["terms"]:
+		missing, unknown = set(FUSELAGE_TERM) - set(term), set(term) - set(FUSELAGE_TERM) - {"exponent"}
+		if missing or unknown:
+			raise ValueError(f"fuselage term: missing {sorted(missing)}, unknown {sorted(unknown)}")
+
+	length = float(fuselage.get("length", aircraft.rotors[0].radius))
+	aircraft_state.set_fuselage(aircraft.root_frame, Vec3([float(x) for x in fuselage.get("hub", [0, 0, 0])]), length,
+		float(fuselage["center_height"]), float(fuselage["lowest"]))
+	for term in fuselage["terms"]:
+		aircraft_state.add_fuselage_term(*[float(term[k]) for k in FUSELAGE_TERM], float(term.get("exponent", 2)))
+	log_file.write(f"Fuselage velocity on the blades and the wake, {len(fuselage['terms'])} terms, length {length} m\n")
+
 def per_rotor_bools(settings, name, num_rotors, default):
 	"""One bool per rotor from a setting that is a bool (for every rotor) or a list of exactly one bool per rotor; default (a list, one per rotor) if the setting is absent."""
 	if name not in settings:
@@ -995,6 +1025,7 @@ def compute_aero(log_file, args, output_base, do_compute, case, result_queue):
 	if do_compute:
 		rotorcraft_state = CreateAircraftState(num_rotors, num_blades, elements, num_wings, num_wing_parts, span_elements, chord_elements, rotorcraft_system, rotorcraft_inflows, wing_inflows, [math.copysign(1.0, omega) for omega in omegas])
 		rotorcraft_state.freestream = Vec4([flight_condition["V_inf"], 0, 0, 0])
+		set_fuselage(rotorcraft_state, rotorcraft_system, flight_condition, log_file)
 
 	print(f'num_blades: {num_blades}')
 	a1 = 6.5e-5
