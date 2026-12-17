@@ -828,8 +828,8 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 			debug writeln("wing inflow in the global coordinates is calculated to be,", wing_global_infow);
 		}
 
-		if(ac_state.fuselage.active) {
-			wing_global_infow += ac_state.fuselage.velocity_at(blade_state.chunks[chunk_idx].x, blade_state.chunks[chunk_idx].y, blade_state.chunks[chunk_idx].z, ac_state.freestream);
+		if(ac_state.fuselage !is null) {
+			wing_global_infow += ac_state.fuselage.velocity_at(blade_state.chunks[chunk_idx].x, blade_state.chunks[chunk_idx].y, blade_state.chunks[chunk_idx].z);
 		}
 
 		auto wake_global_vel = Vector!(4, Chunk)(0);
@@ -1314,6 +1314,63 @@ void update_global_aircraft_state(ArrayContainer AC = ArrayContainer.None)(ref A
 	}
 }
 
+/++
+ +	Solve the flow around the fuselage for the blades and the wake where they
+ +	are now. The blades and the wake see it from the next step on.
+ +/
+void update_fuselage(ArrayContainer AC)(ref AircraftStateT!AC ac_state, ref AircraftT!AC aircraft, ref AircraftInputStateT!AC ac_input_state, ref WakeHistoryT!AC wake_history) {
+	import opencopter.wake : compute_wake_induced_velocities_on_wing;
+
+	void rotor_velocity(const ref Chunk x, const ref Chunk y, const ref Chunk z, ref Chunk v_x, ref Chunk v_y, ref Chunk v_z) {
+		immutable v = wake_history.history[0].compute_wake_induced_velocities_on_wing(ac_state, x, y, z);
+		v_x[] = v.v_x[];
+		v_y[] = v.v_y[];
+		v_z[] = v.v_z[];
+	}
+
+	// The forces of the blade elements on the air, over density and 4 pi.
+	struct PointForce { double[3] at, force; }
+	PointForce[] forces;
+	auto frame = ac_state.fuselage.frame;
+	foreach(rotor_idx, ref rotor_state; ac_state.rotor_states) {
+		immutable double R = aircraft.rotors[rotor_idx].radius;
+		immutable double omega = ac_input_state.rotor_inputs[rotor_idx].angular_velocity;
+		immutable double norm = -PI*R^^4*omega^^2/(4*PI);
+		foreach(blade_idx, ref blade_state; rotor_state.blade_states) {
+			immutable load_frame = *blade_state.load_frame;
+			auto to_local = frame.inverse_global_matrix*load_frame.frame.to_global;
+			immutable size_t elements = blade_state.chunks.length*chunk_size;
+			double r(size_t e) { return aircraft.rotors[rotor_idx].blades[blade_idx].chunks[e/chunk_size].r[e%chunk_size]; }
+			foreach(c_idx, ref chunk; blade_state.chunks) {
+				foreach(k; 0..chunk_size) {
+					immutable size_t e = c_idx*chunk_size + k;
+					// The weights of integrate_trapaziodal.
+					immutable double dr = 0.5*((e > 0 ? abs(r(e) - r(e - 1)) : 0) + (e + 1 < elements ? abs(r(e + 1) - r(e)) : 0));
+					auto position = frame.inverse_global_matrix*Vec4(chunk.x[k], chunk.y[k], chunk.z[k], 1);
+					auto force = to_local*Vec4(chunk.dC_R[k], -load_frame.rotation_sign*chunk.dC_Db[k], chunk.dC_T[k], 0);
+					PointForce f;
+					foreach(i; 0..3) {
+						f.at[i] = position[i];
+						f.force[i] = norm*dr*force[i];
+					}
+					forces ~= f;
+				}
+			}
+		}
+	}
+	double rotor_pressure(double[3] point) {
+		double p = 0;
+		foreach(ref f; forces) {
+			double[3] d = point[] - f.at[];
+			immutable double r2 = d[0]*d[0] + d[1]*d[1] + d[2]*d[2];
+			p += (f.force[0]*d[0] + f.force[1]*d[1] + f.force[2]*d[2])/(r2*sqrt(r2));
+		}
+		return p;
+	}
+
+	ac_state.fuselage.solve(ac_state.freestream, &rotor_velocity, &rotor_pressure);
+}
+
 //void step(I, ArrayContainer AC = ArrayContainer.None)(ref AircraftStateT!AC ac_state, AircraftT!AC aircraft, ref AircraftInputStateT!AC ac_input_state, I[] inflows, ref WakeHistoryT!AC wake_history, immutable Atmosphere atmo, size_t iteration, double dt, bool trackBWIevents, bool converged) {
 void step(ArrayContainer AC = ArrayContainer.None)(ref AircraftStateT!AC ac_state, ref AircraftT!AC aircraft, ref AircraftInputStateT!AC ac_input_state, ref WakeHistoryT!AC wake_history, immutable Atmosphere atmo, size_t iteration, double dt, bool trackBWIevents, bool converged) {
 	
@@ -1353,6 +1410,10 @@ void step(ArrayContainer AC = ArrayContainer.None)(ref AircraftStateT!AC ac_stat
 	//aircraft.update_wake(ac_state, ac_input_state, wake_history, inflows, atmo, iteration, dt);
 	aircraft.update_wake(ac_state, ac_input_state, wake_history, atmo, iteration, dt);
 	
+	if(ac_state.fuselage !is null && ac_state.fuselage.due(dt)) {
+		update_fuselage(ac_state, aircraft, ac_input_state, wake_history);
+	}
+
 	debug writeln("aircraft wake updated");
 	auto ac_forces = Vec4(0.0);
 	//foreach(rotor_idx; 0..aircraft.rotors.length) {

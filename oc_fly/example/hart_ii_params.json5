@@ -40,21 +40,12 @@
 			theta_3: 0.0,
 			V_inf: 32.9,
 			run_for: 40,
-			// The fuselage of the test stand: its velocity on the blades and
-			// the wake, by the model of van der Wall et al.,
-			// NASA/CR-2015-218840, eq. (3). The constants are read from the
-			// curves of its figs. 36-38 at 4.3 deg. Upwash ahead of the hub,
-			// downwash behind it, and the tail boom. Remove this for the
-			// isolated rotor.
-			fuselage: {
-				center_height: -0.3,
-				lowest: -0.1,
-				terms: [
-					{amplitude: -0.656, decay: 53.5, x_0: -0.426, stretch_x: 1.023, stretch_y: 1.394},
-					{amplitude: 2.917, decay: 198.0, x_0: 0.232, stretch_x: 2.615, stretch_y: 2.921},
-					{amplitude: 0.098, decay: 34.0, x_0: 1.0, stretch_x: 0.568, stretch_y: 1.480, exponent: 6}
-				]
-			},
+			// The fuselage of the test stand, as source panels: its flow acts on
+			// the blades and the wake, and the rotor's flow on it. The panels are
+			// those of the OpenVSP model hart_ii/fuselage.vsp3, which
+			// "hart_ii/fuselage.vsp3" would read directly where OpenVSP's Python
+			// module is installed. Remove this for the isolated rotor.
+			fuselage: {surface: "hart_ii/fuselage.obj"},
 			observer_file: "hart_ii_observers.json5",
 			acoustics_file: "acoustics_total_noise.json",
 			// Indicates that this frame is used to trim the rotor.
@@ -135,16 +126,7 @@
 			theta_3: 0.8,
 			V_inf: 32.9,
 			run_for: 40,
-			// As for BL.
-			fuselage: {
-				center_height: -0.3,
-				lowest: -0.1,
-				terms: [
-					{amplitude: -0.656, decay: 53.5, x_0: -0.426, stretch_x: 1.023, stretch_y: 1.394},
-					{amplitude: 2.917, decay: 198.0, x_0: 0.232, stretch_x: 2.615, stretch_y: 2.921},
-					{amplitude: 0.098, decay: 34.0, x_0: 1.0, stretch_x: 0.568, stretch_y: 1.480, exponent: 6}
-				]
-			},
+			fuselage: {surface: "hart_ii/fuselage.obj"},
 			observer_file: "hart_ii_observers.json5",
 			acoustics_file: "acoustics_total_noise.json",
 			trim_frame: "pitch hinge",
@@ -222,16 +204,7 @@
 			theta_3: 0.8,
 			V_inf: 32.9,
 			run_for: 40,
-			// As for BL.
-			fuselage: {
-				center_height: -0.3,
-				lowest: -0.1,
-				terms: [
-					{amplitude: -0.656, decay: 53.5, x_0: -0.426, stretch_x: 1.023, stretch_y: 1.394},
-					{amplitude: 2.917, decay: 198.0, x_0: 0.232, stretch_x: 2.615, stretch_y: 2.921},
-					{amplitude: 0.098, decay: 34.0, x_0: 1.0, stretch_x: 0.568, stretch_y: 1.480, exponent: 6}
-				]
-			},
+			fuselage: {surface: "hart_ii/fuselage.obj"},
 			observer_file: "hart_ii_observers.json5",
 			acoustics_file: "acoustics_total_noise.json",
 			trim_frame: "pitch hinge",

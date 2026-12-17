@@ -925,11 +925,15 @@ public:
     void set_freestream(const Vec4& freestream);
     Vec4 get_freestream() const;
 
-    /** Velocity of a fuselage on the blades and the wake; see
-     *  oc_aircraft_state_set_fuselage. The frame must outlive the state.
-     *  Throws std::invalid_argument for invalid values. */
-    void set_fuselage(const Frame& frame, Vec3 hub, double length, double center_height, double lowest);
-    void add_fuselage_term(double amplitude, double decay, double x_0, double stretch_x, double stretch_y, double exponent = 2.0);
+    /** A fuselage of source panels; see oc_aircraft_state_set_fuselage. The
+     *  frame must outlive the state. These throw std::invalid_argument for
+     *  invalid values or when there is no fuselage. */
+    void set_fuselage(const Frame& frame, const std::vector<double>& corners);
+    void set_fuselage_update(size_t steps);
+    /** Pressure less that far upstream, over density, for each panel, m^2/s^2. */
+    std::vector<double> fuselage_pressures() const;
+    /** Velocity of the air at each panel, x, y and z in the fuselage's frame, m/s. */
+    std::vector<double> fuselage_velocities() const;
 
     double rotor_C_T(size_t rotor_idx);
     double rotor_C_Q(size_t rotor_idx);

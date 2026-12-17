@@ -2,176 +2,634 @@ module opencopter.fuselage;
 
 import opencopter.aircraft.geometry : Frame;
 import opencopter.config : chunk_size;
-import opencopter.math;
-import opencopter.memory : Chunk;
+import opencopter.math : Mat4, Vec3, Vec4;
+import opencopter.math.inverse : invert_checked;
+import opencopter.memory : allocate_dense, Chunk;
 
 import numd.linearalgebra.matrix;
 
+import std.algorithm : sort;
 import std.exception : enforce;
-import std.math : abs, isFinite, pow, sqrt;
+import std.format : format;
+import std.math : abs, atan2, fmax, fmin, isFinite, log, PI, sqrt;
 
-/// One of the functions the fuselage's velocity is the sum of. With d the
-/// height above the fuselage's center, and all lengths over `length`:
-///
-///     w/V = amplitude/(decay*d^2 + 1)/(stretch_x/d^2*|x - x_0|^exponent + stretch_y/d^2*y^2 + 1)
-struct FuselageTerm {
-	double amplitude = 0;
-	double decay = 0;
-	double x_0 = 0;
-	double stretch_x = 0;
-	double stretch_y = 0;
-	double exponent = 2;
+/// A flat quadrilateral source panel in its own axes: the corners in its plane,
+/// counter-clockwise seen from outside, about its center.
+private struct Panel {
+	double[3] center, normal, tangent, binormal;
+	double[4] x, y;
+	double area = 0;
+	/// Square of the distance past which the panel acts as a point source. With
+	/// this and the groups', the velocity is within about 1% of the exact one.
+	double far2 = 0;
 }
 
-/// The velocity a fuselage without sideslip induces on the rotor and its wake,
-/// by the analytic model of van der Wall et al., NASA/CR-2015-218840, eq. (3).
-///
-/// The model has only the component normal to the rotor disk, downwash
-/// positive, as a fraction of the speed of the freestream. It is a fit to
-/// computed flows for -0.1 <= z/length <= 0.2, at one angle of attack for one
-/// set of terms. Below `lowest` the velocity is held at its value there: the
-/// fit turns singular at the fuselage's center.
-///
-/// Without a frame there is no fuselage and no velocity.
-struct FuselageFlow {
-	enum size_t max_terms = 4;
+/// Velocity and potential at a point of a source of unit strength per unit area
+/// spread evenly over a panel (Hess and Smith 1967). On the panel itself the
+/// velocity is that of the outer side.
+private struct SourceFlow {
+	double[3] velocity = [0.0, 0.0, 0.0];
+	double potential = 0;
+}
 
-	/// The fuselage's axes: x aft, y to starboard (advancing side of a
-	/// counter-clockwise rotor), z up.
-	Frame* frame = null;
-	/// The rotor hub in `frame`, m: the origin of x, y and z.
-	Vec3 hub = Vec3(0, 0, 0);
-	/// The reference length of the model: the radius of the rotor, m.
-	double length = 1;
-	/// Height of the fuselage's center above the hub, over length; negative.
-	double center_height = 0;
-	/// Height above the hub, over length, below which the velocity is constant.
-	double lowest = 0;
+private SourceFlow source_panel(const ref Panel p, double[3] point) {
+	double X = 0, Y = 0, Z = 0;
+	foreach(i; 0..3) {
+		immutable double d = point[i] - p.center[i];
+		X += d*p.tangent[i];
+		Y += d*p.binormal[i];
+		Z += d*p.normal[i];
+	}
+	immutable double size = sqrt(p.area);
+	if(abs(Z) < 1e-9*size) Z = 0;
+	immutable double h = abs(Z);
 
-	FuselageTerm[max_terms] terms;
-	size_t num_terms = 0;
+	double v_x = 0, v_y = 0, solid_angle = 0, integral = 0;
+	foreach(i; 0..4) {
+		immutable size_t j = (i + 1)%4;
+		immutable double e_x = p.x[j] - p.x[i], e_y = p.y[j] - p.y[i];
+		immutable double d = sqrt(e_x*e_x + e_y*e_y);
+		// A triangle has two corners at one point.
+		if(d < 1e-9*size) continue;
+		immutable double a_x = p.x[i] - X, a_y = p.y[i] - Y, b_x = p.x[j] - X, b_y = p.y[j] - Y;
+		immutable double r_a = sqrt(a_x*a_x + a_y*a_y + h*h), r_b = sqrt(b_x*b_x + b_y*b_y + h*h);
+		// The edge's normal, out of the panel, and how far inside of the edge the point is.
+		immutable double m_x = e_y/d, m_y = -e_x/d;
+		immutable double inside = a_x*m_x + a_y*m_y;
+		immutable double l = log((r_a + r_b + d)/fmax(r_a + r_b - d, 1e-12*size));
+		v_x += m_x*l;
+		v_y += m_y*l;
+		integral += inside*l;
+		immutable double s_a = (a_x*e_x + a_y*e_y)/d, s_b = (b_x*e_x + b_y*e_y)/d;
+		immutable double q = inside*inside + h*h;
+		if(q > 0) solid_angle += atan2(inside*s_b, q + h*r_b) - atan2(inside*s_a, q + h*r_a);
+	}
+	immutable double v_z = Z < 0 ? -solid_angle : solid_angle;
+	SourceFlow flow;
+	foreach(i; 0..3) flow.velocity[i] = (v_x*p.tangent[i] + v_y*p.binormal[i] + v_z*p.normal[i])/(4*PI);
+	flow.potential = -(integral - h*solid_angle)/(4*PI);
+	return flow;
+}
 
-	this(Frame* _frame, Vec3 _hub, double _length, double _center_height, double _lowest) {
+/// Centers and strengths of chunk_size panels, for points far from them.
+private struct PanelChunk {
+	Chunk x, y, z, far2, strength;
+	/// Which panels they are.
+	size_t[chunk_size] panel = no_panel;
+}
+private enum size_t no_panel = size_t.max;
+
+/// Groups of neighbouring panels, chunk_size of them, as a source and a dipole
+/// each, for points far from the whole group.
+private struct GroupChunk {
+	Chunk x, y, z, far2, source, dipole_x, dipole_y, dipole_z;
+	/// The panel chunks first[k]..first[k] + count[k].
+	size_t[chunk_size] first = 0, count = 0;
+}
+/// Panel chunks in a group at most.
+private enum size_t group_size = 2;
+
+/++
+ +	The flow around a fuselage, in potential flow: a source panel on each facet
+ +	of its surface, with the strengths that let no air through any of them.
+ +
+ +	The air arriving at the fuselage is the freestream and the velocity of the
+ +	rotors' blades and wake (solve), so the fuselage answers the rotor. Its own
+ +	velocity (velocity_at) acts on the blades and moves the wake. Pressures on
+ +	the surface come with it. There is no boundary layer and no separation, and
+ +	the thickness of the blades is left out.
+ +
+ +	All of it works in the axes of `frame`, in m and m/s.
+ +/
+class Fuselage {
+	Frame* frame;
+	/// Steps from one solution to the next. The strengths stay as they are in between.
+	size_t steps_per_update = 1;
+
+	private {
+		size_t steps_since = 0;
+		double time_since = 0;
+		Panel[] panels;
+		PanelChunk[] chunks;
+		GroupChunk[] groups;
+		double[][] inverse;
+		// Velocity (a component at a time) and potential at the centers of unit strengths.
+		double[][][3] influence;
+		double[][] potentials;
+
+		double[] strength, last_strength;
+		double[3][] onset;
+		double[] rotor_pressure;
+		double[3] freestream = [0.0, 0.0, 0.0];
+		// Time between the last two sets of strengths; 0 before there are two.
+		double interval = 0;
+		bool solved = false;
+	}
+
+	/++
+	 +	Params:
+	 +		_frame = The axes the corners are in. Must outlive the fuselage.
+	 +		corners = x, y and z of the four corners of each panel, m,
+	 +			counter-clockwise seen from outside. A triangle repeats a corner.
+	 +			Together the panels must close the surface.
+	 +/
+	this(Frame* _frame, const double[] corners) {
 		enforce(_frame !is null, "a fuselage needs a frame");
-		enforce(isFinite(_length) && _length > 0, "the fuselage's reference length must be positive");
-		enforce(isFinite(_center_height) && isFinite(_lowest) && _lowest > _center_height,
-			"the fuselage's velocity must be held from a height above its center");
-		enforce(isFinite(_hub[0]) && isFinite(_hub[1]) && isFinite(_hub[2]), "the fuselage's hub position must be finite");
+		enforce(corners.length >= 4*12 && corners.length%12 == 0, "a fuselage needs at least four panels of four corners, x, y and z each");
 		frame = _frame;
-		hub = _hub;
-		length = _length;
-		center_height = _center_height;
-		lowest = _lowest;
-	}
+		immutable size_t n = corners.length/12;
+		panels = new Panel[n];
 
-	void add_term(FuselageTerm term) {
-		enforce(frame !is null, "set the fuselage before its terms");
-		enforce(num_terms < max_terms, "too many fuselage terms");
-		enforce(isFinite(term.amplitude) && isFinite(term.x_0), "the fuselage's terms must be finite");
-		enforce(term.decay >= 0 && term.stretch_x >= 0 && term.stretch_y >= 0 && term.exponent > 0
-			&& isFinite(term.decay) && isFinite(term.stretch_x) && isFinite(term.stretch_y) && isFinite(term.exponent),
-			"the fuselage's decay and stretch factors cannot be negative, and its exponent must be positive");
-		terms[num_terms++] = term;
-	}
+		double total_area = 0, volume = 0;
+		double[3] open = [0.0, 0.0, 0.0];
+		foreach(i, ref p; panels) {
+			auto c = corners[12*i..12*(i + 1)];
+			double[3] diagonal_1, diagonal_2;
+			foreach(k; 0..3) {
+				foreach(j; 0..4) {
+					enforce(isFinite(c[3*j + k]), format!"corner %s of fuselage panel %s is not finite"(j, i));
+					p.center[k] = (j == 0 ? 0 : p.center[k]) + 0.25*c[3*j + k];
+				}
+				diagonal_1[k] = c[6 + k] - c[k];
+				diagonal_2[k] = c[9 + k] - c[3 + k];
+			}
+			double[3] n_a = cross(diagonal_1, diagonal_2);
+			immutable double twice_area = norm(n_a);
+			immutable double across = fmax(norm(diagonal_1), norm(diagonal_2));
+			enforce(twice_area > 1e-9*across*across, format!"fuselage panel %s has no area"(i));
+			p.area = 0.5*twice_area;
+			p.normal[] = n_a[]/twice_area;
+			p.tangent[] = diagonal_1[]/norm(diagonal_1);
+			p.binormal = cross(p.normal, p.tangent);
+			foreach(j; 0..4) {
+				double[3] d = c[3*j..3*j + 3][] - p.center[];
+				p.x[j] = dot(d, p.tangent);
+				p.y[j] = dot(d, p.binormal);
+			}
+			p.far2 = (2*across)^^2;
+			total_area += p.area;
+			open[] += 0.5*n_a[];
+			volume += 0.5*dot(p.center, n_a)/3;
+		}
+		enforce(norm(open) < 1e-3*total_area, "the fuselage's panels do not close its surface");
+		enforce(volume > 0, "the fuselage's panels face inward: their corners must run counter-clockwise seen from outside");
 
-	@property bool active() const { return frame !is null && num_terms > 0; }
-
-	/// Downwash over the freestream speed at points from the hub, over length.
-	Chunk downwash_ratio(const ref Chunk x, const ref Chunk y, const ref Chunk z) const {
-		Chunk w = 0;
-		foreach(e; 0..chunk_size) {
-			// Wake elements that do not exist yet can have any position.
-			if(!isFinite(x[e]) || !isFinite(y[e]) || !isFinite(z[e])) continue;
-			immutable double d = (z[e] > lowest ? z[e] : lowest) - center_height;
-			immutable double d2 = d*d;
-			foreach(ref t; terms[0..num_terms]) {
-				w[e] += t.amplitude/(t.decay*d2 + 1)
-					/(t.stretch_x/d2*pow(abs(x[e] - t.x_0), t.exponent) + t.stretch_y/d2*y[e]*y[e] + 1);
+		auto normal_velocity = allocate_dense(n, n);
+		inverse = allocate_dense(n, n);
+		potentials = allocate_dense(n, n);
+		foreach(ref component; influence) component = allocate_dense(n, n);
+		foreach(i, ref at; panels) {
+			foreach(j, ref of; panels) {
+				immutable flow = source_panel(of, at.center);
+				foreach(k; 0..3) influence[k][i][j] = flow.velocity[k];
+				potentials[i][j] = flow.potential;
+				normal_velocity[i][j] = dot(flow.velocity, at.normal);
 			}
 		}
-		return w;
+		invert_checked(inverse, normal_velocity, "fuselage panels");
+
+		make_groups();
+
+		strength = new double[n];
+		last_strength = new double[n];
+		rotor_pressure = new double[n];
+		onset = new double[3][n];
+		strength[] = 0;
+		last_strength[] = 0;
+		rotor_pressure[] = 0;
 	}
 
-	/// The velocity at global points, in global axes, m/s.
-	Vector!(4, Chunk) velocity_at(const ref Chunk x, const ref Chunk y, const ref Chunk z, Vec4 freestream) {
+	/// Sort the panels into chunks and groups of neighbours.
+	private void make_groups() {
+		auto order = new size_t[panels.length];
+		foreach(i, ref o; order) o = i;
+		size_t num_groups = 0;
+
+		void divide(size_t[] some) {
+			if(some.length > group_size*chunk_size) {
+				double[3] low = panels[some[0]].center, high = low;
+				foreach(i; some) foreach(k; 0..3) {
+					low[k] = fmin(low[k], panels[i].center[k]);
+					high[k] = fmax(high[k], panels[i].center[k]);
+				}
+				size_t axis = 0;
+				foreach(k; 1..3) if(high[k] - low[k] > high[axis] - low[axis]) axis = k;
+				sort!((a, b) => panels[a].center[axis] < panels[b].center[axis])(some);
+				// Only the last chunk of all is not full.
+				immutable size_t middle = (some.length + 2*chunk_size - 1)/(2*chunk_size)*chunk_size;
+				divide(some[0..middle]);
+				divide(some[middle..$]);
+				return;
+			}
+
+			if(num_groups%chunk_size == 0) {
+				GroupChunk empty;
+				static foreach(field; ["x", "y", "z", "source", "dipole_x", "dipole_y", "dipole_z"]) {
+					__traits(getMember, empty, field)[] = 0;
+				}
+				empty.far2[] = -1;
+				groups ~= empty;
+			}
+			auto group = &groups[$ - 1];
+			immutable size_t g = num_groups++%chunk_size;
+			group.first[g] = chunks.length;
+			double[3] middle = [0.0, 0.0, 0.0];
+			foreach(i; some) middle[] += panels[i].center[]/some.length;
+			double reach = 0, panel_far = 0;
+			foreach(n, i; some) {
+				if(n%chunk_size == 0) {
+					PanelChunk empty;
+					empty.x[] = middle[0]; empty.y[] = middle[1]; empty.z[] = middle[2];
+					empty.far2[] = -1; empty.strength[] = 0;
+					chunks ~= empty;
+				}
+				auto c = &chunks[$ - 1];
+				immutable size_t k = n%chunk_size;
+				c.panel[k] = i;
+				c.x[k] = panels[i].center[0];
+				c.y[k] = panels[i].center[1];
+				c.z[k] = panels[i].center[2];
+				c.far2[k] = panels[i].far2;
+				double[3] d = panels[i].center[] - middle[];
+				reach = fmax(reach, norm(d));
+				panel_far = fmax(panel_far, sqrt(panels[i].far2));
+			}
+			group.count[g] = chunks.length - group.first[g];
+			group.x[g] = middle[0]; group.y[g] = middle[1]; group.z[g] = middle[2];
+			group.far2[g] = fmax(3.5*reach, reach + panel_far)^^2;
+		}
+		divide(order);
+	}
+
+	/// The strengths as point sources, and those of the groups.
+	private void spread_strengths() {
+		foreach(ref c; chunks) foreach(k; 0..chunk_size) {
+			if(c.panel[k] != no_panel) c.strength[k] = strength[c.panel[k]]*panels[c.panel[k]].area/(4*PI);
+		}
+		foreach(ref group; groups) foreach(g; 0..chunk_size) {
+			double q = 0, d_x = 0, d_y = 0, d_z = 0;
+			foreach(ref c; chunks[group.first[g]..group.first[g] + group.count[g]]) foreach(k; 0..chunk_size) {
+				q += c.strength[k];
+				d_x += c.strength[k]*(c.x[k] - group.x[g]);
+				d_y += c.strength[k]*(c.y[k] - group.y[g]);
+				d_z += c.strength[k]*(c.z[k] - group.z[g]);
+			}
+			group.source[g] = q;
+			group.dipole_x[g] = d_x; group.dipole_y[g] = d_y; group.dipole_z[g] = d_z;
+		}
+	}
+
+	@property size_t length() const { return panels.length; }
+
+	/// Center of panel i, in `frame`.
+	double[3] center(size_t i) const { return panels[i].center; }
+
+	/// Counts a step of dt, and whether the strengths are due for an update after it.
+	bool due(double dt) {
+		steps_since++;
+		time_since += dt;
+		return !solved || steps_since >= steps_per_update;
+	}
+
+	/++
+	 +	The strengths for air arriving at the panels.
+	 +
+	 +	Params:
+	 +		global_freestream = The freestream, in global axes.
+	 +		rotor_velocity = Velocity of the blades and the wake at the center of
+	 +			a panel, in global axes: void delegate(Chunk x, Chunk y, Chunk z,
+	 +			out Chunk v_x, out Chunk v_y, out Chunk v_z).
+	 +		rotor_pressure_at = Pressure of the blades' loads over density at a
+	 +			point of `frame`: double delegate(double[3]).
+	 +/
+	void solve(RV, RP)(Vec4 global_freestream, scope RV rotor_velocity, scope RP rotor_pressure_at) {
+		auto flow = Vec4(global_freestream[0], global_freestream[1], global_freestream[2], 0);
+		immutable local_freestream = frame.inverse_global_matrix*flow;
+		foreach(k; 0..3) freestream[k] = local_freestream[k];
+
+		foreach(ref chunk; chunks) {
+			auto position = Vector!(4, Chunk)(1);
+			position[0][] = chunk.x[];
+			position[1][] = chunk.y[];
+			position[2][] = chunk.z[];
+			immutable global = frame.global_matrix*position;
+			auto velocity = Vector!(4, Chunk)(0);
+			immutable Chunk x = global[0], y = global[1], z = global[2];
+			Chunk v_x = 0, v_y = 0, v_z = 0;
+			rotor_velocity(x, y, z, v_x, v_y, v_z);
+			velocity[0][] = v_x[];
+			velocity[1][] = v_y[];
+			velocity[2][] = v_z[];
+			immutable local = frame.inverse_global_matrix*velocity;
+			foreach(e; 0..chunk_size) {
+				immutable size_t i = chunk.panel[e];
+				if(i == no_panel) continue;
+				foreach(k; 0..3) {
+					enforce(isFinite(local[k][e]), format!"the wake's velocity at fuselage panel %s is not finite"(i));
+					onset[i][k] = freestream[k] + local[k][e];
+				}
+			}
+		}
+
+		last_strength[] = strength[];
+		strength[] = 0;
+		foreach(i, ref s; strength) {
+			foreach(j, ref p; panels) s -= inverse[i][j]*dot(onset[j], p.normal);
+		}
+		spread_strengths();
+		foreach(i, ref p; panels) rotor_pressure[i] = rotor_pressure_at(p.center);
+		interval = solved ? time_since : 0;
+		solved = true;
+		steps_since = 0;
+		time_since = 0;
+	}
+
+	private void add_panels(const ref PanelChunk c, const double[3] point, ref Chunk v_x, ref Chunk v_y, ref Chunk v_z) const {
+		immutable Chunk dx = point[0] - c.x[], dy = point[1] - c.y[], dz = point[2] - c.z[];
+		immutable Chunk r2 = dx[]*dx[] + dy[]*dy[] + dz[]*dz[];
+		immutable Chunk i3 = inverse_cube(r2);
+		// Near and far in loops of their own: with both in one, LDC 1.43 at -O3
+		// made every far panel's velocity NaN.
+		bool any_near = false;
+		foreach(k; 0..chunk_size) {
+			immutable bool far = r2[k] > c.far2[k];
+			immutable double q = far ? c.strength[k]*i3[k] : 0.0;
+			v_x[k] += q*dx[k];
+			v_y[k] += q*dy[k];
+			v_z[k] += q*dz[k];
+			any_near |= !far;
+		}
+		if(!any_near) return;
+		foreach(k; 0..chunk_size) {
+			if(r2[k] > c.far2[k] || c.panel[k] == no_panel) continue;
+			immutable near = source_panel(panels[c.panel[k]], point);
+			immutable double s = strength[c.panel[k]];
+			v_x[k] += s*near.velocity[0];
+			v_y[k] += s*near.velocity[1];
+			v_z[k] += s*near.velocity[2];
+		}
+	}
+
+	/// The fuselage's velocity at global points, in global axes. Nothing at points without a position.
+	Vector!(4, Chunk) velocity_at(const ref Chunk x, const ref Chunk y, const ref Chunk z) const {
 		auto global = Vector!(4, Chunk)(1);
 		global.mData[0][] = x[];
 		global.mData[1][] = y[];
 		global.mData[2][] = z[];
-		auto local = frame.inverse_global_matrix * global;
-		Chunk x_h = (local[0][] - hub[0])/length;
-		Chunk y_h = (local[1][] - hub[1])/length;
-		Chunk z_h = (local[2][] - hub[2])/length;
-
-		immutable double speed = sqrt(freestream[0]*freestream[0] + freestream[1]*freestream[1] + freestream[2]*freestream[2]);
-		immutable Chunk w = downwash_ratio(x_h, y_h, z_h);
+		immutable local = frame.inverse_global_matrix*global;
 		auto velocity = Vector!(4, Chunk)(0);
-		velocity[2][] = -speed*w[];
-		return frame.global_matrix * velocity;
+
+		foreach(e; 0..chunk_size) {
+			immutable double[3] point = [local[0][e], local[1][e], local[2][e]];
+			// Wake elements that do not exist yet can have any position.
+			if(!isFinite(point[0]) || !isFinite(point[1]) || !isFinite(point[2])) continue;
+			Chunk v_x = 0, v_y = 0, v_z = 0;
+			foreach(ref g; groups) {
+				immutable Chunk dx = point[0] - g.x[], dy = point[1] - g.y[], dz = point[2] - g.z[];
+				immutable Chunk r2 = dx[]*dx[] + dy[]*dy[] + dz[]*dz[];
+				immutable Chunk i3 = inverse_cube(r2);
+				immutable Chunk i5 = i3[]/r2[];
+				immutable Chunk source = g.source, p_x = g.dipole_x, p_y = g.dipole_y, p_z = g.dipole_z;
+				immutable Chunk along = p_x[]*dx[] + p_y[]*dy[] + p_z[]*dz[];
+				immutable Chunk q = source[]*i3[] + 3.0*along[]*i5[];
+				immutable Chunk g_x = q[]*dx[] - p_x[]*i3[];
+				immutable Chunk g_y = q[]*dy[] - p_y[]*i3[];
+				immutable Chunk g_z = q[]*dz[] - p_z[]*i3[];
+				foreach(k; 0..chunk_size) {
+					if(g.count[k] == 0) continue;
+					if(r2[k] > g.far2[k]) {
+						v_x[k] += g_x[k];
+						v_y[k] += g_y[k];
+						v_z[k] += g_z[k];
+					} else {
+						foreach(ref c; chunks[g.first[k]..g.first[k] + g.count[k]]) add_panels(c, point, v_x, v_y, v_z);
+					}
+				}
+			}
+			foreach(k; 0..chunk_size) {
+				velocity[0][e] += v_x[k];
+				velocity[1][e] += v_y[k];
+				velocity[2][e] += v_z[k];
+			}
+		}
+		return frame.global_matrix*velocity;
+	}
+
+	/// Velocity of the air along the surface at each panel's center: x, y and z in `frame` for each.
+	double[] surface_velocities() const {
+		auto u = new double[3*panels.length];
+		foreach(i; 0..panels.length) {
+			foreach(k; 0..3) u[3*i + k] = onset[i][k] + sum_product(influence[k][i], strength);
+		}
+		return u;
+	}
+
+	/++
+	 +	Pressure at each panel's center less that far upstream, over density, m^2/s^2.
+	 +
+	 +	With U the freestream, v the velocity of the rotors and u the whole
+	 +	velocity, the unsteady Bernoulli equation gives
+	 +
+	 +		p/rho = (U^2 - u^2)/2 - d(phi_rotors)/dt - d(phi_fuselage)/dt,
+	 +
+	 +	and the rotors' own pressure, p_r/rho = -d(phi_rotors)/dt - U.v, is that
+	 +	of the blades' forces. Their potential is not used: the wake keeps the shed
+	 +	vorticity for part of a revolution only, and dropping it makes a
+	 +	d(phi_rotors)/dt far too large.
+	 +/
+	double[] surface_pressures() const {
+		auto p = new double[panels.length];
+		auto change = new double[panels.length];
+		change[] = strength[] - last_strength[];
+		const u = surface_velocities();
+		foreach(i; 0..panels.length) {
+			double[3] rotor = onset[i][] - freestream[];
+			double[3] total = u[3*i..3*i + 3];
+			p[i] = 0.5*(dot(freestream, freestream) - dot(total, total)) + rotor_pressure[i] + dot(freestream, rotor);
+			if(interval > 0) p[i] -= sum_product(potentials[i], change)/interval;
+		}
+		return p;
+	}
+}
+
+private {
+	/// 1/r^3 from r^2.
+	Chunk inverse_cube(const Chunk r2) {
+		Chunk i3;
+		foreach(k; 0..chunk_size) i3[k] = 1.0/(r2[k]*sqrt(r2[k]));
+		return i3;
+	}
+	double dot(const double[3] a, const double[3] b) { return a[0]*b[0] + a[1]*b[1] + a[2]*b[2]; }
+	double norm(const double[3] a) { return sqrt(dot(a, a)); }
+	double[3] cross(const double[3] a, const double[3] b) {
+		return [a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]];
+	}
+	double sum_product(const double[] a, const double[] b) {
+		double s = 0;
+		foreach(i; 0..a.length) s += a[i]*b[i];
+		return s;
 	}
 }
 
 version(unittest) {
-	/// The HART II fuselage at 4.3 deg, as in oc_fly's example.
-	private FuselageFlow hart_fuselage(Frame* frame, double length) {
-		auto fuselage = FuselageFlow(frame, Vec3(0, 0, 0), length, -0.3, -0.1);
-		fuselage.add_term(FuselageTerm(-0.656, 53.5, -0.426, 1.023, 1.394));
-		fuselage.add_term(FuselageTerm(2.917, 198.0, 0.232, 2.615, 2.921));
-		fuselage.add_term(FuselageTerm(0.098, 34.0, 1.0, 0.568, 1.480, 6));
-		return fuselage;
+	/// Corners of a sphere's panels.
+	private double[] sphere(double radius, double[3] middle, size_t around, size_t along) {
+		import std.math : cos, sin;
+		double[] corners;
+		double[3] at(size_t i, size_t j) {
+			immutable double t = PI*i/along, p = 2*PI*(j%around)/around;
+			// The exact pole, so that the panels there are triangles.
+			immutable double s = i == 0 || i == along ? 0.0 : sin(t);
+			return [middle[0] + radius*s*cos(p), middle[1] + radius*s*sin(p), middle[2] + radius*cos(t)];
+		}
+		foreach(i; 0..along) foreach(j; 0..around) {
+			corners ~= at(i, j)[] ~ at(i + 1, j)[] ~ at(i + 1, j + 1)[] ~ at(i, j + 1)[];
+		}
+		return corners;
 	}
+	private Frame* still_frame(double angle = 0) {
+		auto frame = new Frame(Vec3(0, 1, 0), angle, Vec3(0, 0, 0), null, "fuselage", "aircraft");
+		frame.update(Mat4.identity);
+		return frame;
+	}
+	private void no_rotor(const ref Chunk, const ref Chunk, const ref Chunk, ref Chunk, ref Chunk, ref Chunk) {}
+}
+
+// One panel against points spread over it, and as a point source far away.
+unittest {
+	Panel p;
+	p.normal = [0.0, 0.0, 1.0]; p.tangent = [1.0, 0.0, 0.0]; p.binormal = [0.0, 1.0, 0.0];
+	p.center = [0.0, 0.0, 0.0];
+	p.x = [-0.5, 0.6, 0.4, -0.5]; p.y = [-0.3, -0.4, 0.5, 0.2];
+	double area = 0;
+	foreach(i; 0..4) area += 0.5*(p.x[i]*p.y[(i + 1)%4] - p.x[(i + 1)%4]*p.y[i]);
+	p.area = area;
+	foreach(point; [[0.3, 0.2, 0.4], [0.9, -0.2, -0.3], [-0.2, 1.1, 0.1]]) {
+		double[3] v = [0.0, 0.0, 0.0];
+		double phi = 0;
+		enum m = 400;
+		foreach(a; 0..m) foreach(b; 0..m) {
+			immutable double s = (a + 0.5)/m, t = (b + 0.5)/m;
+			immutable double[4] w = [(1 - s)*(1 - t), s*(1 - t), s*t, (1 - s)*t];
+			double x = 0, y = 0, x_s = 0, y_s = 0, x_t = 0, y_t = 0;
+			immutable double[4] w_s = [-(1 - t), 1 - t, t, -t], w_t = [-(1 - s), -s, s, 1 - s];
+			foreach(i; 0..4) {
+				x += w[i]*p.x[i]; y += w[i]*p.y[i];
+				x_s += w_s[i]*p.x[i]; y_s += w_s[i]*p.y[i];
+				x_t += w_t[i]*p.x[i]; y_t += w_t[i]*p.y[i];
+			}
+			immutable double dA = (x_s*y_t - x_t*y_s)/(m*m);
+			double[3] d = [point[0] - x, point[1] - y, point[2]];
+			immutable double r = norm(d);
+			v[] += d[]*(dA/(4*PI*r^^3));
+			phi -= dA/(4*PI*r);
+		}
+		double[3] at = point[0..3];
+		immutable flow = source_panel(p, at);
+		foreach(k; 0..3) assert(abs(flow.velocity[k] - v[k]) < 1e-5, format!"%s %s"(flow.velocity, v));
+		assert(abs(flow.potential - phi) < 1e-5);
+	}
+	// Half the strength leaves on each side.
+	assert(abs(source_panel(p, [0.0, 0.0, 0.0]).velocity[2] - 0.5) < 1e-12);
+	assert(abs(source_panel(p, [0.0, 0.0, -1e-6]).velocity[2] + 0.5) < 1e-4);
+}
+
+// A sphere in an even flow, in axes turned from the global ones: the velocity
+// outside is a dipole's and Cp = 1 - 9/4 sin^2.
+unittest {
+	import std.math : cos, sin;
+	enum double a = 0.8, V = 30.0, turn = 0.3;
+	auto body_ = new Fuselage(still_frame(turn), sphere(a, [0.0, 0.0, 0.0], 24, 16));
+	assert(body_.length == 24*16);
+	Chunk x = 2.0, y = 0.0, z = 0.0;
+	x[1] = 0; y[1] = 1.5;
+	x[2] = double.nan;
+	x[3] = -0.9; y[3] = 0.1; z[3] = 0.1;	// close to the surface
+	// No strengths, no velocity.
+	assert(body_.velocity_at(x, y, z)[0][0] == 0);
+	body_.solve(Vec4(V, 0, 0, 0), &no_rotor, (double[3]) => 0.0);
+	auto v = body_.velocity_at(x, y, z);
+	void near(double got, double expected, double tolerance = 0.02*V) {
+		assert(abs(got - expected) < tolerance, format!"%s instead of %s"(got, expected));
+	}
+	// phi = V a^3 x/(2 r^3)
+	near(v[0][0], -V*(a/2)^^3);
+	near(v[0][1], 0.5*V*(a/1.5)^^3);
+	near(v[1][1], 0);
+	assert(v[0][2] == 0 && v[1][2] == 0 && v[2][2] == 0);
+	immutable double r2 = 0.81 + 0.02, r = sqrt(r2);
+	near(v[0][3], 0.5*V*a^^3*(1/r^^3 - 3*0.81/r^^5), 0.04*V);
+
+	const u = body_.surface_velocities();
+	foreach(i; 0..body_.length) assert(abs(dot(u[3*i..3*i + 3][0..3], body_.panels[i].normal)) < 1e-9*V);
+
+	// Near and far, the same as every panel on its own.
+	foreach(at; [[-0.9, 0.1, 0.1], [0.0, 1.0, 0.5], [2.0, 1.0, -1.0], [5.0, 0.0, 3.0]]) {
+		double[3] point = at[0..3], exact = [0.0, 0.0, 0.0];
+		foreach(i, ref panel; body_.panels) {
+			immutable flow = source_panel(panel, point);
+			exact[] += body_.strength[i]*flow.velocity[];
+		}
+		auto global = body_.frame.global_matrix*Vec4(point[0], point[1], point[2], 1);
+		x[] = global[0]; y[] = global[1]; z[] = global[2];
+		auto local = body_.frame.inverse_global_matrix*body_.velocity_at(x, y, z);
+		double[3] error = [local[0][0] - exact[0], local[1][0] - exact[1], local[2][0] - exact[2]];
+		assert(norm(error) < 0.02*norm(exact), format!"%s of %s at %s"(error, exact, point));
+	}
+
+	// RMS error of Cp, which falls with the panels' size.
+	double pressure_error(size_t around, size_t along) {
+		auto ball = new Fuselage(still_frame(turn), sphere(a, [0.0, 0.0, 0.0], around, along));
+		ball.solve(Vec4(V, 0, 0, 0), &no_rotor, (double[3]) => 0.0);
+		const p = ball.surface_pressures();
+		double sum = 0, area = 0;
+		foreach(i, ref panel; ball.panels) {
+			// The flow's direction in the body's axes.
+			immutable double along_flow = panel.normal[0]*cos(turn) + panel.normal[2]*sin(turn);
+			sum += panel.area*(p[i]/(0.5*V*V) - (1 - 2.25*(1 - along_flow*along_flow)))^^2;
+			area += panel.area;
+		}
+		return sqrt(sum/area);
+	}
+	immutable double coarse = pressure_error(12, 8), fine = pressure_error(24, 16);
+	assert(fine < 0.02 && fine < 0.5*coarse, format!"%s, %s"(coarse, fine));
+}
+
+// Air at rest set moving: the sphere's reaction is that of its added mass, and
+// the pressure of the air's own acceleration is the rotor's to give.
+unittest {
+	enum double a = 0.5, acceleration = 4.0, dt = 0.01;
+	auto body_ = new Fuselage(still_frame, sphere(a, [0.2, 0.1, 0.0], 24, 16));
+	double speed = 0;
+	void gust(const ref Chunk, const ref Chunk, const ref Chunk, ref Chunk v_x, ref Chunk v_y, ref Chunk v_z) {
+		v_x[] = speed; v_y[] = 0; v_z[] = 0;
+	}
+	// -d(phi)/dt of the even flow phi = speed*x
+	double pressure(double[3] at) { return -acceleration*at[0]; }
+	assert(body_.due(dt));
+	body_.solve(Vec4(0, 0, 0, 0), &gust, &pressure);
+	speed = acceleration*dt;
+	body_.steps_per_update = 2;
+	assert(!body_.due(dt/2) && body_.due(dt/2));
+	body_.solve(Vec4(0, 0, 0, 0), &gust, &pressure);
+	const p = body_.surface_pressures();
+	double force = 0;
+	foreach(i, ref panel; body_.panels) force -= p[i]*panel.normal[0]*panel.area;
+	// 3/2 of the mass of the air the sphere displaces.
+	immutable double expected = 1.5*4.0/3.0*PI*a^^3*acceleration;
+	assert(abs(force/expected - 1) < 0.04, format!"%s instead of %s"(force, expected));
 }
 
 unittest {
 	import std.exception : assertThrown;
-	import std.math : cos, isClose, sin, PI;
-
-	auto level = new Frame(Vec3(0, 1, 0), 0.0, Vec3(0, 0, 0), null, "fuselage", "aircraft");
-	level.update(Mat4.identity);
-	auto fuselage = hart_fuselage(level, 2.0);
-
-	// One term alone, at its center: amplitude/(decay*d^2 + 1).
-	auto one = FuselageFlow(level, Vec3(0, 0, 0), 2.0, -0.3, -0.1);
-	assert(!one.active);
-	one.add_term(FuselageTerm(-0.656, 53.5, -0.426, 1.023, 1.394));
-	assert(one.active);
-	Chunk x = -0.426*2.0, y = 0, z = 0;
-	immutable flow = Vec4(30, 0, 0, 0);
-	auto v = one.velocity_at(x, y, z, flow);
-	assert(isClose(v[2][0], 30*0.656/(53.5*0.09 + 1), 1e-12));
-	assert(v[0][0] == 0 && v[1][0] == 0);
-
-	// Upwash ahead of the hub and downwash behind it, the same on both sides,
-	// dying out above; and constant below the lowest height.
-	x[0..4] = [-0.8, 0.5, 0.5, 0.5]; y[0..4] = [0, 0.4, -0.4, 0.4]; z[0..4] = [0, 0, 0, 0.6];
-	v = fuselage.velocity_at(x, y, z, flow);
-	assert(v[2][0] > 0 && v[2][1] < 0);
-	assert(isClose(v[2][1], v[2][2], 1e-12));
-	assert(abs(v[2][3]) < 0.5*abs(v[2][1]));
-	z[0..2] = [-0.2, -0.5]; x[0..2] = 0.5; y[0..2] = 0.4;
-	v = fuselage.velocity_at(x, y, z, flow);
-	assert(isClose(v[2][0], v[2][1], 1e-12));
-
-	// The velocity follows the fuselage's axes: pitched nose up about +y, the
-	// point that moves with it sees the same velocity, along its own normal.
-	immutable double a = 10*PI/180;
-	auto pitched = new Frame(Vec3(0, 1, 0), a, Vec3(0, 0, 0), null, "fuselage", "aircraft");
-	pitched.update(Mat4.identity);
-	auto turned = hart_fuselage(pitched, 2.0);
-	Chunk x_l = 0.5, y_l = 0.4, z_l = 0.1;
-	Chunk x_g = 0.5*cos(a) + 0.1*sin(a), z_g = -0.5*sin(a) + 0.1*cos(a);
-	auto reference = fuselage.velocity_at(x_l, y_l, z_l, flow);
-	v = turned.velocity_at(x_g, y_l, z_g, flow);
-	assert(isClose(v[0][0], reference[2][0]*sin(a), 1e-9));
-	assert(isClose(v[2][0], reference[2][0]*cos(a), 1e-9));
-
-	// Elements without a position give nothing; bad input is refused.
-	x[0] = double.nan; y[0] = 0; z[0] = 0;
-	assert(fuselage.downwash_ratio(x, y, z)[0] == 0);
-	assertThrown(FuselageFlow(null, Vec3(0, 0, 0), 2.0, -0.3, -0.1));
-	assertThrown(FuselageFlow(level, Vec3(0, 0, 0), 0.0, -0.3, -0.1));
-	assertThrown(FuselageFlow(level, Vec3(0, 0, 0), 2.0, -0.3, -0.3));
-	assertThrown(fuselage.add_term(FuselageTerm(1.0, -1.0)));
-	FuselageFlow none;
-	assertThrown(none.add_term(FuselageTerm(1.0, 1.0)));
+	auto corners = sphere(1.0, [0.0, 0.0, 0.0], 8, 6);
+	assertThrown(new Fuselage(null, corners));
+	assertThrown(new Fuselage(still_frame, corners[0..24]));
+	assertThrown(new Fuselage(still_frame, corners[0..$ - 1]));
+	assertThrown(new Fuselage(still_frame, corners[12*8..$]));	// a hole
+	auto inward = corners.dup;
+	foreach(i; 0..corners.length/12) foreach(j; 0..4) inward[12*i + 3*j..12*i + 3*j + 3] = corners[12*i + 3*(3 - j)..12*i + 3*(3 - j) + 3];
+	assertThrown(new Fuselage(still_frame, inward));
+	corners[5] = double.nan;
+	assertThrown(new Fuselage(still_frame, corners));
 }

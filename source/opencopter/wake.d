@@ -1381,8 +1381,8 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 							global_infow += interacting_rotor.inflow_model.frame.global_matrix * local_inflow;  //back corrected!!
 						}
 
-						if(ac_state.fuselage.active) {
-							global_infow += ac_state.fuselage.velocity_at(chunk.x, chunk.y, chunk.z, freestream);
+						if(ac_state.fuselage !is null) {
+							global_infow += ac_state.fuselage.velocity_at(chunk.x, chunk.y, chunk.z);
 						}
 
 						immutable Chunk v_x = freestream[0] + global_infow[0][];
@@ -1434,8 +1434,8 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 							global_infow += interacting_rotor.inflow_model.frame.global_matrix * local_inflow; //back corrected!!
 						}
 
-						if(ac_state.fuselage.active) {
-							global_infow += ac_state.fuselage.velocity_at(chunk.x, chunk.y, chunk.z, freestream);
+						if(ac_state.fuselage !is null) {
+							global_infow += ac_state.fuselage.velocity_at(chunk.x, chunk.y, chunk.z);
 						}
 
 						immutable Chunk v_x = freestream[0] + global_infow[0][];
@@ -1616,8 +1616,8 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 						global_infow += wing_state.inflow_model.frame.global_matrix * local_wing_inflow; //back corrected!!
 					}
 
-					if(ac_state.fuselage.active) {
-						global_infow += ac_state.fuselage.velocity_at(chunk.x, chunk.y, chunk.z, freestream);
+					if(ac_state.fuselage !is null) {
+						global_infow += ac_state.fuselage.velocity_at(chunk.x, chunk.y, chunk.z);
 					}
 
 					immutable Chunk v_x = freestream[0] + global_infow[0][];

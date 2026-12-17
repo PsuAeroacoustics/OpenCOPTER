@@ -654,23 +654,54 @@ TEST(AircraftState, BladeStateScalarGetters) {
 }
 
 /* ================================================================== */
-/*  TEST: Velocity of a fuselage                                        */
+/*  TEST: A fuselage of source panels                                  */
 /* ================================================================== */
 namespace {
 
-// Thrust after four steps of the small rotor, with one fuselage term of the given amplitude; NaN for no fuselage.
-double thrust_with_fuselage(double amplitude, double V = 32.9) {
+// A box from lo to hi, m, with n x n panels on each side.
+std::vector<double> box(const double (&lo)[3], const double (&hi)[3], int n) {
+    std::vector<double> corners;
+    for (int axis = 0; axis < 3; ++axis) {
+        const int u = (axis + 1)%3, v = (axis + 2)%3;
+        for (int side = 0; side < 2; ++side) {
+            for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j) {
+                for (int k = 0; k < 4; ++k) {
+                    // Counter-clockwise from outside, the other way around on the lower side.
+                    const int c = side == 1 ? k : 3 - k;
+                    const int a = i + (c == 1 || c == 2), b = j + (c == 2 || c == 3);
+                    double p[3];
+                    p[axis] = side == 1 ? hi[axis] : lo[axis];
+                    p[u] = lo[u] + (hi[u] - lo[u])*a/n;
+                    p[v] = lo[v] + (hi[v] - lo[v])*b/n;
+                    corners.insert(corners.end(), p, p + 3);
+                }
+            }
+        }
+    }
+    return corners;
+}
+
+// Thrust after some steps of the small rotor over a box, or without one.
+double thrust_over(const std::vector<double>* corners, double V, size_t steps_per_update = 1, std::vector<double>* pressures = nullptr) {
     oc_test::SmallRotor rotor(0.0, false, 50, false, false, nullptr, 0.0);
     OC_Vec4 flow{};
     flow.x = V;
     oc_aircraft_state_set_freestream(rotor.state, &flow);
-    if (!std::isnan(amplitude)) {
-        OC_Vec3 hub{};
-        EXPECT_EQ(oc_aircraft_state_set_fuselage(rotor.state, rotor.fixed_frame, hub, 2.0, -0.3, -0.1), 0);
-        EXPECT_EQ(oc_aircraft_state_add_fuselage_term(rotor.state, amplitude, 30.0, 0.0, 0.1, 0.1, 2.0), 0);
+    EXPECT_EQ(oc_aircraft_state_fuselage_panels(rotor.state), 0u);
+    if (corners != nullptr) {
+        EXPECT_EQ(oc_aircraft_state_set_fuselage(rotor.state, rotor.fixed_frame, corners->data(), corners->size()/12), 0);
+        EXPECT_EQ(oc_aircraft_state_set_fuselage_update(rotor.state, steps_per_update), 0);
+        EXPECT_EQ(oc_aircraft_state_fuselage_panels(rotor.state), corners->size()/12);
     }
     for (size_t i = 0; i < 4; ++i) {
         EXPECT_EQ(rotor.step(i), 0) << oc_simulation_last_error();
+    }
+    if (pressures != nullptr) {
+        pressures->resize(corners->size()/12);
+        std::vector<double> u(corners->size()/4);
+        EXPECT_EQ(oc_aircraft_state_get_fuselage_pressures(rotor.state, pressures->data()), 0);
+        EXPECT_EQ(oc_aircraft_state_get_fuselage_velocities(rotor.state, u.data()), 0);
+        for (double x : u) EXPECT_TRUE(std::isfinite(x));
     }
     double C_T = 0.0;
     oc_rotor_state_get_C_T(oc_aircraft_state_get_rotor_state(rotor.state, 0), &C_T);
@@ -679,27 +710,42 @@ double thrust_with_fuselage(double amplitude, double V = 32.9) {
 
 }  // namespace
 
-// Downwash from the fuselage takes lift off the blades and upwash adds it. No
-// fuselage, one of no strength and one in still air all change nothing.
-TEST(AircraftState, FuselageVelocityChangesThrust) {
-    const double none = thrust_with_fuselage(NAN);
+// A body whose nose is under the hub lifts the flow at the blades; one that
+// ends there draws it down. A distant one changes nothing much.
+TEST(AircraftState, FuselageChangesThrust) {
+    const double none = thrust_over(nullptr, 32.9);
     ASSERT_GT(none, 0.0);
-    EXPECT_EQ(thrust_with_fuselage(0.0), none);
-    EXPECT_LT(thrust_with_fuselage(0.5), 0.99*none);
-    EXPECT_GT(thrust_with_fuselage(-0.5), 1.01*none);
-    EXPECT_EQ(thrust_with_fuselage(0.5, 0.0), thrust_with_fuselage(NAN, 0.0));
+    const auto nose = box({-0.5, -2.0, -1.5}, {6.0, 2.0, -0.4}, 5);
+    const auto tail = box({-6.0, -2.0, -1.5}, {0.5, 2.0, -0.4}, 5);
+    const auto distant = box({-1.0, -1.0, -101.0}, {1.0, 1.0, -100.0}, 2);
+    std::vector<double> p;
+    const double lifted = thrust_over(&nose, 32.9, 1, &p);
+    EXPECT_GT(lifted, 1.01*none);
+    EXPECT_LT(thrust_over(&tail, 32.9), 0.99*none);
+    EXPECT_NEAR(thrust_over(&distant, 32.9), none, 1e-3*none);
+    // The front, the first 25 panels, is pushed back by close to the stagnation pressure at most.
+    double highest = -1e9;
+    for (int i = 0; i < 25; ++i) highest = std::max(highest, p[i]/(0.5*32.9*32.9));
+    EXPECT_GT(highest, 0.7);
+    EXPECT_LT(highest, 1.5);
+    // The strengths of the first step are kept for a while.
+    EXPECT_NEAR(thrust_over(&nose, 32.9, 100), lifted, 0.1*lifted);
 }
 
 TEST(AircraftState, FuselageRejectsInvalidValues) {
     oc_test::SmallRotor rotor(0.0, false, 50, false, false, nullptr, 0.0);
-    OC_Vec3 hub{};
-    EXPECT_NE(oc_aircraft_state_add_fuselage_term(rotor.state, 1.0, 1.0, 0.0, 1.0, 1.0, 2.0), 0) << "no fuselage yet";
-    EXPECT_NE(oc_aircraft_state_set_fuselage(nullptr, rotor.fixed_frame, hub, 2.0, -0.3, -0.1), 0);
-    EXPECT_NE(oc_aircraft_state_set_fuselage(rotor.state, nullptr, hub, 2.0, -0.3, -0.1), 0);
-    EXPECT_NE(oc_aircraft_state_set_fuselage(rotor.state, rotor.fixed_frame, hub, 0.0, -0.3, -0.1), 0);
-    EXPECT_NE(oc_aircraft_state_set_fuselage(rotor.state, rotor.fixed_frame, hub, 2.0, -0.3, -0.4), 0);
-    ASSERT_EQ(oc_aircraft_state_set_fuselage(rotor.state, rotor.fixed_frame, hub, 2.0, -0.3, -0.1), 0);
-    EXPECT_NE(oc_aircraft_state_add_fuselage_term(rotor.state, 1.0, -1.0, 0.0, 1.0, 1.0, 2.0), 0);
-    for (int i = 0; i < 4; ++i) EXPECT_EQ(oc_aircraft_state_add_fuselage_term(rotor.state, 1.0, 1.0, 0.0, 1.0, 1.0, 2.0), 0);
-    EXPECT_NE(oc_aircraft_state_add_fuselage_term(rotor.state, 1.0, 1.0, 0.0, 1.0, 1.0, 2.0), 0) << "a fifth term";
+    const auto closed = box({-1.0, -1.0, -2.0}, {1.0, 1.0, -1.0}, 2);
+    const size_t n = closed.size()/12;
+    std::vector<double> out(3*n);
+    EXPECT_NE(oc_aircraft_state_set_fuselage_update(rotor.state, 2), 0) << "no fuselage yet";
+    EXPECT_NE(oc_aircraft_state_get_fuselage_pressures(rotor.state, out.data()), 0);
+    EXPECT_NE(oc_aircraft_state_get_fuselage_velocities(rotor.state, out.data()), 0);
+    EXPECT_NE(oc_aircraft_state_set_fuselage(nullptr, rotor.fixed_frame, closed.data(), n), 0);
+    EXPECT_NE(oc_aircraft_state_set_fuselage(rotor.state, nullptr, closed.data(), n), 0);
+    EXPECT_NE(oc_aircraft_state_set_fuselage(rotor.state, rotor.fixed_frame, nullptr, n), 0);
+    EXPECT_NE(oc_aircraft_state_set_fuselage(rotor.state, rotor.fixed_frame, closed.data(), n - 1), 0) << "open surface";
+    EXPECT_EQ(oc_aircraft_state_fuselage_panels(rotor.state), 0u);
+    ASSERT_EQ(oc_aircraft_state_set_fuselage(rotor.state, rotor.fixed_frame, closed.data(), n), 0);
+    EXPECT_NE(oc_aircraft_state_set_fuselage_update(rotor.state, 0), 0);
+    EXPECT_EQ(oc_aircraft_state_get_fuselage_pressures(rotor.state, out.data()), 0);
 }

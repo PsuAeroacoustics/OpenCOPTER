@@ -77,18 +77,26 @@ struct AircraftStateT(ArrayContainer _AC) {
 	Vec4 freestream;
 	Vec4 forces;
 
-	/// Velocity of the fuselage on the blades and the wake; none by default.
-	FuselageFlow fuselage;
+	/// The fuselage, whose flow acts on the blades and the wake; none by default.
+	Fuselage fuselage;
 
-	/// Put a fuselage in the flow, without terms yet. See FuselageFlow.
-	void set_fuselage(Frame* frame, Vec3 hub, double length, double center_height, double lowest) {
-		fuselage = FuselageFlow(frame, hub, length, center_height, lowest);
+	/// Put a fuselage in the flow: see Fuselage.
+	void set_fuselage(Frame* frame, const double[] corners) {
+		fuselage = new Fuselage(frame, corners);
 	}
 
-	void add_fuselage_term(double amplitude, double decay, double x_0, double stretch_x, double stretch_y, double exponent) {
-		fuselage.add_term(FuselageTerm(amplitude, decay, x_0, stretch_x, stretch_y, exponent));
+	private auto existing_fuselage() {
+		enforce(fuselage !is null, "there is no fuselage");
+		return fuselage;
 	}
-	
+	/// Steps between updates of the fuselage's flow; 1 by default.
+	void set_fuselage_update(size_t steps) {
+		enforce(steps > 0, "the fuselage's flow must be updated every so many steps");
+		existing_fuselage.steps_per_update = steps;
+	}
+	double[] fuselage_pressures() { return existing_fuselage.surface_pressures; }
+	double[] fuselage_velocities() { return existing_fuselage.surface_velocities; }
+
 	this(size_t num_rotors, size_t num_blades, size_t num_elements, size_t num_wings, size_t num_wing_parts, size_t num_span_nodes, size_t num_chord_nodes, ref AircraftT!AC ac, InflowT!AC[] rotor_inflows, InflowT!AC[] wing_inflows, const(double[]) direction) {
 		immutable actual_num_elements = num_elements%chunk_size == 0 ? num_elements : num_elements + (chunk_size - num_elements%chunk_size);
 

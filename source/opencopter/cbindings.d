@@ -1720,25 +1720,40 @@ extern(C) void oc_aircraft_state_get_freestream(const OC_AircraftState* state, O
     if (s !is null && result_out !is null) *result_out = vec4_to_oc_vec4((*s).freestream);
 }
 
-extern(C) int oc_aircraft_state_set_fuselage(OC_AircraftState* state, OC_Frame* frame, OC_Vec3 hub, double length, double center_height, double lowest) {
+extern(C) int oc_aircraft_state_set_fuselage(OC_AircraftState* state, OC_Frame* frame, const(double)* corners, size_t num_panels) {
     auto s = cast(AircraftState*)state;
-    if (s is null || frame is null) return -1;
+    if (s is null || frame is null || corners is null) return -1;
     try {
-        (*s).set_fuselage(cast(Frame*)frame, oc_vec3_to_vec3(hub), length, center_height, lowest);
+        (*s).set_fuselage(cast(Frame*)frame, corners[0..12*num_panels]);
     } catch (Exception) {
         return -1;
     }
     return 0;
 }
 
-extern(C) int oc_aircraft_state_add_fuselage_term(OC_AircraftState* state, double amplitude, double decay, double x_0, double stretch_x, double stretch_y, double exponent) {
+extern(C) int oc_aircraft_state_set_fuselage_update(OC_AircraftState* state, size_t steps) {
     auto s = cast(AircraftState*)state;
-    if (s is null) return -1;
-    try {
-        (*s).add_fuselage_term(amplitude, decay, x_0, stretch_x, stretch_y, exponent);
-    } catch (Exception) {
-        return -1;
-    }
+    if (s is null || s.fuselage is null || steps == 0) return -1;
+    s.set_fuselage_update(steps);
+    return 0;
+}
+
+extern(C) size_t oc_aircraft_state_fuselage_panels(const OC_AircraftState* state) {
+    auto s = cast(AircraftState*)state;
+    return s is null || s.fuselage is null ? 0 : s.fuselage.length;
+}
+
+extern(C) int oc_aircraft_state_get_fuselage_pressures(const OC_AircraftState* state, double* pressures_out) {
+    auto s = cast(AircraftState*)state;
+    if (s is null || s.fuselage is null || pressures_out is null) return -1;
+    pressures_out[0..s.fuselage.length] = s.fuselage_pressures[];
+    return 0;
+}
+
+extern(C) int oc_aircraft_state_get_fuselage_velocities(const OC_AircraftState* state, double* velocities_out) {
+    auto s = cast(AircraftState*)state;
+    if (s is null || s.fuselage is null || velocities_out is null) return -1;
+    velocities_out[0..3*s.fuselage.length] = s.fuselage_velocities[];
     return 0;
 }
 

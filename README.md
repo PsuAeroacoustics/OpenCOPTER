@@ -336,7 +336,7 @@ OC Fly has the following dependencies:
 - mpi4py
 - pyjson5
 
-These can be installed through your package manager, pip, or an anaconda distribution.
+These can be installed through your package manager, pip, or an anaconda distribution. A [fuselage](#fuselage) read from an OpenVSP model also needs OpenVSP's Python module, `openvsp`, which comes with OpenVSP: in its folder, `pip install ./python/openvsp_config ./python/degen_geom ./python/utilities ./python/openvsp`.
 
 ### Geometry File
 
@@ -484,7 +484,7 @@ The ```flight_conditions``` field is an array of ```flight_condition``` objects 
 | ```inflow_in_plane``` | Optional, default ```false```. One value, or an array with one per rotor. When ```true``` the wake is convected with the in-plane (radial and azimuthal) components of the ```huang_peters``` induced velocity as well as the axial one. See [In-Plane Inflow](#in-plane-inflow) |
 | ```inflow_release_point``` | Optional, default ```false```. One value, or an array with one per rotor. When ```true``` each rotor's ```huang_peters``` inflow convects its trailed vortices by where they left the blade. See [Release-Point Advection](#release-point-advection) |
 | ```inflow_thrust_scaled_loads``` | Optional, a bool, or an array with one per rotor. When ```true``` each rotor's ```huang_peters``` field is scaled to the rotor's thrust, which makes it stronger than with the default scale. When absent it takes the value of that rotor's ```inflow_release_point```. See [Release-Point Advection](#release-point-advection) |
-| ```fuselage``` | Optional. The velocity of a fuselage on the blades and the wake, as a sum of analytic functions. See [Fuselage](#fuselage) |
+| ```fuselage``` | Optional. A fuselage in the flow of the rotors, from its surface. See [Fuselage](#fuselage) |
 
 If multiple ```flight_condition```s are specified, oc_fly will simulate each one.
 
@@ -492,7 +492,7 @@ Setting `results: {blade_load_history: true}` adds every blade's spanwise loads 
 
 #### ParaView Output
 
-`-ws` writes the last revolutions of a run to `vtu` files for ParaView, if OpenCOPTER was built with VTK: the blades, and in separate files for each blade the tip vortices (`wake_*`), the inboard trailers (`wake_inboard_*`) and the shed wake (`wake_shed_*`). `--blades` sets how the blades are drawn:
+`-ws` writes the last revolutions of a run to `vtu` files for ParaView, if OpenCOPTER was built with VTK: the blades, and in separate files for each blade the tip vortices (`wake_*`), the inboard trailers (`wake_inboard_*`) and the shed wake (`wake_shed_*`). A [fuselage](#fuselage) is in `fuselage_<step>.vtp`, with or without VTK, with its pressure coefficient `Cp`, the mean over the files and the difference from it (`Cp_mean`, `Cp_fluctuation`), and the velocity on its surface. `--blades` sets how the blades are drawn:
 
 | `--blades` | Files | Content |
 |---|---|---|
@@ -549,45 +549,52 @@ The vortices are less low on average on the advancing side, but they do not come
 
 ### Fuselage
 
-The flow around a fuselage crosses the rotor as upwash ahead of the hub and downwash behind it. `fuselage` in a flight condition adds that velocity on the blades and on the wake they leave, with the analytic model of van der Wall et al. (NASA/CR-2015-218840, eq. 3). There is none by default. With x aft, y to the advancing side of a counter-clockwise rotor and z up from the hub, all over the rotor radius, and d the height above the fuselage's center, the downwash over the freestream speed is the sum over the terms of
-
-```
-amplitude/(decay*d^2 + 1)/(stretch_x/d^2*|x - x_0|^exponent + stretch_y/d^2*y^2 + 1)
-```
+The flow around a fuselage crosses the rotor as upwash ahead of the hub and downwash behind it. `fuselage` in a flight condition puts one in the flow. There is none by default.
 
 ```JSON
-"fuselage": {
-	"center_height": -0.3,
-	"lowest": -0.1,
-	"terms": [
-		{"amplitude": -0.656, "decay": 53.5, "x_0": -0.426, "stretch_x": 1.023, "stretch_y": 1.394},
-		{"amplitude": 2.917, "decay": 198.0, "x_0": 0.232, "stretch_x": 2.615, "stretch_y": 2.921},
-		{"amplitude": 0.098, "decay": 34.0, "x_0": 1.0, "stretch_x": 0.568, "stretch_y": 1.480, "exponent": 6}
-	]
-}
+"fuselage": {"surface": "hart_ii/fuselage.obj"}
 ```
 
-`center_height` is the height of the fuselage's center above the hub, over the radius, and `lowest` the height below which the velocity is held constant: the report's fit covers &minus;0.1 &le; z/R &le; 0.2 and turns singular at the center. `exponent` is 2 unless given, and there are at most four terms. `hub` (m, in the aircraft's frame, default the origin) and `length` (m, default the first rotor's radius) are optional. From Python, `aircraft_state.set_fuselage(...)` and `add_fuselage_term(...)` do the same; C and C++ have functions of the same names.
+| Field | Description |
+|-------|-------------|
+| ```surface``` | An OpenVSP model (`.vsp3`) or a Wavefront `obj` file of closed surfaces. In m, in the aircraft's axes: x aft, y to the advancing side of a counter-clockwise rotor, z up, turned by `aoa`. The name is relative to the geometry file |
+| ```components``` | Optional, for an OpenVSP model. The names of the components to use. Without it, every body in the model: its fuselages, pods, stacks, ellipsoids and bodies of revolution, with their symmetric copies |
+| ```origin``` | Optional, default `[0, 0, 0]`. Where the file's origin is in the aircraft's axes, m |
+| ```update_angle``` | Optional, default 5. Degrees of the fastest rotor between updates of the fuselage's flow while the solution settles. In the saved revolutions it is updated at every step |
 
-These are the constants of the HART-II test stand, used in `hart_ii_params.json5`. The report prints them only as curves against the angle of attack (its figs. 36&ndash;38); they are read from the vector graphics of those curves at 4.3&deg;. They hold for one angle of attack and no sideslip.
+From an OpenVSP model, the panels are each component's own tessellation (`Num_U` of each section and `Num_W` around), so OpenVSP's view shows them. The bodies must be closed. Where they intersect, OpenVSP's CompGeom joins them into their outer surface, in triangles that are joined in pairs into quadrilaterals where they are nearly flat, so a fairing or a nacelle can be a component of its own. Wings, propellers and hinges are left out, since OpenCOPTER models those in other ways. Reading a model needs OpenVSP's Python module; elsewhere, an `obj` file of the same panels works:
 
-On HART-II, trimmed, with `r_0` of 0.85, for BL / MN / MV:
+```
+	python3 oc_fly/source/vsp_surface.py model.vsp3 model.obj [--components NAME ...]
+```
+
+An `obj` file has triangles and quadrilaterals, with the corners of each counter-clockwise seen from outside.
+
+Each panel is a source of constant strength, set so that no air crosses the surface at the panels' centers (Hess and Smith, 1967). What the panels have to turn away is the freestream and the velocity of the rotors' wakes and bound vortices, so the fuselage responds to the rotor's downwash. Its velocity acts on the blades and on the wake one step later. The panels' far field is summed in groups, which keeps it within about 1% of the exact sum.
+
+The pressure on the panels comes from the unsteady Bernoulli equation. The rotor's own part is the pressure field of the forces on the blades, and includes the pulse of each passing blade; the panels' part is the change of their potential. `-ws` writes it for ParaView (see [ParaView Output](#paraview-output)), and with it, or with `results: {fuselage_pressure_history: true}`, `results.mat` has `fuselage_c_p` (step &times; panel, over the freestream's dynamic pressure), `fuselage_force` (step &times; 3, N) and the panels' `fuselage_panel_center`, `fuselage_panel_normal` and `fuselage_panel_area`. From Python, `aircraft_state.set_fuselage(...)`, `fuselage_pressures()` and `fuselage_velocities()` do the same; C and C++ have matching functions.
+
+`oc_fly/example/hart_ii/fuselage.vsp3` is an OpenVSP model of the HART-II test stand, made by `fuselage_model.py`: a smooth body of ten rounded sections, without the sting, with a round end on the boom where the stand is cut off square, and the hub fairing, a short upright cylinder with sharp edges (van der Wall et al., NASA/CR-2015-218840, fig. 4). `fuselage.obj` is its 1196 panels, which the example uses. On HART-II, trimmed, with `r_0` of 0.85, for BL / MN / MV:
 
 | | no fuselage | fuselage | measured |
 |---|---|---|---|
-| Lateral cyclic &Theta;<sub>C</sub> | 1.12 / 1.07 / 1.11&deg; | 1.47 / 1.43 / 1.44&deg; | 1.92 / 2.00 / 2.00&deg; |
-| Collective at 75% R | 3.44 / 3.69 / 3.35&deg; | 3.35 / 3.57 / 3.26&deg; | 3.8 / 3.9 / 3.8&deg; |
-| Power | 17.5 / 19.0 / 18.6 kW | 16.9 / 18.2 / 18.0 kW | 18.3 kW (BL) |
-| 1&ndash;9/rev airloads, correlation | 0.66 / 0.89 / 0.92 | 0.72 / 0.90 / 0.94 | |
-| 10&ndash;50/rev airloads, predicted/measured RMS | 1.08 / 0.89 / 1.08 | 1.29 / 0.93 / 1.11 | |
-| Tip vortices, RMS height error | 0.057 / 0.047 / 0.054 R | 0.053 / 0.045 / 0.050 R | |
-| BVISPL mean error | +1.8 / &minus;2.1 / &minus;2.2 dB | +1.5 / &minus;1.0 / &minus;2.6 dB | |
+| Lateral cyclic &Theta;<sub>C</sub> | 1.12 / 1.07 / 1.11&deg; | 1.43 / 1.40 / 1.40&deg; | 1.92 / 2.00 / 2.00&deg; |
+| Collective at 75% R | 3.44 / 3.69 / 3.35&deg; | 3.37 / 3.59 / 3.29&deg; | 3.8 / 3.9 / 3.8&deg; |
+| Power | 17.5 / 19.0 / 18.6 kW | 17.0 / 18.2 / 18.1 kW | 18.3 kW (BL) |
+| 1&ndash;9/rev airloads, correlation | 0.66 / 0.89 / 0.92 | 0.73 / 0.90 / 0.94 | |
+| 10&ndash;50/rev airloads, predicted/measured RMS | 1.08 / 0.88 / 1.08 | 1.25 / 1.00 / 1.11 | |
+| Tip vortices, RMS height error | 0.053 / 0.045 / 0.054 R | 0.052 / 0.045 / 0.051 R | |
+| BVISPL mean error | +1.8 / &minus;2.2 / &minus;2.2 dB | +1.5 / &minus;1.9 / &minus;2.5 dB | |
 
-The measured controls are from Smith et al., CEAS Aeronautical Journal 4 (2013), Table 6. The fuselage's largest effect is on the lateral cyclic. The shift of 0.33&ndash;0.36&deg; agrees with the report's own rotor simulation, about 0.3&deg; at this speed (fig. 63c), and closes about two fifths of the gap to the measurement. The power does not agree: that simulation has it rise by somewhat under 1 kW (fig. 65), and here it falls by 0.6&ndash;0.7 kW, away from the measurement. On BL, with the velocity on the blades alone, the fall is 0.7 kW, of which the fuselage's own velocity does only 0.1 kW; most of it is the wake's induced velocity, which changes as the loads shift around the disk. Which of the two is right is not established.
+Panels on the surface points DLR publishes for the stand give the same results within 0.01&deg;, 0.03 kW and 0.03 dB. A model without the hub fairing, with a smooth hump there instead, changed the MN noise to &minus;1.1 dB and its 10&ndash;50/rev airloads to 0.93.
 
-- Only the component normal to the rotor plane is modelled. The deflection of the flow around the sides of the fuselage, which would also carry the wake sideways, is not.
-- The velocity does not react to the rotor: there is no blockage of the downwash, so this is not for hover or very low speed.
+The measured controls are from Smith et al., CEAS Aeronautical Journal 4 (2013), Table 6. The fuselage's largest effect is on the lateral cyclic. The shift of 0.29&ndash;0.33&deg; agrees with the rotor simulation of van der Wall et al. (NASA/CR-2015-218840), about 0.3&deg; at this speed (fig. 63c), and closes about a third of the gap to the measurement. The power does not agree: that simulation has it rise by somewhat under 1 kW (fig. 65), and here it falls by 0.5&ndash;0.7 kW, away from the measurement. Which of the two is right is not established.
+
+- The flow is inviscid and stays attached: there is no wake behind the fuselage, and the mean drag of the pressures is not the fuselage's drag.
+- The wake is not kept out of the fuselage. A vortex close to the surface or inside it gives wrong pressures there.
+- The pressures have not been compared with measurements.
 - The inflow model does not see the fuselage.
+- On HART-II a run takes about twice as long as without it. Updating at 1, 5 or 10&deg; changes the power by less than 2 W.
 - With it the oldest part of the wake may not repeat from one revolution to the next, and the `wake` convergence test may never pass. The HART-II example runs for a fixed 40 revolutions instead, which gives the isolated rotor the same results as the `wake` test.
 
 ### HART-II Airloads and Noise
@@ -609,12 +616,12 @@ The tip-vortex core radius `r_0` (in average chords) is an effective core, not t
 
 | `r_0` | 10&ndash;50/rev airloads, predicted/measured RMS (BL / MN / MV) | BVISPL mean error (BL / MN / MV) | Worst BVISPL RMS error |
 |-------|---------------------|------------------|-------|
-| 1.0 | 1.03 / 0.75 / 0.89 | &minus;1.2 / &minus;4.2 / &minus;5.1 dB | 6.4 dB |
-| 0.85 | 1.29 / 0.93 / 1.11 | +1.5 / &minus;1.0 / &minus;2.6 dB | 4.6 dB |
-| 0.7 | 1.44 / 1.12 / 1.39 | +4.8 / +1.4 / +0.2 dB | 6.5 dB |
-| 0.5 | 2.15 / 1.55 / 1.89 | +8.3 / +3.7 / +4.0 dB | 9.3 dB |
+| 1.0 | 0.97 / 0.71 / 0.88 | &minus;1.2 / &minus;4.2 / &minus;4.9 dB | 6.3 dB |
+| 0.85 | 1.26 / 1.01 / 1.10 | +1.5 / &minus;1.8 / &minus;2.5 dB | 4.5 dB |
+| 0.7 | 1.56 / 1.17 / 1.37 | +4.0 / +1.5 / +0.3 dB | 5.5 dB |
+| 0.5 | 2.01 / 1.52 / 1.90 | +8.4 / +3.5 / +4.1 dB | 9.5 dB |
 
-The sweep is with the [fuselage](#fuselage) and with the corrected flapping. 0.85 was first chosen before both, and before the circulation-peak and solver corrections described under [Bound Circulation and Near Wake](#bound-circulation-and-near-wake); repeating the sweep did not move it. No one value suits all three cases: for no mean BVISPL error BL would take about 0.93, MN 0.79 and MV 0.71. The correlation of the 10&ndash;50/rev airloads does not favour 0.85 either: on BL and MN it is higher at 0.7, 0.62 and 0.59 against 0.53.
+The sweep is with the corrected flapping and a [fuselage](#fuselage) of panels on DLR's surface points for the stand; the example's OpenVSP model gives the same at 0.85 within 0.01 in the airloads and 0.1 dB. 0.85 was first chosen before both, and before the circulation-peak and solver corrections described under [Bound Circulation and Near Wake](#bound-circulation-and-near-wake); repeating the sweep did not move it. No one value suits all three cases: for no mean BVISPL error BL would take about 0.93, MN 0.77 and MV 0.71. The correlation of the 10&ndash;50/rev airloads does not settle it: on BL it is 0.52&ndash;0.56 over the whole sweep, on MN highest at 0.85 (0.60) and on MV 0.25&ndash;0.27.
 
 The earlier flapping errors were that the mean and even harmonics of the measured deflection were applied upside down, which put the blade tips 0.012 R too high in BL, and that the flapping velocity was too small by a factor of &Omega; (oc_fly passed it per radian, the solver takes rad/s). Without the fuselage, correcting them took the airloads ratio at 0.85 from 1.15 / 0.94 / 1.13 to 1.08 / 0.89 / 1.08, the BVISPL mean error from +1.9 / &minus;3.1 / &minus;0.6 dB to +1.8 / &minus;2.1 / &minus;2.2 dB, and the correlation of the 1&ndash;9/rev airloads from 0.70 / 0.91 / 0.77 to 0.66 / 0.89 / 0.92.
 

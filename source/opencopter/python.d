@@ -2913,22 +2913,27 @@ extern(C) void PydMain() {
 		Member!("rotor_states", Docstring!q{An array of :class:`RotorState`, one for each rotor on the aircraft}),
 		Member!"freestream",
 		Member!"forces",
-		Def!(PyAircraftState.set_fuselage, void function(Frame*, Vec3, double, double, double), Docstring!q{
-			Put a fuselage in the flow: its velocity (van der Wall et al., NASA/CR-2015-218840,
-			eq. 3) acts on the blades and moves the wake. Follow with one or more
-			:func:`add_fuselage_term`; calling this again removes them.
+		Def!(PyAircraftState.set_fuselage, void function(Frame*, const double[]), Docstring!q{
+			Put a fuselage in the flow: source panels on its surface that let no air through,
+			with the freestream and the velocity of the blades and wake of the rotors arriving at it.
+			Its velocity acts on the blades and moves the wake.
 
-			:param frame: The axes of the fuselage: x aft, y to starboard, z up. Must outlive the state
-			:param hub: Position of the rotor hub in the frame, m
-			:param length: Reference length of the model, the rotor radius, m
-			:param center_height: Height of the center of the fuselage above the hub, over length (negative)
-			:param lowest: Height above the hub, over length, below which the velocity is held constant
+			:param frame: The axes of the corners. Must outlive the state
+			:param corners: x, y and z of the four corners of each panel, m, in one list,
+				counter-clockwise seen from outside. A triangle repeats a corner. The panels
+				must close the surface
 		}),
-		Def!(PyAircraftState.add_fuselage_term, void function(double, double, double, double, double, double), Docstring!q{
-			Add one function to the velocity of the fuselage, at most four. With d the height above
-			its center and all lengths over the reference length, its downwash over the
-			freestream speed is
-			amplitude/(decay*d^2 + 1)/(stretch_x/d^2*abs(x - x_0)^exponent + stretch_y/d^2*y^2 + 1).
+		Def!(PyAircraftState.set_fuselage_update, void function(size_t), Docstring!q{
+			Solve the flow around the fuselage every so many steps, 1 by default. It stays as it
+			is in between.
+		}),
+		Def!(PyAircraftState.fuselage_pressures, double[] function(), Docstring!q{
+			Pressure at the center of each panel of the fuselage less that far upstream, over
+			density, m^2/s^2.
+		}),
+		Def!(PyAircraftState.fuselage_velocities, double[] function(), Docstring!q{
+			Velocity of the air at the center of each panel of the fuselage, m/s: x, y and z in
+			the frame of the fuselage for each, in one list.
 		}),
 		Member!("wing_states", Docstring!q{An arrat of :class:`WingState`, one for each wing})
 	);
