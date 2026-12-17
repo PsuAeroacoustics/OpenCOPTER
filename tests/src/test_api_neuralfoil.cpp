@@ -14,6 +14,7 @@
 #include <gtest/gtest.h>
 #include "opencopter.h"
 #include "opencopter.hpp"
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <vector>
@@ -232,6 +233,56 @@ TEST(NeuralFoil, NonDivisorAngleSpacingIsPeriodic) {
         const double alpha = -175.0*PI/180.0;
         EXPECT_NEAR(oc_airfoil_get_Cl(af, alpha, 0.0), oc_airfoil_get_Cl(af, alpha + 2*PI, 0.0), 1e-12);
         EXPECT_NEAR(oc_airfoil_get_Cd(af, alpha, 0.0), oc_airfoil_get_Cd(af, alpha - 2*PI, 0.0), 1e-12);
+        oc_airfoil_model_destroy(af);
+    }
+}
+
+TEST(NeuralFoil, NonDivisorAngleSpacingIsContinuousAcrossTheSeam) {
+    REQUIRE_NEURALFOIL();
+    // The table runs from -180 to +180 degrees and wraps. A spacing that does
+    // not divide 360 degrees is where a wrapped table can end up with a seam
+    // interval of the wrong width, so check the polar across +-180 degrees
+    // itself: just below +180 and just above -180 are 2 eps apart in angle,
+    // and the table cannot change by more than its steepest slope over that.
+    // The airfoil models expose no moment coefficient through the C API, so
+    // Cl and Cd only.
+    const double deg = PI/180.0;
+    for (double spacing : {0.7, 1.3}) {
+        auto options = quick_options();
+        options.table_alpha_step_deg = spacing;
+        auto* af = oc_neuralfoil_create_naca4("0012", &options);
+        ASSERT_NE(af, nullptr) << oc_airfoil_last_error();
+        const double h = spacing*deg;
+
+        // The steepest slope of each polar within three grid steps of the seam,
+        // by differences over one step on either side of it.
+        double cl_slope = 0.0, cd_slope = 0.0;
+        for (int j = 0; j < 3; ++j) {
+            for (double side : {1.0, -1.0}) {
+                const double a = side*(PI - j*h), b = side*(PI - (j + 1)*h);
+                cl_slope = std::max(cl_slope, std::fabs(oc_airfoil_get_Cl(af, a, 0.0) - oc_airfoil_get_Cl(af, b, 0.0))/h);
+                cd_slope = std::max(cd_slope, std::fabs(oc_airfoil_get_Cd(af, a, 0.0) - oc_airfoil_get_Cd(af, b, 0.0))/h);
+            }
+        }
+        EXPECT_GT(cl_slope, 1.0) << "the lift slope near 180 degrees is of order 1 per radian";
+
+        for (double eps_deg : {0.01, 0.05, 0.2, 0.5*spacing, 0.99*spacing}) {
+            const double eps = eps_deg*deg;
+            const double below = PI - eps, above = -PI + eps;
+            // The slope bound with a 50 percent margin for the interpolant
+            // not being exactly linear between nodes.
+            EXPECT_NEAR(oc_airfoil_get_Cl(af, below, 0.0), oc_airfoil_get_Cl(af, above, 0.0), 1.5*cl_slope*2*eps + 1e-12)
+                << "Cl, spacing " << spacing << ", eps " << eps_deg;
+            EXPECT_NEAR(oc_airfoil_get_Cd(af, below, 0.0), oc_airfoil_get_Cd(af, above, 0.0), 1.5*cd_slope*2*eps + 1e-12)
+                << "Cd, spacing " << spacing << ", eps " << eps_deg;
+        }
+
+        // Within one grid step of the seam, on either side, every value is finite.
+        for (int k = -16; k <= 16; ++k) {
+            const double alpha = PI + k*h/16.0;
+            EXPECT_TRUE(std::isfinite(oc_airfoil_get_Cl(af, alpha, 0.0))) << "Cl at 180 deg + " << k*spacing/16.0;
+            EXPECT_TRUE(std::isfinite(oc_airfoil_get_Cd(af, alpha, 0.0))) << "Cd at 180 deg + " << k*spacing/16.0;
+        }
         oc_airfoil_model_destroy(af);
     }
 }

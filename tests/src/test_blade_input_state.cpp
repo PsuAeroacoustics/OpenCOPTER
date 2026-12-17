@@ -2,6 +2,7 @@
 #include "opencopter.h"
 #include <gtest/gtest.h>
 #include <cmath>
+#include <limits>
 
 using namespace opencopter;
 
@@ -53,12 +54,59 @@ TEST_F(BladeInputTestFixture, BladeInputR0RoundTrip) {
     EXPECT_DOUBLE_EQ(rotor.get_blade_input_r0(1), val);
 }
 
+// Every per-blade scalar starts as +infinity, the "not set" sentinel that
+// tells the solver to fall back to the legacy per-blade arrays. The getters
+// report it as it is, and read the same infinity for a blade that does not
+// exist, so the two cases are told apart only by the blade index.
+constexpr double kUnset = std::numeric_limits<double>::infinity();
+
+TEST_F(BladeInputTestFixture, BladeInputScalarsUnsetUntilSet) {
+    for (size_t blade = 0; blade < 2; ++blade) {
+        EXPECT_EQ(rotor.get_blade_input_pitch(blade), kUnset) << "blade " << blade;
+        EXPECT_EQ(rotor.get_blade_input_flapping(blade), kUnset) << "blade " << blade;
+        EXPECT_EQ(rotor.get_blade_input_flapping_rate(blade), kUnset) << "blade " << blade;
+        EXPECT_EQ(rotor.get_blade_input_r0(blade), kUnset) << "blade " << blade;
+    }
+
+    // Each setter changes its own field of its own blade and nothing else.
+    rotor.set_blade_input_pitch(1, 0.5);
+    EXPECT_EQ(rotor.get_blade_input_pitch(1), 0.5);
+    EXPECT_EQ(rotor.get_blade_input_flapping(1), kUnset);
+    EXPECT_EQ(rotor.get_blade_input_flapping_rate(1), kUnset);
+    EXPECT_EQ(rotor.get_blade_input_r0(1), kUnset);
+    EXPECT_EQ(rotor.get_blade_input_pitch(0), kUnset);
+
+    rotor.set_blade_input_flapping(0, 0.12);
+    rotor.set_blade_input_flapping_rate(0, 1.5);
+    rotor.set_blade_input_r0(0, 0.05);
+    EXPECT_EQ(rotor.get_blade_input_flapping(0), 0.12);
+    EXPECT_EQ(rotor.get_blade_input_flapping_rate(0), 1.5);
+    EXPECT_EQ(rotor.get_blade_input_r0(0), 0.05);
+    EXPECT_EQ(rotor.get_blade_input_pitch(0), kUnset);
+    EXPECT_EQ(rotor.get_blade_input_flapping(1), kUnset);
+    EXPECT_EQ(rotor.get_blade_input_pitch(1), 0.5);
+}
+
 TEST_F(BladeInputTestFixture, BladeInputScalarsOOBSafe) {
-    // Out-of-bounds blade index should not crash
+    // A blade index past the last blade reads the unset sentinel, exactly
+    // infinity and not 0.0, from every scalar getter, and a set at that
+    // index is dropped without touching the blades that exist.
     rotor.set_blade_input_pitch(99, 0.5);
-    // Should return default (infinity sentinel = inf)
-    double r = rotor.get_blade_input_pitch(99);
-    EXPECT_TRUE(std::isinf(r) || r == 0.0);
+    rotor.set_blade_input_flapping(99, 0.5);
+    rotor.set_blade_input_flapping_rate(99, 0.5);
+    rotor.set_blade_input_r0(99, 0.5);
+    EXPECT_EQ(rotor.get_blade_input_pitch(99), kUnset);
+    EXPECT_EQ(rotor.get_blade_input_flapping(99), kUnset);
+    EXPECT_EQ(rotor.get_blade_input_flapping_rate(99), kUnset);
+    EXPECT_EQ(rotor.get_blade_input_r0(99), kUnset);
+    // The first index past the end, too.
+    EXPECT_EQ(rotor.get_blade_input_pitch(2), kUnset);
+    for (size_t blade = 0; blade < 2; ++blade) {
+        EXPECT_EQ(rotor.get_blade_input_pitch(blade), kUnset) << "blade " << blade;
+        EXPECT_EQ(rotor.get_blade_input_flapping(blade), kUnset) << "blade " << blade;
+        EXPECT_EQ(rotor.get_blade_input_flapping_rate(blade), kUnset) << "blade " << blade;
+        EXPECT_EQ(rotor.get_blade_input_r0(blade), kUnset) << "blade " << blade;
+    }
 }
 
 // ========================================================================
@@ -153,9 +201,10 @@ TEST_F(BladeInputTestFixture, NullScalarSettersThrow) {
     RotorInputState null_rotor;
     EXPECT_THROW(null_rotor.set_blade_input_pitch(0, 1.0), std::runtime_error);
     // Unset, like the C API: infinity rather than a pitch of zero.
-    EXPECT_TRUE(std::isinf(null_rotor.get_blade_input_pitch(0)));
-    EXPECT_TRUE(std::isinf(null_rotor.get_blade_input_flapping_rate(0)));
-    EXPECT_TRUE(std::isinf(null_rotor.get_blade_input_r0(0)));
+    EXPECT_EQ(null_rotor.get_blade_input_pitch(0), kUnset);
+    EXPECT_EQ(null_rotor.get_blade_input_flapping(0), kUnset);
+    EXPECT_EQ(null_rotor.get_blade_input_flapping_rate(0), kUnset);
+    EXPECT_EQ(null_rotor.get_blade_input_r0(0), kUnset);
 }
 
 // ========================================================================
@@ -190,6 +239,41 @@ TEST_F(BladeInputTestFixture, CLevelCreateWithChunks) {
     oc_aircraft_input_state_destroy(raw);
 }
 
+TEST_F(BladeInputTestFixture, CLevelFreshInputReadsUnsetSentinel) {
+    // With and without per-station storage, a new input reads infinity from
+    // every scalar getter of every blade until one is set, and then the set
+    // value, for that field and blade only.
+    size_t num_blades[1] = {2};
+    size_t num_chunks[1] = {4};
+    OC_AircraftInputState* inputs[2] = {
+        oc_aircraft_input_state_create(1, num_blades, 0),
+        oc_aircraft_input_state_create_with_chunks(1, num_blades, 0, num_chunks)};
+    for (auto* raw : inputs) {
+        ASSERT_NE(raw, nullptr);
+        auto* rotor = oc_aircraft_input_get_rotor_input(raw, 0);
+        ASSERT_NE(rotor, nullptr);
+        for (size_t blade = 0; blade < 2; ++blade) {
+            EXPECT_EQ(oc_rotor_input_get_blade_input_pitch(rotor, blade), kUnset) << "blade " << blade;
+            EXPECT_EQ(oc_rotor_input_get_blade_input_flapping(rotor, blade), kUnset) << "blade " << blade;
+            EXPECT_EQ(oc_rotor_input_get_blade_input_flapping_rate(rotor, blade), kUnset) << "blade " << blade;
+            EXPECT_EQ(oc_rotor_input_get_blade_input_r0(rotor, blade), kUnset) << "blade " << blade;
+        }
+
+        oc_rotor_input_set_blade_input_pitch(rotor, 1, 0.7);
+        EXPECT_EQ(oc_rotor_input_get_blade_input_pitch(rotor, 1), 0.7);
+        EXPECT_EQ(oc_rotor_input_get_blade_input_pitch(rotor, 0), kUnset);
+        EXPECT_EQ(oc_rotor_input_get_blade_input_flapping(rotor, 1), kUnset);
+        oc_rotor_input_set_blade_input_flapping(rotor, 0, 0.1);
+        oc_rotor_input_set_blade_input_flapping_rate(rotor, 0, 2.0);
+        oc_rotor_input_set_blade_input_r0(rotor, 0, 0.03);
+        EXPECT_EQ(oc_rotor_input_get_blade_input_flapping(rotor, 0), 0.1);
+        EXPECT_EQ(oc_rotor_input_get_blade_input_flapping_rate(rotor, 0), 2.0);
+        EXPECT_EQ(oc_rotor_input_get_blade_input_r0(rotor, 0), 0.03);
+        EXPECT_EQ(oc_rotor_input_get_blade_input_pitch(rotor, 0), kUnset);
+        oc_aircraft_input_state_destroy(raw);
+    }
+}
+
 TEST_F(BladeInputTestFixture, CLevelOOBSafe) {
     size_t num_blades[1] = {1};
     size_t num_chunks[1] = {4};
@@ -199,10 +283,26 @@ TEST_F(BladeInputTestFixture, CLevelOOBSafe) {
     auto* rotor = oc_aircraft_input_get_rotor_input(raw, 0);
     ASSERT_NE(rotor, nullptr);
 
-    // OOB blade index should not crash
+    // An out-of-range blade index reads exactly infinity (the unset sentinel,
+    // not 0.0) from every scalar getter, and a set there is dropped.
     oc_rotor_input_set_blade_input_pitch(rotor, 99, 1.0);
-    double r = oc_rotor_input_get_blade_input_pitch(rotor, 99);
-    EXPECT_TRUE(std::isinf(r) || r == 0.0);
+    oc_rotor_input_set_blade_input_flapping(rotor, 99, 1.0);
+    oc_rotor_input_set_blade_input_flapping_rate(rotor, 99, 1.0);
+    oc_rotor_input_set_blade_input_r0(rotor, 99, 1.0);
+    EXPECT_EQ(oc_rotor_input_get_blade_input_pitch(rotor, 99), kUnset);
+    EXPECT_EQ(oc_rotor_input_get_blade_input_flapping(rotor, 99), kUnset);
+    EXPECT_EQ(oc_rotor_input_get_blade_input_flapping_rate(rotor, 99), kUnset);
+    EXPECT_EQ(oc_rotor_input_get_blade_input_r0(rotor, 99), kUnset);
+    // The one blade that exists was not touched, and the first index past it
+    // is out of range too.
+    EXPECT_EQ(oc_rotor_input_get_blade_input_pitch(rotor, 0), kUnset);
+    EXPECT_EQ(oc_rotor_input_get_blade_input_pitch(rotor, 1), kUnset);
+
+    // A null input reads the same sentinel.
+    EXPECT_EQ(oc_rotor_input_get_blade_input_pitch(nullptr, 0), kUnset);
+    EXPECT_EQ(oc_rotor_input_get_blade_input_flapping(nullptr, 0), kUnset);
+    EXPECT_EQ(oc_rotor_input_get_blade_input_flapping_rate(nullptr, 0), kUnset);
+    EXPECT_EQ(oc_rotor_input_get_blade_input_r0(nullptr, 0), kUnset);
 
     // OOB _ref should return null
     size_t len = 999;

@@ -11,7 +11,11 @@
 
 #include <gtest/gtest.h>
 #include "opencopter.h"
+#include "small_rotor.hpp"
+#include <algorithm>
 #include <cmath>
+#include <memory>
+#include <vector>
 
 static OC_Vec3 make_vec3(double x, double y, double z) {
     OC_Vec3 v; v.x = x; v.y = y; v.z = z;
@@ -249,11 +253,15 @@ TEST(AircraftState, HubMomentGettersValueAndNullSafe) {
     EXPECT_DOUBLE_EQ(cmx, 0.0);        // pre-step POD default
     EXPECT_DOUBLE_EQ(cmy, 0.0);
 
-    double dummy = 1.0e9;              // null-safety
+    double dummy = 1.0e9;              // null-safety: the output is left alone
     oc_rotor_state_get_C_Mx(nullptr, &dummy);
+    EXPECT_EQ(dummy, 1.0e9);
     oc_rotor_state_get_C_Mx(nullptr, nullptr);
     oc_rotor_state_get_C_My(nullptr, &dummy);
+    EXPECT_EQ(dummy, 1.0e9);
     oc_rotor_state_get_C_My(nullptr, nullptr);
+    oc_rotor_state_get_C_Mx(rs, nullptr);
+    oc_rotor_state_get_C_My(rs, nullptr);
 
     // Cleanup
     oc_aircraft_state_destroy(state);
@@ -261,6 +269,113 @@ TEST(AircraftState, HubMomentGettersValueAndNullSafe) {
     oc_aircraft_input_state_destroy(ac_input);
     oc_rotor_geometry_destroy(rotor);
     oc_aircraft_destroy(ac);
+}
+
+/* ================================================================== */
+/*  TEST: Hub moments of a stepped rotor in edgewise flow               */
+/* ================================================================== */
+namespace {
+
+struct HubLoads {
+    double C_T, C_Q, C_Mx, C_My;
+};
+
+// Four steps of the shared small rotor (four identical blades) in a flow in
+// the rotor plane. The shaft is not tilted, so a flow along x or y lies in
+// the plane. The first step carries a start-up transient (the blades of a
+// rotor in hover differ by about 1 percent after it), hence four.
+HubLoads step_in_plane_flow(double vx, double vy) {
+    oc_test::SmallRotor rotor(0.0, false, 50, false, false, nullptr, 0.0);
+    OC_Vec4 flow{};
+    flow.x = vx;
+    flow.y = vy;
+    oc_aircraft_state_set_freestream(rotor.state, &flow);
+    for (size_t i = 0; i < 4; ++i) {
+        EXPECT_EQ(rotor.step(i), 0) << oc_simulation_last_error();
+    }
+    OC_RotorState* rs = oc_aircraft_state_get_rotor_state(rotor.state, 0);
+    HubLoads h{};
+    oc_rotor_state_get_C_T(rs, &h.C_T);
+    oc_rotor_state_get_C_Q(rs, &h.C_Q);
+    oc_rotor_state_get_C_Mx(rs, &h.C_Mx);
+    oc_rotor_state_get_C_My(rs, &h.C_My);
+    return h;
+}
+
+// The two values differ by more than 1 percent of the larger.
+void expect_distinct(double a, double b, const char* what) {
+    EXPECT_GT(std::fabs(a - b), 0.01*std::max(std::fabs(a), std::fabs(b))) << what;
+}
+
+}  // namespace
+
+TEST(AircraftState, HubMomentsFollowInPlaneFlow) {
+    const double V = 20.0;
+    const HubLoads along_y = step_in_plane_flow(0.0, V);
+    const HubLoads against_y = step_in_plane_flow(0.0, -V);
+    const HubLoads along_x = step_in_plane_flow(V, 0.0);
+    const HubLoads against_x = step_in_plane_flow(-V, 0.0);
+
+    for (const HubLoads* h : {&along_y, &against_y, &along_x, &against_x}) {
+        EXPECT_TRUE(std::isfinite(h->C_T) && std::isfinite(h->C_Q));
+        EXPECT_TRUE(std::isfinite(h->C_Mx) && std::isfinite(h->C_My));
+        EXPECT_GT(h->C_T, 0.0);
+    }
+
+    // A flow along y makes the blades on the x axis the advancing and the
+    // retreating one, and their lift difference is a moment about y. A flow
+    // along x makes it a moment about x. The other component is only a small
+    // residue (a few tenths of a percent in this setup), and the dominant one
+    // is a sizeable fraction of the thrust coefficient. A getter wired to the
+    // other component, or to the thrust or torque, fails here.
+    for (const HubLoads* h : {&along_y, &against_y}) {
+        EXPECT_GT(std::fabs(h->C_My), 0.02*h->C_T);
+        EXPECT_LT(std::fabs(h->C_Mx), 0.1*std::fabs(h->C_My));
+    }
+    for (const HubLoads* h : {&along_x, &against_x}) {
+        EXPECT_GT(std::fabs(h->C_Mx), 0.02*h->C_T);
+        EXPECT_LT(std::fabs(h->C_My), 0.1*std::fabs(h->C_Mx));
+    }
+    for (const HubLoads* h : {&along_y, &against_y}) {
+        expect_distinct(h->C_My, h->C_Mx, "C_My vs C_Mx");
+        expect_distinct(h->C_My, h->C_T, "C_My vs C_T");
+        expect_distinct(h->C_My, h->C_Q, "C_My vs C_Q");
+        expect_distinct(h->C_Mx, h->C_T, "C_Mx vs C_T");
+        expect_distinct(h->C_Mx, h->C_Q, "C_Mx vs C_Q");
+    }
+    for (const HubLoads* h : {&along_x, &against_x}) {
+        expect_distinct(h->C_Mx, h->C_My, "C_Mx vs C_My");
+        expect_distinct(h->C_Mx, h->C_T, "C_Mx vs C_T");
+        expect_distinct(h->C_Mx, h->C_Q, "C_Mx vs C_Q");
+        expect_distinct(h->C_My, h->C_T, "C_My vs C_T");
+        expect_distinct(h->C_My, h->C_Q, "C_My vs C_Q");
+    }
+
+    // Symmetry. Turning everything through 180 degrees about the shaft
+    // reverses the flow and sends each of the four blades onto another, so the
+    // reversed flow on this rotor is the same case turned half a revolution:
+    // thrust and torque (along the shaft) are unchanged and the in-plane
+    // moment vector turns with the rotor, both components changing sign.
+    // Turning through 90 degrees takes the y flow to the x flow and (Mx, My)
+    // to (My, -Mx). Both hold only to the accuracy of the solution, which the
+    // start-up transient limits to a fraction of a percent here: 3 percent
+    // of the dominant moment is a wide margin against it and small against the
+    // moment itself. The sign of the moment under one flow is a convention of
+    // the library and is not asserted, only how it changes.
+    const double scale = std::fabs(along_y.C_My);
+    EXPECT_LT(along_y.C_My*against_y.C_My, 0.0);
+    EXPECT_NEAR(against_y.C_My, -along_y.C_My, 0.03*scale);
+    EXPECT_NEAR(against_y.C_Mx, -along_y.C_Mx, 0.03*scale);
+    EXPECT_LT(along_x.C_Mx*against_x.C_Mx, 0.0);
+    EXPECT_NEAR(against_x.C_Mx, -along_x.C_Mx, 0.03*scale);
+    EXPECT_NEAR(against_x.C_My, -along_x.C_My, 0.03*scale);
+    for (const auto& pair : {std::make_pair(along_y, against_y), std::make_pair(along_x, against_x)}) {
+        EXPECT_NEAR(pair.second.C_T, pair.first.C_T, 0.01*pair.first.C_T);
+        EXPECT_NEAR(pair.second.C_Q, pair.first.C_Q, 0.01*std::fabs(pair.first.C_Q));
+    }
+    EXPECT_NEAR(along_x.C_Mx, along_y.C_My, 0.03*scale);
+    EXPECT_NEAR(along_x.C_My, -along_y.C_Mx, 0.03*scale);
+    EXPECT_NEAR(along_x.C_T, along_y.C_T, 0.01*along_y.C_T);
 }
 
 /* ================================================================== */
@@ -303,14 +418,19 @@ TEST(AircraftState, BladeStateDCM) {
     OC_BladeState* bs = oc_rotor_state_get_blade_state(rs, 0);
     ASSERT_NE(bs, nullptr);
 
-    // dC_M fill: should not crash (values are uninitialized before first sim step,
-    // same pattern as the other BladeState array fill functions)
+    // Before the first step there are no loads (the values are unset, and so
+    // not worth asserting), but the fill must still write the whole buffer:
+    // that is the path from the blade's own storage to the caller.
     double dC_M[8];
+    std::fill(dC_M, dC_M + 8, 7.0);
     oc_blade_state_fill_dC_M(bs, dC_M, 8);
+    for (double v : dC_M) EXPECT_NE(v, 7.0);
 
-    // Null-safe: null blade state should not crash
+    // Null-safe: neither a null blade state nor a null buffer may crash, and
+    // a null blade state leaves the caller's buffer alone.
+    std::fill(dC_M, dC_M + 8, 7.0);
     oc_blade_state_fill_dC_M(nullptr, dC_M, 8);
-    // Null data should not crash
+    for (double v : dC_M) EXPECT_EQ(v, 7.0);
     oc_blade_state_fill_dC_M(bs, nullptr, 8);
 
     // Cleanup
@@ -319,6 +439,63 @@ TEST(AircraftState, BladeStateDCM) {
     oc_aircraft_input_state_destroy(ac_input);
     oc_rotor_geometry_destroy(rotor);
     oc_aircraft_destroy(ac);
+}
+
+/* ================================================================== */
+/*  TEST: BladeState dC_M after a step                                  */
+/* ================================================================== */
+TEST(AircraftState, BladeStateDCMZeroWhenAirfoilHasNoMoment) {
+    // The thin airfoil model carries no moment data, so its section moment
+    // coefficient is exactly zero at every angle: a section with a negative
+    // zero-lift angle (the cambered case) lifts at zero incidence and still
+    // has dC_M == 0. The lift is checked too, so the zeros are not simply a
+    // step that computed nothing.
+    oc_test::SmallRotor rotor(-2.0*M_PI/180.0, false, 50);
+    ASSERT_EQ(rotor.step(0), 0) << oc_simulation_last_error();
+    OC_RotorState* rs = oc_aircraft_state_get_rotor_state(rotor.state, 0);
+    for (size_t b = 0; b < rotor.num_blades; ++b) {
+        OC_BladeState* bs = oc_rotor_state_get_blade_state(rs, b);
+        std::vector<double> dC_M(rotor.elements, 7.0), dC_L(rotor.elements, 7.0);
+        oc_blade_state_fill_dC_M(bs, dC_M.data(), dC_M.size());
+        oc_blade_state_fill_dC_L(bs, dC_L.data(), dC_L.size());
+        double lift = 0.0;
+        for (size_t i = 0; i < dC_M.size(); ++i) {
+            EXPECT_EQ(dC_M[i], 0.0) << "blade " << b << " station " << i;
+            ASSERT_TRUE(std::isfinite(dC_L[i])) << "blade " << b << " station " << i;
+            lift += std::fabs(dC_L[i]);
+        }
+        EXPECT_GT(lift, 0.0) << "blade " << b;
+    }
+}
+
+TEST(AircraftState, BladeStateDCMFollowsAirfoilMoment) {
+    if (!oc_neuralfoil_available()) GTEST_SKIP() << "built without libNeuralFoil";
+    OC_NeuralFoilOptions options;
+    oc_neuralfoil_options_default(&options);
+    options.model_size = "xxsmall";
+    options.table_alpha_step_deg = 0.5;
+    options.table_n_re = 8;
+    std::unique_ptr<OC_AirfoilModel, decltype(&oc_airfoil_model_destroy)> naca4412(
+        oc_neuralfoil_create_naca4("4412", &options), oc_airfoil_model_destroy);
+    ASSERT_NE(naca4412, nullptr) << oc_airfoil_last_error();
+
+    oc_test::SmallRotor rotor(0.0, false, 50, false, false, naca4412.get());
+    for (size_t i = 0; i < 2; ++i) ASSERT_EQ(rotor.step(i), 0) << oc_simulation_last_error();
+
+    // A NACA 4412 is cambered, so its quarter-chord moment is nose-down at
+    // every station. Only the sign is checked: dC_M is scaled like the lift,
+    // (c/2 pi)(u_p^2 + u_t^2) C_m, which as a moment lacks one factor of the
+    // chord, and that scale is not settled.
+    OC_RotorState* rs = oc_aircraft_state_get_rotor_state(rotor.state, 0);
+    for (size_t b = 0; b < rotor.num_blades; ++b) {
+        OC_BladeState* bs = oc_rotor_state_get_blade_state(rs, b);
+        std::vector<double> dC_M(rotor.elements);
+        oc_blade_state_fill_dC_M(bs, dC_M.data(), dC_M.size());
+        for (size_t i = 0; i < dC_M.size(); ++i) {
+            ASSERT_TRUE(std::isfinite(dC_M[i])) << "blade " << b << " station " << i;
+            EXPECT_LT(dC_M[i], 0.0) << "blade " << b << " station " << i;
+        }
+    }
 }
 
 /* ================================================================== */
