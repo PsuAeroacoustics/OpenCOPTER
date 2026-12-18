@@ -166,58 +166,17 @@ def main():
 	parser = argparse.ArgumentParser("computational_toolchain", description="computational pipeline")
 
 	parser.add_argument(
-		'-s',
-		type=float,
-		help="Non-dimensional longitudinal separation betwen rotors. A value of 0 has the edge the tip path planes touching. A positive value will move the rotor away from the from rotor",
-		required=False
-	)
-	parser.add_argument(
-		'-a',
-		type=float,
-		help="Shaft angle of attack of rotor system",
-		required=False
-	)
-	parser.add_argument(
-		'-d',
-		type=float,
-		help="Non-dimensional vertical separation between rotors. A value of 0 has the rotors in the same plane. A negative puts the rear rotor below the plane of the front rotor."
-	)
-	parser.add_argument(
 		"-v",
 		type=float,
-		help="Advance ratio of the rotor system",
+		help="Freestream speed V_inf in m/s, overriding the flight condition's",
 		required=False,
 		default=None
 	)
 	parser.add_argument(
-		"-c1",
-		type=float,
-		help="Collective pitch of the front rotor in degrees"
-	)
-	parser.add_argument(
-		"-c2",
-		type=float,
-		help="Collective pitch of the rear rotor in degrees"
-	)
-	parser.add_argument(
-		"-ct",
-		type=float,
-		help="Desired C_T for trim algo",
-		default=0.008,
-		required=False
-	)
-	parser.add_argument(
 		"-r",
 		type=int,
-		help="Number of rotor revs to simulate",
+		help="Revolutions to run after convergence (post_conv_revolutions), overriding the parameters'",
 		default=None, 
-		required=False
-	)
-	parser.add_argument(
-		"-w",
-		type=int,
-		help="Number of rotor revolutions to trail wake",
-		default=4,
 		required=False
 	)
 	parser.add_argument(
@@ -256,31 +215,10 @@ def main():
 		required=False
 	)
 	parser.add_argument(
-		"-ar",
-		type=int,
-		help="aoa restart index",
-		default=0, 
-		required=False
-	)
-	parser.add_argument(
-		"-hr",
-		type=int,
-		help="h_sep restart index",
-		default=0, 
-		required=False
-	)
-	parser.add_argument(
 		"-ci",
 		type=int,
 		help="Flight configuration index",
 		default=None, 
-		required=False
-	)
-	parser.add_argument(
-		"--aam",
-		action='store_true',
-		help="Convert wopwop spheres to AAM spheres",
-		default=False, 
 		required=False
 	)
 	parser.add_argument(
