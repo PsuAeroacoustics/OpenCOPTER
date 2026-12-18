@@ -1,36 +1,94 @@
 #!/usr/bin/env python3
+"""Plot OpenCOPTER HART-II results against DLR's measurements.
 
-import sys
-import os
+Usage:
+	plot_hart.py RUN_DIR [--cases BL MN MV] [--out DIR] [--data DIR] [--images DIR] [-p]
+	             [--plots contours,airloads,wake,controls,spectra]
 
-sys.path.insert(0, f'{os.path.dirname(os.path.realpath(__file__))}/../../dependencies/wopwopd')
+RUN_DIR is searched recursively for <case>/results.mat, as oc_fly writes it
+when the parameter file asks for results (spanwise_time_series: [0.87],
+element_trajectories: [...]), as compare_airloads.py does. The acoustic
+predictions are read from <case>/acoustics/full_system under RUN_DIR (a
+PSU-WOPWOP case on the deck oc_fly writes), as compare_acoustics.py does, with
+libwopwopd from oc_fly/dependencies/wopwopd or from PYTHONPATH. Every figure
+is written under --out (default: the current directory); -p makes the
+presentation versions (sans-serif, SVG).
 
-from libwopwopd import *
-import json
-import numpy as np
-import math
+The plot groups, all of which are made by default when their inputs exist:
+	contours   BVISPL contours, predicted and measured (Hart_<case>), and, with
+	           --images, the overlays of the other groups' published results
+	           (Hart_<case>_all, and for BL Hart_BL_cfd and Hart_BL_charm).
+	airloads   M^2 c_n at 87% radius against the measurements: all harmonics,
+	           the 10/rev high pass, and its advancing and retreating sides.
+	wake       tip vortex trajectories in the y/R slices against the PIV
+	           measurements, and vortex core sizes.
+	controls   elastic twist and flapping of the blade against the values
+	           fitted to the measurements.
+	spectra    microphone spectra and pressure time histories, from the
+	           measured microphone time histories (optional files, see
+	           hart_data.py; the group is skipped when they are missing).
+
+DLR's measurements are read with hart_data.py from --data (default:
+$HART2_DATA, else data/ next to this script). The overlays use images of
+other groups' published results, read from --images DIR (not in the
+repository): US_<case>.JPG, KU_<case>.JPG, Onera_<case>.JPG, DLR_<case>.JPG,
+UM_<case>.JPG, CHARM_<case>.png (optional) and, for the CFD figure,
+hart_ii_bl_jia.JPG. File extensions are matched without regard to case. A
+figure whose images are missing is skipped with a message.
+
+Azimuth: oc_fly records the recorded blade's own azimuth
+(span_element_blade_azimuth, OpenCOPTER's convention). The aerodynamic azimuth
+the measurements use (0 deg downstream, 90 deg advancing) is
+psi = 180 deg + sign(Omega) psi_blade, see compare_airloads.py. The twist and
+flapping histories are indexed by iteration; their azimuth starts at the
+aerodynamic azimuth of the first recorded span sample and advances with
+blade_twist_azimuth. Older results without the blade azimuth fall back to
+span_element_azimuth and blade_twist_azimuth.
+
+Frames: the observers and the wake are in OpenCOPTER's frame, x downstream,
+z up, rotor counterclockwise, so +y is the advancing side, as in the
+measurements. The contour plots show y/R horizontally and -x/R vertically, so
+the flow comes from the top, as in DLR's figures.
+"""
+
 import argparse
-
 import csv
-import matplotlib.pyplot as plt
+import glob
+import math
+import os
+import re
+import sys
 
+import numpy as np
 import scipy.io as sio
-import scipy.fft as sft
 import scipy.signal as sig
 
-import pyjson5
+import hart_data
 
-import matplotlib.font_manager as font_manager
 import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import matplotlib.font_manager as font_manager
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "..", "dependencies", "wopwopd"))
 
 hart_cmap = matplotlib.colors.LinearSegmentedColormap.from_list("", ["#382685", "#2f44a1", "#3c5dad", "#63bfe0", "#91dfd8", "#d8f5f3", "#d0f4cb", "#f6f39a", "#ece231", "#fbca11", "#f59620", "#ef641f", "#df3123", "#ba49ae", "#9a3365", "#810e7d"])
+cmap_lines = matplotlib.colors.LinearSegmentedColormap.from_list("", ["black", "black"])
+cmap = matplotlib.colors.LinearSegmentedColormap.from_list("", ["#648FFF", "#785EF0", "#DC267F", "#FE6100", "#FFB000"])
 
-font_dir_times = '/usr/share/fonts/truetype/msttcorefonts/times.ttf'
-font_manager.fontManager.addfont(font_dir_times)
-prop_times = font_manager.FontProperties(fname=font_dir_times)
-font_dir_arial = '/usr/share/fonts/truetype/msttcorefonts/arial.ttf'
-font_manager.fontManager.addfont(font_dir_arial)
-prop_arial = font_manager.FontProperties(fname=font_dir_arial)
+
+def find_font(name):
+	"""name if matplotlib can find that font on this machine, else None (matplotlib's defaults are used)."""
+	try:
+		font_manager.findfont(font_manager.FontProperties(family=name), fallback_to_default=False)
+	except ValueError:
+		return None
+	return name
+
+
+TIMES = find_font("Times New Roman")
+ARIAL = find_font("Arial")
 
 font_size0 = 22
 font_size1 = 17
@@ -39,31 +97,46 @@ font_size25 = 14
 font_size3 = 12
 font_size36 = 10
 font_size35 = 8
-font_size4 = 5
 
-label_font_text = {'fontname':'Times New Roman', 'size':f'{font_size1}', 'color':'black', 'weight':'normal',
-              'verticalalignment':'bottom'}
 
-label_font2_text = {'fontname':'Times New Roman', 'size':f'{font_size3}', 'color':'black', 'weight':'normal',
-              'verticalalignment':'bottom'}
+def font_dict(family, size):
+	d = {'size': size, 'color': 'black', 'weight': 'normal', 'verticalalignment': 'bottom'}
+	if family:
+		d['fontname'] = family
+	return d
 
-label_font_present = {'fontname':'Arial', 'size':f'{font_size1}', 'color':'black', 'weight':'normal',
-              'verticalalignment':'bottom'}
 
-title_font_text = {'fontname':'Times New Roman', 'size':f'{font_size1}', 'color':'black', 'weight':'normal',
-              'verticalalignment':'bottom'}
+label_font_text = font_dict(TIMES, font_size1)
+label_font_present = font_dict(ARIAL, font_size1)
+title_font_text = font_dict(TIMES, font_size1)
+title_font_present = font_dict(ARIAL, font_size1)
+title_font3_text = font_dict(TIMES, font_size25)
 
-title_font_present = {'fontname':'Arial', 'size':f'{font_size1}', 'color':'black', 'weight':'normal',
-              'verticalalignment':'bottom'}
 
-title_font2 = {'fontname':'Times New Roman', 'size':f'{font_size2}', 'color':'black', 'weight':'normal',
-              'verticalalignment':'bottom'}
+def style_ticks(ax, presentation, present_size=font_size1, present_font=None):
+	"""Tick label fonts: Times at 12 pt for the paper figures, the given size (and font) for presentations."""
+	for label in ax.get_xticklabels() + ax.get_yticklabels():
+		if presentation:
+			if present_font:
+				label.set_fontname(present_font)
+			label.set_fontsize(present_size)
+		else:
+			if TIMES:
+				label.set_fontname(TIMES)
+			label.set_fontsize(font_size3)
 
-title_font3_text = {'fontname':'Times New Roman', 'size':f'{font_size25}', 'color':'black', 'weight':'normal',
-              'verticalalignment':'bottom'}
 
-legend_font = {'fontname':'Times New Roman', 'size':f'{font_size4}', 'color':'black', 'weight':'normal',
-              'verticalalignment':'bottom'}
+# Where the figures, the measurements and the other groups' images are; set by main().
+OUT_DIR = "."
+DATA_DIR = None
+IMAGES_DIR = None
+DPI = 500
+
+# Rotor speed (rad/s) when a run's results.mat is not at hand: HART-II's 1041 rpm.
+HART_OMEGA = 109.12
+
+# Tilt (deg) that takes the recorded wake trajectories to the frame of the PIV measurements.
+WAKE_TILT_DEG = 5.3
 
 RADPS_2_HZ = 0.1591549433
 R = 2
@@ -400,44 +473,100 @@ ELASTIC_TWIST_ANGLE = {
 		]),
 }
 
-def loadmat(filename: str):
-	'''
-	this function should be called instead of direct spio.loadmat
-	as it cures the problem of not properly recovering python dictionaries
-	from mat files. It calls the function check keys to cure all entries
-	which are still mat-objects
-	'''
-	data = sio.loadmat(filename, struct_as_record=False, squeeze_me=True)
-	return _check_keys(data)
 
-def _check_keys(dict: dict):
-	'''
-	checks if entries in dictionary are mat-objects. If yes
-	todict is called to change them to nested dictionaries
-	'''
-	for key in dict:
-		if isinstance(dict[key], sio.matlab.mat_struct):
-			dict[key] = _todict(dict[key])
-	return dict        
+# oc_fly records rotor 0's blade 2: the loads at span_element_*, the twist and flapping histories.
+RECORDED_BLADE = 2
 
-def _todict(matobj):
-	'''
-	A recursive function which constructs from matobjects nested dictionaries
-	'''
-	dict = {}
-	for strg in matobj._fieldnames:
-		elem = matobj.__dict__[strg]
-		if isinstance(elem, sio.matlab.mat_struct):
-			dict[strg] = _todict(elem)
+# Plot groups, in the order they are made.
+GROUPS = ("contours", "airloads", "wake", "controls", "spectra")
+
+
+def data_file(name):
+	"""Path of a DLR measurement file in the data directory, or None if it is not installed."""
+	path = os.path.join(hart_data.data_dir(DATA_DIR), name)
+	return path if os.path.exists(path) else None
+
+
+def find_image(stem):
+	"""Image IMAGES_DIR/stem.(jpg|jpeg|png), whatever the case of the name, or None."""
+	if not IMAGES_DIR or not os.path.isdir(IMAGES_DIR):
+		return None
+	for name in sorted(os.listdir(IMAGES_DIR)):
+		base, ext = os.path.splitext(name)
+		if base.lower() == stem.lower() and ext.lower() in (".jpg", ".jpeg", ".png"):
+			return os.path.join(IMAGES_DIR, name)
+	return None
+
+
+def save(stem, presentation, formats=("pdf", "png"), pad=0.0):
+	"""Write the current figure to OUT_DIR/stem.<ext> (SVG for presentations) and close it."""
+	for ext in (("svg",) if presentation else formats):
+		path = os.path.join(OUT_DIR, f"{stem}.{ext}")
+		plt.savefig(path, dpi=DPI, bbox_inches="tight", pad_inches=pad)
+		print(f"wrote {path}")
+	plt.close()
+
+
+# ---------------------------------------------------------------- run directory
+
+def find_results(run_dir, case):
+	matches = sorted(glob.glob(os.path.join(run_dir, "**", case, "results.mat"), recursive=True))
+	return matches[0] if matches else None
+
+
+def find_full_system(run_dir, case):
+	matches = sorted(glob.glob(os.path.join(run_dir, "**", case, "acoustics", "full_system", "OASPLdB.fn"), recursive=True))
+	return os.path.dirname(matches[0]) if matches else None
+
+
+def load_results(path):
+	"""The arrays of results.mat the plots use, for rotor 0 and the recorded blade."""
+	data = sio.loadmat(path)
+
+	def array(key):
+		return np.asarray(data[key])
+
+	omega = float(array("omegas").ravel()[0])
+	res = {"omega": omega}
+
+	if "span_element_loading" in data:
+		loading = array("span_element_loading")[0, 0, :]
+		if "span_element_blade_azimuth" in data:
+			psi_blade = array("span_element_blade_azimuth")[0, :]
+			psi = np.mod(180.0 + np.sign(omega)*psi_blade, 360.0)
+			psi_start = np.mod(180.0 + np.sign(omega)*psi_blade[0], 360.0)
 		else:
-			dict[strg] = elem
-	return dict
+			psi = array("span_element_azimuth")[0, :]
+			psi_start = psi[0]
+		order = np.argsort(psi)
+		res["psi"] = psi[order]
+		res["loading"] = loading[order]
+		res["psi_start"] = psi_start
+
+	if "blade_twist_azimuth" in data:
+		iteration_azimuth = array("blade_twist_azimuth")[0, RECORDED_BLADE, :]
+		# The histories are per iteration; the first one is the first recorded span sample.
+		res["twist_azimuth"] = res.get("psi_start", iteration_azimuth[0]) + (iteration_azimuth - iteration_azimuth[0])
+		res["elastic_twist"] = array("elastic_twist_array")[0, RECORDED_BLADE, :]
+		res["flapping"] = array("blade_flapping_array")[0, RECORDED_BLADE, :]
+
+	if "wake_element_trajectory" in data:
+		res["target_y_slices"] = array("target_y_slices").ravel()
+		res["wake_element_index"] = array("wake_element_index")[0]
+		res["wake_element_trajectory"] = array("wake_element_trajectory")[0]
+		res["wake_element_core_size"] = array("wake_element_core_size")[0]
+		res["wake_0_core_size"] = array("wake_0_core_size")[RECORDED_BLADE, :]
+
+	return res
+
+
+# ---------------------------------------------------------------- measurements
 
 def read_hart_contour_tecplot(filename: str):
 	with open(filename, 'r') as tecfile:
 		_ = tecfile.readline()
 		_ = tecfile.readline()
-		
+
 		zone_header = tecfile.readline()
 		zone_dictionary = {s[0].strip(): ''.join(s[1:]) for s in [s.split("=") for s in [s.strip() for s in zone_header[4:].split(',')]]}
 
@@ -448,20 +577,17 @@ def read_hart_contour_tecplot(filename: str):
 		y_grid = np.zeros((i_max, j_max))
 		mid_freq = np.zeros((i_max, j_max))
 
-		#i = 0
-		#j = 0
 		for j in range(j_max):
 			for i in range(i_max):
 				str_vals = tecfile.readline().split()
 				x_grid[i, j] = float(str_vals[0])/R
 				y_grid[i, j] = -float(str_vals[1])/R
 				mid_freq[i, j] = float(str_vals[3])
-		
+
 		return x_grid, y_grid, mid_freq
 
-def read_hart_wake_tecplot(filename: str):
-	print("reading hart wake")
 
+def read_hart_wake_tecplot(filename: str):
 	with open(filename, 'r') as tecfile:
 		_ = tecfile.readline()
 		_ = tecfile.readline()
@@ -492,6 +618,7 @@ def read_hart_wake_tecplot(filename: str):
 
 	return wake_points
 
+
 def read_hart_blade_data_tecplot(filename: str):
 	with open(filename, 'r') as tecfile:
 		_ = tecfile.readline()
@@ -508,28 +635,25 @@ def read_hart_blade_data_tecplot(filename: str):
 
 	return blade_data
 
+
 def read_hart_microphone_data_tecplot(filename: str):
 	with open(filename, 'r') as tecfile:
-		_ = tecfile.readline()
-		_ = tecfile.readline()
-		_ = tecfile.readline()
-		_ = tecfile.readline()
+		for _ in range(4):
+			tecfile.readline()
 
-		#zone_header = tecfile.readline().strip()
-		#zone_dictionary = {s[0]: ''.join(s[1:]) for s in [s.split("=") for s in [s.strip() for s in zone_header[4:].split(',')]]}
-
-		num_points = 2048#int(zone_dictionary["I"])
+		num_points = 2048
 		blade_data = np.zeros((2, num_points))
 
 		for p_idx in range(num_points):
-			blade_data[:, p_idx] = [float(x) for x in tecfile.readline().strip().split(' ')]
+			blade_data[:, p_idx] = [float(x) for x in tecfile.readline().split()]
 
 	return blade_data
+
 
 def read_hart_microphone_data_csv(filename: str, channel: int):
 
 	csv_idx = channel + 2
-	num_points = 2048#int(zone_dictionary["I"])
+	num_points = 2048
 	p = np.zeros((2, num_points))
 	p_idx = 0
 
@@ -542,111 +666,94 @@ def read_hart_microphone_data_csv(filename: str, channel: int):
 		next(mic_reader)
 
 		for row in mic_reader:
-			if row[0][0] != "#":
+			if row and row[0] and row[0][0] != "#":
 				p[0, p_idx] = row[0]
 				p[1, p_idx] = row[csv_idx]
 				p_idx = p_idx + 1
 
 	return p
 
-cmap_lines = matplotlib.colors.LinearSegmentedColormap.from_list("", ["black", "black"])
-cmap = matplotlib.colors.LinearSegmentedColormap.from_list("", ["#648FFF", "#785EF0", "#DC267F", "#FE6100", "#FFB000"])
-#cmap = matplotlib.colormaps.get_cmap('viridis')
 
-mic_data_table = {
-	"BL": {
-		"adv": lambda: read_hart_microphone_data_tecplot(f'{os.path.dirname(os.path.realpath(__file__))}/bl_adv-M11-th.tec'),
-		"ret": lambda: read_hart_microphone_data_tecplot(f'{os.path.dirname(os.path.realpath(__file__))}/bl_ret-M4-th.tec')
-	},
-	"MN": {
-		"adv": lambda: read_hart_microphone_data_csv(f'{os.path.dirname(os.path.realpath(__file__))}/MN_M10_th_sa.csv', 10),
-		"ret": lambda: read_hart_microphone_data_csv(f'{os.path.dirname(os.path.realpath(__file__))}/MN_M6_th_sa.csv', 6)
-	},
-	"MV": {
-		"adv": lambda: read_hart_microphone_data_csv(f'{os.path.dirname(os.path.realpath(__file__))}/MV_M11_th_sa.csv', 11),
-		"ret": lambda: read_hart_microphone_data_csv(f'{os.path.dirname(os.path.realpath(__file__))}/MV_M5_th_sa.csv', 5)
-	}
+# Microphone time histories: file, CSV channel (None for a Tecplot file). Not in the repository.
+MIC_FILES = {
+	"BL": {"adv": ("bl_adv-M11-th.tec", None), "ret": ("bl_ret-M4-th.tec", None)},
+	"MN": {"adv": ("MN_M10_th_sa.csv", 10), "ret": ("MN_M6_th_sa.csv", 6)},
+	"MV": {"adv": ("MV_M11_th_sa.csv", 11), "ret": ("MV_M5_th_sa.csv", 5)},
 }
 
-# def plot_spectrum(plot_name: str, presentation: bool):
-# 	wopwop_results = parse_wopwop_results(f'{os.path.dirname(os.path.realpath(__file__))}/{plot_name.upper()}/acoustics/full_system', 'case.nam')
+# The microphones' positions (x downstream, y advancing, metres from the hub) and the time shift
+# (s) that aligns the prediction's time with the measured revolution, per case and side.
+MIC_POSITIONS = {
+	"BL": {"adv": (-0.054*2, 0.905*2, 0.0135), "ret": (1.0*2, -0.672*2, 0.0135)},
+	"MN": {"adv": (0.5, 1.36, 0.0137), "ret": (-2.0, -0.46, 0.0071)},
+	"MV": {"adv": (0.0, 1.81, 0.0137), "ret": (-2.5, -0.894, 0.013)},
+}
 
-# 	mic_data = read_hart_microphone_data_tecplot(f'{os.path.dirname(os.path.realpath(__file__))}/bl_adv-M11-th.tec')
 
-# 	t_measured = np.linspace(0, 2.0*math.pi/109.12, mic_data.shape[1])
-# 	p_measured = mic_data[1,:]
+def read_hart_microphone_data(case, side):
+	"""(2, 2048) array of time and pressure of a measured microphone, or None if the file is not installed."""
+	name, channel = MIC_FILES[case][side]
+	path = data_file(name)
+	if path is None:
+		return None
+	return read_hart_microphone_data_tecplot(path) if channel is None else read_hart_microphone_data_csv(path, channel)
 
-# 	bpf = 17.36698741*4
-# 	bvi_spl_start = bpf*6
-# 	bvi_spl_end = bpf*20
-# 	#y = np.asarray(wopwop_results.oaspl_dba_grid.obs_y[0])
-# 	y = np.asarray([_y[0] for _y in wopwop_results.oaspl_dba_grid.obs_y])
-# 	#x = [_x[0] for _x in wopwop_results.oaspl_dba_grid.obs_x]
-# 	x = wopwop_results.oaspl_dba_grid.obs_x[0]
-# 	x_delta = 4 - x[-1]
-# 	x.reverse()
-# 	x = np.asarray(x)
-# 	x = x + x_delta
 
-# 	i_max = len(wopwop_results.oaspl_db_grid.obs_x)
-# 	j_max = len(wopwop_results.oaspl_db_grid.obs_x[0])
+# ---------------------------------------------------------------- predicted noise
 
-# 	mic_x = -0.054*2
-# 	#mic_x = 0.1*2
-# 	mic_y = 0.905*2
-# 	#mic_y = 1.1*2
+def read_namelist_grid(case_nam):
+	"""Nominal observer grid (xMin..xMax, yMin..yMax) from the &ObserverIn block."""
+	with open(case_nam) as f:
+		text = f.read()
+	block = re.search(r"&ObserverIn(.*?)\n/", text, re.S).group(1)
+	values = {k: float(v) for k, v in re.findall(r"(\w+)\s*=\s*([-+0-9.eE]+)", block)}
+	x = np.linspace(values["xMin"], values["xMax"], int(values["nbx"]))
+	y = np.linspace(values["yMin"], values["yMax"], int(values["nby"]))
+	return x, y
 
-# 	j = np.argmin(np.abs(x - mic_x))
-# 	i = np.argmin(np.abs(y - mic_y))
 
-# 	t = np.asarray(wopwop_results.observer_pressures[i*j_max + j].independent_axis)
-# 	p = np.asarray(wopwop_results.observer_pressures[i*j_max + j].functions[2].data)
+_wopwop_cache = {}
 
-# 	t = t - t[0]
 
-# 	fs = 1.0/(t[1] - t[0])
-# 	fs_measured = 1.0/(t_measured[1] - t_measured[0])
+def read_wopwop(full_system):
+	"""libwopwopd's parse of a PSU-WOPWOP case, kept for the next plot of the same case."""
+	if full_system not in _wopwop_cache:
+		from libwopwopd import parse_wopwop_results
+		_wopwop_cache[full_system] = parse_wopwop_results(full_system, "case.nam")
+	return _wopwop_cache[full_system]
 
-# 	f, pxx = sig.welch(p, fs, detrend=False, scaling='spectrum', nperseg=len(p))
-# 	f_measured, pxx_measured = sig.welch(p_measured, fs_measured, detrend=False, scaling='spectrum', nperseg=len(p_measured))
 
-# 	spl = 10*np.log10(pxx/2.0e-5**2)
-# 	spl_measured = 10*np.log10(pxx_measured/2.0e-5**2)
-# 	# p_f = sft.fft(p)
-# 	# p_f_measured = sft.fft(p_measured)
-	
-# 	# pxx = 20*np.log10(np.abs(p_f)/2.0e-5)
-# 	# pxx_measured = 20*np.log10(np.abs(p_f_measured)/2.0e-5)
+TOTAL_NOISE = 2
 
-# 	# f = sft.fftfreq(p.size, t[1] - t[0])
-# 	# f_measured = sft.fftfreq(p_measured.size, t_measured[1] - t_measured[0])
 
-# 	plt.figure(num = 1)
-# 	plt.plot(f/bpf, pxx, 'b', f_measured/bpf, pxx_measured, 'r.-', linewidth=0.5, markersize=0.7)
-# 	#plt.plot(f_measured, pxx_measured)
-# 	plt.xlim(bvi_spl_start/bpf, bvi_spl_end/bpf)
-# 	#plt.ylim(120, 170)
-# 	#plt.xlim(0, int(bvi_spl_end/2))
-# 	plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name.upper()}_spectrum.pdf', dpi=500, bbox_inches="tight", pad_inches=0.0)
-# 	plt.cla()
-# 	plt.clf()
+def read_predicted(full_system):
+	"""Predicted OASPL (dB) over (y, x), with the axis vectors x (downstream) and y (advancing)."""
+	x, y = read_namelist_grid(os.path.join(full_system, "case.nam"))
+	results = read_wopwop(full_system)
+	levels = np.array([oaspl.functions[TOTAL_NOISE].data[0] for oaspl in results.oaspl_db])
+	if levels.size != x.size*y.size:
+		raise ValueError(f"{full_system}: {levels.size} observers, expected {x.size}x{y.size}")
+	# WOPWOP writes the plane x fastest.
+	levels = levels.reshape(y.size, x.size)
+	grid_x = np.array(results.oaspl_db_grid.obs_x)
+	if not np.all(np.diff(grid_x[0]) > 0):
+		raise ValueError(f"{full_system}: unexpected observer ordering")
+	return x, y, levels
 
-# 	plt.figure(num = 1)
-# 	plt.plot(t, p, 'b', t_measured, p_measured, 'r.-', linewidth=0.5, markersize=0.7)
-# 	#plt.xlim(bvi_spl_start, bvi_spl_end)
-# 	plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name.upper()}_acoustic_pressure.pdf', dpi=500, bbox_inches="tight", pad_inches=0.0)
-# 	plt.cla()
-# 	plt.clf()
 
-	#wopwop_results.observer_pressures
+def rotor_outline():
+	phi = np.linspace(0, 2*math.pi, 1000)
+	return np.cos(phi), np.sin(phi)
 
-def plot_spectrum(plot_name: str, mic_x: float, mic_y: float, suffix: str, t_shift: float, presentation: bool):
-	wopwop_results = parse_wopwop_results(f'{os.path.dirname(os.path.realpath(__file__))}/{plot_name.upper()}/acoustics/full_system', 'case.nam')
 
-	#mic_data = read_hart_microphone_data_tecplot(f'{os.path.dirname(os.path.realpath(__file__))}/bl_{suffix}-M11-th.tec')
-	mic_data = mic_data_table[plot_name][suffix]()
+# ---------------------------------------------------------------- spectra
 
-	omega = 109.12
+def plot_spectrum(case: str, full_system: str, side: str, presentation: bool, omega: float):
+	mic_data = read_hart_microphone_data(case, side)
+	mic_x, mic_y, t_shift = MIC_POSITIONS[case][side]
+	suffix = side
+
+	wopwop_results = read_wopwop(full_system)
 
 	t_measured = np.linspace(0, 2.0*math.pi/omega, mic_data.shape[1])
 	p_measured = mic_data[1,:]
@@ -654,38 +761,18 @@ def plot_spectrum(plot_name: str, mic_x: float, mic_y: float, suffix: str, t_shi
 	bpf = 17.36698741*4
 	bvi_spl_start = bpf*6
 	bvi_spl_end = bpf*20
-	#y = np.asarray(wopwop_results.oaspl_db_grid.obs_y[0])
-	y = np.asarray([_y[0] for _y in wopwop_results.oaspl_db_grid.obs_y])
-	#x = [_x[0] for _x in wopwop_results.oaspl_db_grid.obs_x]
-	x = np.asarray(wopwop_results.oaspl_db_grid.obs_x[0])
-	# x_delta = 4 - x[-1]
-	# x.reverse()
-	# x = np.asarray(x)
-	# x = x + x_delta
 
-	i_max = len(wopwop_results.oaspl_db_grid.obs_x)
-	j_max = len(wopwop_results.oaspl_db_grid.obs_x[0])
-
-	# mic_x = -0.054*2
-	# #mic_x = 0.1*2
-	# mic_y = 0.905*2
-	#mic_y = 1.1*2
-#
-	#j = np.argmin(np.abs(x - mic_x))
-	#i = np.argmin(np.abs(y - mic_y))
-	
-	j = np.argmin(np.abs(x - mic_y))
-	i = np.argmin(np.abs(y - mic_x))
+	x, y = read_namelist_grid(os.path.join(full_system, "case.nam"))
+	i = np.argmin(np.abs(y - mic_y))
+	j = np.argmin(np.abs(x - mic_x))
 
 	print(f'x = {x[j]}')
 	print(f'y = {y[i]}')
-	t = np.asarray(wopwop_results.observer_pressures[i*j_max + j].independent_axis)
-	p = np.asarray(wopwop_results.observer_pressures[i*j_max + j].functions[2].data)
-	#p = p - p.mean()
+	observer = wopwop_results.observer_pressures[i*x.size + j]
+	t = np.asarray(observer.independent_axis)
+	p = np.asarray(observer.functions[TOTAL_NOISE].data)
 
 	t = t - t[0]
-
-	#t_shift = 0.0137
 
 	t_start = np.argmin(np.abs(t - t_shift))
 
@@ -694,7 +781,6 @@ def plot_spectrum(plot_name: str, mic_x: float, mic_y: float, suffix: str, t_shi
 
 	fs = 1.0/(t[1] - t[0])
 	fs_measured = 1.0/(t_measured[1] - t_measured[0])
-
 
 	six_per_rev = 6*omega*RADPS_2_HZ
 
@@ -707,967 +793,325 @@ def plot_spectrum(plot_name: str, mic_x: float, mic_y: float, suffix: str, t_shi
 
 	spl = 10*np.log10(pxx/2.0e-5**2)
 	spl_measured = 10*np.log10(pxx_measured/2.0e-5**2)
-	# p_f = sft.fft(p)
-	# p_f_measured = sft.fft(p_measured)
-	
-	# pxx = 20*np.log10(np.abs(p_f)/2.0e-5)
-	# pxx_measured = 20*np.log10(np.abs(p_f_measured)/2.0e-5)
 
-	# f = sft.fftfreq(p.size, t[1] - t[0])
-	# f_measured = sft.fftfreq(p_measured.size, t_measured[1] - t_measured[0])
-
-	plt.figure(num = 1)
-	#plt.plot(f/bpf, pxx, 'b', f_measured/bpf, pxx_measured, 'r.-', linewidth=0.5, markersize=0.7)
+	plt.figure()
 	plt.plot(f/bpf, spl, 'b', f_measured/bpf, spl_measured, 'r.-', linewidth=0.5, markersize=0.7)
 	plt.legend(["Predicted", "Measured"])
-	#plt.plot(f_measured, pxx_measured)
 	plt.xlim(bvi_spl_start/bpf, bvi_spl_end/bpf)
 	plt.ylim([50, 110])
-	#plt.xlim(0, bvi_spl_end/bpf)
-	#plt.ylim(120, 170)
-	#plt.xlim(0, int(bvi_spl_end/2))
-	plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name.upper()}_spectrum_{suffix}.pdf', dpi=500, bbox_inches="tight", pad_inches=0.0)
-	plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name.upper()}_spectrum_{suffix}.png', dpi=500, bbox_inches="tight", pad_inches=0.0)
-	plt.cla()
-	plt.clf()
+	save(f'Hart_{case}_spectrum_{suffix}', presentation)
 
-	plt.figure(num = 1)
+	plt.figure()
 	plt.plot(t[t_start:t_end], p[t_start:t_end], 'b', t_measured, p_measured, 'r.-', linewidth=0.5, markersize=0.7)
 	plt.legend(["Predicted", "Measured"])
-	#plt.xlim(bvi_spl_start, bvi_spl_end)
-	plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name.upper()}_acoustic_pressure_{suffix}.pdf', dpi=500, bbox_inches="tight", pad_inches=0.0)
-	plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name.upper()}_acoustic_pressure_{suffix}.png', dpi=500, bbox_inches="tight", pad_inches=0.0)
-	plt.cla()
-	plt.clf()
+	save(f'Hart_{case}_acoustic_pressure_{suffix}', presentation)
 
 
-def plot_acoustic_contours(plot_name: str, presentation: bool):
-	x_grid, y_grid, measured = read_hart_contour_tecplot(f'{os.path.dirname(os.path.realpath(__file__))}/{plot_name.lower()}-contour-meas.tec')
+# ---------------------------------------------------------------- BVISPL contours
 
-	wopwop_results = parse_wopwop_results(f'{os.path.dirname(os.path.realpath(__file__))}/{plot_name.upper()}/acoustics/full_system', 'case.nam')
+def contour_data(case, full_system):
+	"""The measured contour grid, and the predicted levels with their plotting axes (y/R, -x/R, levels over (x, y))."""
+	x_grid, y_grid, measured = read_hart_contour_tecplot(hart_data.data_path(f"{case.lower()}-contour-meas.tec", DATA_DIR))
+	x, y, levels = read_predicted(full_system)
+	return (x_grid, y_grid, measured), (y/R, -x/R, levels.T), (x, y)
 
-	i_max = len(wopwop_results.oaspl_db_grid.obs_x)
-	j_max = len(wopwop_results.oaspl_db_grid.obs_x[0])
 
-	phi = np.linspace(0, 2*math.pi, 1000)
-	rotor_x = 1*np.cos(phi)
-	rotor_z = 1*np.sin(phi)
+def image_extent(grid):
+	"""Extent of the published contour images: y/R across, x/R up (the observer plane), as DLR plots them."""
+	x, y = grid
+	return [y[0]/R, y[-1]/R, x[0]/R, x[-1]/R]
 
-	print(f'i_max: {i_max}')
-	print(f'j_max: {j_max}')
 
-	oaspl_linear = [oaspl_db.functions[2].data[0] for oaspl_db in wopwop_results.oaspl_db]
+def plot_acoustic_contours(case: str, full_system: str, presentation: bool):
+	(x_grid, y_grid, measured), (pred_y, pred_x, predicted), _ = contour_data(case, full_system)
 
-	oaspl_db = [[oaspl_linear[i*j_max + j] for i in range(i_max)] for j in range(j_max)]
+	rotor_x, rotor_z = rotor_outline()
 
-	#print(wopwop_results.oaspl_db_grid.obs_y[0])
-	#print(wopwop_results.oaspl_db_grid.obs_x[1])
-
-	x = wopwop_results.oaspl_db_grid.obs_x[0]
-	y = [_y[0] for _y in wopwop_results.oaspl_db_grid.obs_y]
-	y.reverse()
-
-	#print(x)
-	#offset = x[0] - -4.0
-	#clevels = np.linspace(85, 119, 18)
 	clevels = np.linspace(86, 118, 17)
 
-	#light_rainbow = cmap_map(lambda x: x/2 + 0.5, matplotlib.cm.rainbow)
-
-	print([(_x)/R for _x in x])
-	print([_y/R for _y in y])
-	print(x_grid[0,:])
-	print(y_grid[:,0])
-	#print(x)
-
-	mic_x = -0.054
-	#mic_x = 0.1
-	mic_y = 0.905
-	#mic_y = 1.1
-
-	title_font = title_font_text
-	if presentation:
-		title_font = title_font_present
-
-	label_font = label_font_text
-	if presentation:
-		label_font = label_font_present
+	title_font = title_font_present if presentation else title_font_text
+	label_font = label_font_present if presentation else label_font_text
 
 	fig = plt.figure()
-	ax0 = plt.subplot(121)
+	plt.subplot(121)
 	plt.plot(rotor_x, rotor_z, 'k', linewidth=1.5)
-	#plt2 = plt.contour([-_y/R for _y in y], [-(_x - offset)/R for _x in x], oaspl_db, levels=clevels, cmap=cmap_lines, linewidths=0.5)
-	plt1 = plt.contourf([_y/R for _y in y], [_x/R for _x in x], oaspl_db, levels=clevels, cmap=hart_cmap)
-	#plt.plot(mic_y, mic_x, 'k.', markersize=7)
-	#plt.clabel(plt2, clevels, inline=True, colors='k', fontsize=5)
-	#clabels = plt.clabel(plt2, clevels, colors='k', fontsize=font_size35)
+	plt1 = plt.contourf(pred_y, pred_x, predicted, levels=clevels, cmap=hart_cmap)
 	plt.ylabel('$x/R$', **label_font)
 	plt.xlabel('$y/R$', labelpad=20, **label_font)
 	plt.title('Prediction', **title_font)
 	plt.ylim(-2, 2)
-	#plt.axis('equal')
-	
 	plt.axis('scaled')
-	
-	# for label in clabels:
-	# 	label.set_bbox(dict(facecolor='white', edgecolor='white', pad=0.01))
-	
-	ax = plt.gca()
-	for label in (ax.get_xticklabels() + ax.get_yticklabels()):
-		if not presentation:
-			label.set_fontname('Times New Roman')
-			label.set_fontsize(font_size3)
-		else:
-			label.set_fontsize(font_size1)
+	style_ticks(plt.gca(), presentation)
 
 	ax1 = plt.subplot(122)
-	ax1.set_yticklabels([])
-	#ax.set_xticklabels([])
+	ax1.tick_params(labelleft=False)
 	plt.plot(rotor_x, rotor_z, 'k', linewidth=1.5)
-	#plt2 = plt.contour(x_grid[0,:], y_grid[:,0], measured, levels=clevels, cmap=cmap_lines, linewidths=0.5)
 	plt.contourf(x_grid[0,:], y_grid[:,0], measured, levels=clevels, cmap=hart_cmap)
-	#plt.plot(mic_y, mic_x, 'k.', markersize=7)
-	#clabels = plt.clabel(plt2, clevels, colors='k', fontsize=font_size35)
 	plt.title('Measured', **title_font)
-	#plt.clabel(CS, clevels, inline=True)
-	#plt.contourf(y_grid[:,0], x_grid[0,:], measured, levels=clevels)
-	
-	#plt.axis('equal')
-
 	plt.ylim(-2, 2)
 	plt.axis('scaled')
-	#plt.colorbar()
 	plt.xlabel('$y/R$', labelpad=20, **label_font)
-	#plt.ylabel('-x/R')
+	style_ticks(plt.gca(), presentation)
 
-	# for label in clabels:
-	# 	label.set_bbox(dict(facecolor='white', edgecolor='white', pad=0.01))
-
-	ax = plt.gca()
-	for label in (ax.get_xticklabels() + ax.get_yticklabels()):
-		if not presentation:
-			label.set_fontname('Times New Roman')
-			label.set_fontsize(font_size3)
-		else:
-			label.set_fontsize(font_size1)
-
-	#ax = plt.subplot(133)
 	cax = fig.add_axes([0.93, 0.11, 0.02, 0.77])
-	cb = fig.colorbar(plt1, cax, orientation='vertical')#, label='BVI SPL [dB]', **label_font)
+	cb = fig.colorbar(plt1, cax, orientation='vertical')
 	cb.set_label('BVI SPL [dB]', labelpad=20, **label_font)
+	style_ticks(cax, presentation)
 
-	#ax = plt.gca()
-	for label in (cax.get_xticklabels() + cax.get_yticklabels()):
-		if not presentation:
-			label.set_fontname('Times New Roman')
-			label.set_fontsize(font_size3)
-		else:
-			label.set_fontsize(font_size1)
-
-	if presentation:
-		plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name.upper()}.svg', dpi=500, bbox_inches="tight", pad_inches=0.0)
-	else:
-		plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name.upper()}.png', dpi=500, bbox_inches="tight", pad_inches=0.0)
-	#plt.show()
-	plt.cla()
-	plt.clf()
+	save(f'Hart_{case}', presentation, formats=("png",))
 
 
-def plot_acoustic_contours_all(plot_name: str, presentation: bool):
-	x_grid, y_grid, measured = read_hart_contour_tecplot(f'{os.path.dirname(os.path.realpath(__file__))}/{plot_name.lower()}-contour-meas.tec')
+def plot_acoustic_contours_all(case: str, full_system: str, presentation: bool):
+	names = ("US", "KU", "Onera", "DLR", "UM")
+	images = {name: find_image(f"{name}_{case}") for name in names}
+	missing = [f"{name}_{case}" for name in names if images[name] is None]
+	if missing:
+		print(f"skipping Hart_{case}_all: no image in {IMAGES_DIR} for {', '.join(missing)}")
+		return
+	charm = find_image(f"CHARM_{case}") if case == "BL" else None
+	if case == "BL" and charm is None:
+		print(f"Hart_BL_all: no CHARM_BL image in {IMAGES_DIR}; leaving that panel out")
 
-	wopwop_results = parse_wopwop_results(f'{os.path.dirname(os.path.realpath(__file__))}/{plot_name.upper()}/acoustics/full_system', 'case.nam')
+	(x_grid, y_grid, measured), (pred_y, pred_x, predicted), grid = contour_data(case, full_system)
+	extent = image_extent(grid)
 
-	i_max = len(wopwop_results.oaspl_db_grid.obs_x)
-	j_max = len(wopwop_results.oaspl_db_grid.obs_x[0])
+	rotor_x, rotor_z = rotor_outline()
 
-	phi = np.linspace(0, 2*math.pi, 1000)
-	rotor_x = 1*np.cos(phi)
-	rotor_z = 1*np.sin(phi)
-
-	print(f'i_max: {i_max}')
-	print(f'j_max: {j_max}')
-
-	oaspl_linear = [oaspl_db.functions[2].data[0] for oaspl_db in wopwop_results.oaspl_db]
-
-	oaspl_db = [[oaspl_linear[i*j_max + j] for i in range(i_max)] for j in range(j_max)]
-
-	#print(wopwop_results.oaspl_db_grid.obs_y[0])
-	#print(wopwop_results.oaspl_db_grid.obs_x[1])
-
-	x = wopwop_results.oaspl_db_grid.obs_x[0]
-	y = [_y[0] for _y in wopwop_results.oaspl_db_grid.obs_y]
-	y.reverse()
-
-	#print(x)
-	offset = x[0] - -4.0
-
-	#clevels = np.linspace(85, 119, 18)
 	clevels = np.linspace(86, 118, 17)
 
-	#light_rainbow = cmap_map(lambda x: x/2 + 0.5, matplotlib.cm.rainbow)
+	title_font = title_font_present if presentation else title_font3_text
+	label_font = label_font_present if presentation else label_font_text
 
-	print([(_x - offset)/R for _x in x])
-	print([_y/R for _y in y])
-	print(x_grid[0,:])
-	print(y_grid[:,0])
-	#print(x)
+	def flow_arrows():
+		plt.arrow(0, 1.75, 0, -0.5, length_includes_head=True, width=0.00001, head_width=0.05, color='k')
+		plt.annotate(r'$\mathrm{\mu}$', (0.1, 1.5), fontsize=font_size36)
+		plt.arrow(-0.25/2, -1.1, 0.25, 0.0, length_includes_head=True, width=0.00001, head_width=0.05, color='k')
+		plt.annotate(r'$\Psi$, $\Omega$', (-0.2, -1.35), fontsize=font_size36)
 
-	mic_x = -0.054
-	#mic_x = 0.1
-	mic_y = 0.905
-	#mic_y = 1.1
+	def panel(position, hide_x=False, hide_y=False):
+		ax = plt.subplot(position)
+		ax.tick_params(labelbottom=not hide_x, labelleft=not hide_y)
+		return ax
 
-	title_font = title_font3_text
-	if presentation:
-		title_font = title_font_present
+	def finish(title):
+		plt.title(title, **title_font)
+		plt.ylim(-2, 2)
+		plt.axis('scaled')
+		style_ticks(plt.gca(), presentation)
 
-	label_font = label_font_text
-	if presentation:
-		label_font = label_font_present
+	def image_panel(position, title, path, hide_x=False, hide_y=False, ylabel=False, xlabel=False):
+		panel(position, hide_x, hide_y)
+		plt.imshow(np.flipud(plt.imread(path)), interpolation='bilinear', origin='lower', extent=extent)
+		finish(title)
+		if ylabel:
+			plt.ylabel('$x/R$', **label_font)
+		if xlabel:
+			plt.xlabel('$y/R$', labelpad=20, **label_font)
 
 	fig = plt.figure(figsize=(7, 11))
-	#fig = plt.figure()
-	#fig.tight_layout()
-	#plt.subplots_adjust(wspace=0.1)
-	#ax0 = plt.subplot(421)
-	ax0 = plt.subplot(331)
-	ax0.set_xticklabels([])
-	plt.plot(rotor_x, rotor_z, 'k', linewidth=0.5)
-	#plt2 = plt.contour([-_y/R for _y in y], [-(_x - offset)/R for _x in x], oaspl_db, levels=clevels, cmap=cmap_lines, linewidths=0.5)
-	plt1 = plt.contourf([-_y/R for _y in y], [-(_x - offset)/R for _x in x], oaspl_db, levels=clevels, cmap=hart_cmap)
-	plt.arrow(0, 1.75, 0, -0.5, length_includes_head=True, width=0.00001, head_width=0.05, color='k')
-	plt.annotate('$\mathrm{\mu}$', (0.1, 1.5), fontsize=font_size36)
-	plt.arrow(-0.25/2, -1.1, 0.25, 0.0, length_includes_head=True, width=0.00001, head_width=0.05, color='k')
-	plt.annotate('$\Psi$, $\Omega$', (-0.2, -1.35), fontsize=font_size36)
-	#plt.plot(mic_y, mic_x, 'k.', markersize=7)
-	#plt.clabel(plt2, clevels, inline=True, colors='k', fontsize=5)
-	#clabels = plt.clabel(plt2, clevels, colors='k', fontsize=font_size35)
-	plt.ylabel('$x/R$', **label_font)
-	#plt.xlabel('$y/R$', labelpad=20, **label_font)
-	plt.title('OpenCOPTER', **title_font)
-	plt.ylim(-2, 2)
-	#plt.axis('equal')
-	
-	plt.axis('scaled')
-	
-	# for label in clabels:
-	# 	label.set_bbox(dict(facecolor='white', edgecolor='white', pad=0.01))
-	
-	ax = plt.gca()
-	for label in (ax.get_xticklabels() + ax.get_yticklabels()):
-		if not presentation:
-			label.set_fontname('Times New Roman')
-			label.set_fontsize(font_size3)
-		else:
-			label.set_fontsize(font_size1)
 
-	#ax1 = plt.subplot(422, sharey=ax0)
-	#ax1 = plt.subplot(422)
-	ax1 = plt.subplot(332)
-	ax1.set_yticklabels([])
-	ax1.set_xticklabels([])
+	panel(331, hide_x=True)
 	plt.plot(rotor_x, rotor_z, 'k', linewidth=0.5)
-	#plt2 = plt.contour(x_grid[0,:], y_grid[:,0], measured, levels=clevels, cmap=cmap_lines, linewidths=0.5)
+	plt1 = plt.contourf(pred_y, pred_x, predicted, levels=clevels, cmap=hart_cmap)
+	flow_arrows()
+	plt.ylabel('$x/R$', **label_font)
+	finish('OpenCOPTER')
+
+	panel(332, hide_x=True, hide_y=True)
+	plt.plot(rotor_x, rotor_z, 'k', linewidth=0.5)
 	plt.contourf(x_grid[0,:], y_grid[:,0], measured, levels=clevels, cmap=hart_cmap)
-	plt.arrow(0, 1.75, 0, -0.5, length_includes_head=True, width=0.00001, head_width=0.05, color='k')
-	plt.annotate('$\mathrm{\mu}$', (0.1, 1.5), fontsize=font_size36)
-	plt.arrow(-0.25/2, -1.1, 0.25, 0.0, length_includes_head=True, width=0.00001, head_width=0.05, color='k')
-	plt.annotate('$\Psi$, $\Omega$', (-0.2, -1.35), fontsize=font_size36)
-	#plt.plot(mic_y, mic_x, 'k.', markersize=7)
-	#clabels = plt.clabel(plt2, clevels, colors='k', fontsize=font_size35)
-	plt.title('Measured', **title_font)
-	#plt.clabel(CS, clevels, inline=True)
-	#plt.contourf(y_grid[:,0], x_grid[0,:], measured, levels=clevels)
-	
-	#plt.axis('equal')
+	flow_arrows()
+	finish('Measured')
 
-	plt.ylim(-2, 2)
-	plt.axis('scaled')
-	#plt.colorbar()
-	#plt.xlabel('$y/R$', labelpad=20, **label_font)
-	#plt.ylabel('-x/R')
+	image_panel(333, 'US', images["US"], hide_x=True, hide_y=True)
+	image_panel(334, 'KU', images["KU"], hide_x=True, ylabel=True)
+	image_panel(335, 'Onera', images["Onera"], hide_x=(case == "BL"), hide_y=True, xlabel=(case != "BL"))
+	image_panel(336, 'DLR', images["DLR"], hide_y=True, xlabel=True)
+	image_panel(337, 'UM', images["UM"], ylabel=True, xlabel=True)
 
-	# for label in clabels:
-	# 	label.set_bbox(dict(facecolor='white', edgecolor='white', pad=0.01))
-
-	ax = plt.gca()
-	for label in (ax.get_xticklabels() + ax.get_yticklabels()):
-		if not presentation:
-			label.set_fontname('Times New Roman')
-			label.set_fontsize(font_size3)
-		else:
-			label.set_fontsize(font_size1)
-
-	# #ax = plt.subplot(133)
-	# cax = fig.add_axes([0.93, 0.11, 0.02, 0.77])
-	# cb = fig.colorbar(plt1, cax, orientation='vertical')#, label='BVI SPL [dB]', **label_font)
-	# cb.set_label('BVI SPL [dB]', labelpad=20, **label_font)
-
-	# #ax = plt.gca()
-	# for label in (cax.get_xticklabels() + cax.get_yticklabels()):
-	# 	if not presentation:
-	# 		label.set_fontname('Times New Roman')
-	# 		label.set_fontsize(font_size3)
-	# 	else:
-	# 		label.set_fontsize(font_size1)
-
-
-
-
-
-	## US
-	#ax2 = plt.subplot(423, sharex=ax0)
-	#ax2 = plt.subplot(423)
-	ax2 = plt.subplot(333)
-	ax2.set_yticklabels([])
-	ax2.set_xticklabels([])
-	#arr = plt.imread(f'/mnt/e/OpenCOPTER/oc_fly/example/hart_ii/HART_Results/US_{plot_name}.JPG')
-	arr = plt.imread(f'./HART_Results/US_{plot_name}.JPG')
-
-	#plt.imshow(np.fliplr(np.flipud(np.transpose(arr, [1, 0, 2]))) ,interpolation='bilinear', origin='lower', extent=[y[-1]/R, y[0]/R,-4/R,4/R])
-	plt.imshow(np.flipud(arr),interpolation='bilinear', origin='lower', extent=[y[-1]/R, y[0]/R,-4/R,4/R])
-
-	plt.title('US', **title_font)
-
-	#plt.xlabel('y [m]', **label_font)
-	plt.ylim(-2, 2)
-	plt.axis('scaled')	
-	#plt.xlabel('$y/R$', labelpad=20, **label_font)
-	ax = plt.gca()
-	for label in (ax.get_xticklabels() + ax.get_yticklabels()):
-		if not presentation:
-			label.set_fontname('Times New Roman')
-			label.set_fontsize(font_size3)
-		else:
-			label.set_fontsize(font_size1)
-
-	## KU
-	#ax3 = plt.subplot(424, sharex=ax1, sharey=ax2)
-	#ax3 = plt.subplot(424)
-	ax3 = plt.subplot(334)
-	#ax3.set_yticklabels([])
-	ax3.set_xticklabels([])
-	#arr = plt.imread(f'/mnt/e/OpenCOPTER/oc_fly/example/hart_ii/HART_Results/KU_{plot_name}.JPG')
-	arr = plt.imread(f'./HART_Results/KU_{plot_name}.JPG')
-
-	plt.imshow(np.flipud(arr) ,interpolation='bilinear', origin='lower', extent=[y[-1]/R, y[0]/R,-4/R,4/R])
-
-	plt.title('KU', **title_font)
-	plt.ylabel('$x/R$', **label_font)
-	#plt.xlabel('y [m]', **label_font)
-	plt.ylim(-2, 2)
-	plt.axis('scaled')	
-	#plt.xlabel('$y/R$', labelpad=20, **label_font)
-	ax = plt.gca()
-	for label in (ax.get_xticklabels() + ax.get_yticklabels()):
-		if not presentation:
-			label.set_fontname('Times New Roman')
-			label.set_fontsize(font_size3)
-		else:
-			label.set_fontsize(font_size1)
-	## Onera
-	#ax4 = plt.subplot(425, sharex=ax0)
-	#ax4 = plt.subplot(425)
-	ax4 = plt.subplot(335)
-	ax4.set_yticklabels([])
-	#ax4.set_xticklabels([])
-	#arr = plt.imread(f'/mnt/e/OpenCOPTER/oc_fly/example/hart_ii/HART_Results/Onera_{plot_name}.JPG')
-	arr = plt.imread(f'./HART_Results/Onera_{plot_name}.JPG')
-
-	plt.imshow(np.flipud(arr),interpolation='bilinear', origin='lower', extent=[y[-1]/R, y[0]/R,-4/R,4/R])
-
-	plt.title('Onera', **title_font)
-	#plt.xlabel('y [m]', **label_font)
-	plt.ylim(-2, 2)
-	plt.axis('scaled')
-	#plt.ylabel('$x/R$', **label_font)
-	#plt.xlabel('$y/R$', labelpad=20, **label_font)
-	ax = plt.gca()
-	for label in (ax.get_xticklabels() + ax.get_yticklabels()):
-		if not presentation:
-			label.set_fontname('Times New Roman')
-			label.set_fontsize(font_size3)
-		else:
-			label.set_fontsize(font_size1)
-
-	if plot_name != "BL":
-		plt.xlabel('$y/R$', labelpad=20, **label_font)
-	else:
-		ax4.set_xticklabels([])
-
-	## DLR
-	#ax5 = plt.subplot(426, sharex=ax1, sharey=ax4)
-	#ax5 = plt.subplot(426)
-	ax5 = plt.subplot(336)
-	ax5.set_yticklabels([])
-	#arr = plt.imread(f'/mnt/e/OpenCOPTER/oc_fly/example/hart_ii/HART_Results/DLR_{plot_name}.JPG')
-	arr = plt.imread(f'./HART_Results/DLR_{plot_name}.JPG')
-
-	plt.imshow(np.flipud(arr),interpolation='bilinear', origin='lower', extent=[y[-1]/R, y[0]/R,-4/R,4/R])
-	#plt.plot(rotor_x, rotor_z, 'k', linewidth=1.5)
-
-	plt.title('DLR', **title_font)
-	#plt.xlabel('y [m]', **label_font)
-	plt.ylim(-2, 2)
-	plt.axis('scaled')
-
-	#if plot_name != "BL":
-	plt.xlabel('$y/R$', labelpad=20, **label_font)
-	#else:
-	#	ax5.set_xticklabels([])
-
-	ax = plt.gca()
-	for label in (ax.get_xticklabels() + ax.get_yticklabels()):
-		if not presentation:
-			label.set_fontname('Times New Roman')
-			label.set_fontsize(font_size3)
-		else:
-			label.set_fontsize(font_size1)
-	## UM
-	#ax6 = plt.subplot(427, sharex=ax0)
-	#ax6 = plt.subplot(427)
-	ax6 = plt.subplot(337)
-	#ax6.set_yticklabels([])
-	
-	#arr = plt.imread(f'/mnt/e/OpenCOPTER/oc_fly/example/hart_ii/HART_Results/UM_{plot_name}.JPG')
-	arr = plt.imread(f'./HART_Results/UM_{plot_name}.JPG')
-
-	plt.imshow(np.flipud(arr),interpolation='bilinear', origin='lower', extent=[y[-1]/R, y[0]/R,-4/R,4/R])
-	#plt.plot(rotor_x, rotor_z, 'k', linewidth=1.5)
-
-	plt.title('UM', **title_font)
-	#plt.xlabel('y [m]', **label_font)
-	plt.ylim(-2, 2)
-	plt.axis('scaled')
-	plt.ylabel('$x/R$', **label_font)
-	plt.xlabel('$y/R$', labelpad=20, **label_font)
-	ax = plt.gca()
-	for label in (ax.get_xticklabels() + ax.get_yticklabels()):
-		if not presentation:
-			label.set_fontname('Times New Roman')
-			label.set_fontsize(font_size3)
-		else:
-			label.set_fontsize(font_size1)
-
-	if plot_name == "BL":
-		#wopwop_results_charm = parse_wopwop_results(f'/mnt/e/dissertation/CHARM HART II Results/hartIIBLPSU-WOPWOP_npsi24recon', 'charm_nobpm.nam')
-		wopwop_results_charm = parse_wopwop_results(f'/media/rrau/data_store/dissertation/CHARM HART II Results/hartIIBLPSU-WOPWOP_npsi24recon', 'charm_nobpm.nam')
-
-		oaspl_linear = [oaspl_db.functions[2].data[0] for oaspl_db in wopwop_results_charm.oaspl_db]
-
-		oaspl_db = [[oaspl_linear[i*j_max + j] for i in range(i_max)] for j in range(j_max)]
-
-		#plt.subplots_adjust(wspace=-0.8)
-		#ax7 = plt.subplot(428)
-		ax7 = plt.subplot(338)
-		ax7.set_yticklabels([])
-		plt.plot(rotor_x, rotor_z, 'k', linewidth=0.5)
-		#plt2 = plt.contour([-_y/R for _y in y], [-(_x - offset)/R for _x in x], oaspl_db, levels=clevels, cmap=cmap_lines, linewidths=0.5)
-		plt1 = plt.contourf([-_y/R for _y in y], [(_x - offset)/R for _x in x], oaspl_db, levels=clevels, cmap=hart_cmap)
-		plt.xlabel('$y/R$', labelpad=20, **label_font)
-		plt.arrow(0, 1.75, 0, -0.5, length_includes_head=True, width=0.00001, head_width=0.05, color='k')
-		plt.annotate('$\mathrm{\mu}$', (0.1, 1.5), fontsize=font_size36)
-		plt.arrow(-0.25/2, -1.1, 0.25, 0.0, length_includes_head=True, width=0.00001, head_width=0.05, color='k')
-		plt.annotate('$\Psi$, $\Omega$', (-0.2, -1.35), fontsize=font_size36)
-		#plt.plot(mic_y, mic_x, 'k.', markersize=7)
-		#plt.clabel(plt2, clevels, inline=True, colors='k', fontsize=5)
-		#clabels = plt.clabel(plt2, clevels, colors='k', fontsize=font_size35)
-
-
-		plt.title('CHARM', **title_font)
-		plt.ylim(-2, 2)
-
-		plt.axis('scaled')
-		
-		ax = plt.gca()
-		for label in (ax.get_xticklabels() + ax.get_yticklabels()):
-			if not presentation:
-				label.set_fontname('Times New Roman')
-				label.set_fontsize(font_size3)
-			else:
-				label.set_fontsize(font_size1)
+	if charm is not None:
+		image_panel(338, 'CHARM', charm, hide_y=True, xlabel=True)
 
 	cax = fig.add_axes([0.93, 0.08, 0.02, 0.8])
-	cb = fig.colorbar(plt1, cax, orientation='vertical')#, label='BVI SPL [dB]', **label_font)
+	cb = fig.colorbar(plt1, cax, orientation='vertical')
 	cb.set_label('BVI SPL [dB]', labelpad=20, **label_font)
+	style_ticks(cax, presentation, present_font=ARIAL)
 
-	#ax = plt.gca()
-	for label in (cax.get_xticklabels() + cax.get_yticklabels()):
-		if not presentation:
-			label.set_fontname('Times New Roman')
-			label.set_fontsize(font_size3)
-		else:
-			label.set_fontname('Arial')
-			label.set_fontsize(font_size1)
+	save(f'Hart_{case}_all', presentation)
 
-	if presentation:
-		plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name.upper()}.svg', dpi=500, bbox_inches="tight", pad_inches=0.0)
-	else:
-		plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name.upper()}_all.pdf', dpi=500, bbox_inches="tight", pad_inches=0.0)
-		plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name.upper()}_all.png', dpi=500, bbox_inches="tight", pad_inches=0.0)
 
-	#plt.show()
-	plt.cla()
-	plt.clf()
+def plot_acoustic_contours_cfd(case: str, full_system: str, presentation: bool):
+	image = find_image("hart_ii_bl_jia")
+	if image is None:
+		print(f"skipping Hart_{case}_cfd: no hart_ii_bl_jia image in {IMAGES_DIR}")
+		return
 
-def plot_acoustic_contours_cfd(plot_name: str, presentation: bool):
-	x_grid, y_grid, measured = read_hart_contour_tecplot(f'{os.path.dirname(os.path.realpath(__file__))}/{plot_name.lower()}-contour-meas.tec')
+	(x_grid, y_grid, measured), (pred_y, pred_x, predicted), grid = contour_data(case, full_system)
+	extent = image_extent(grid)
 
-	wopwop_results = parse_wopwop_results(f'{os.path.dirname(os.path.realpath(__file__))}/{plot_name.upper()}/acoustics/full_system', 'case.nam')
-
-	i_max = len(wopwop_results.oaspl_db_grid.obs_x)
-	j_max = len(wopwop_results.oaspl_db_grid.obs_x[0])
-
-	phi = np.linspace(0, 2*math.pi, 1000)
-	rotor_x = 1*np.cos(phi)
-	rotor_z = 1*np.sin(phi)
-
-	print(f'i_max: {i_max}')
-	print(f'j_max: {j_max}')
-
-	oaspl_linear = [oaspl_db.functions[2].data[0] for oaspl_db in wopwop_results.oaspl_db]
-
-	oaspl_db = [[oaspl_linear[i*j_max + j] for i in range(i_max)] for j in range(j_max)]
-
-	#print(wopwop_results.oaspl_db_grid.obs_y[0])
-	#print(wopwop_results.oaspl_db_grid.obs_x[1])
-
-	x = wopwop_results.oaspl_db_grid.obs_x[0]
-	y = [_y[0] for _y in wopwop_results.oaspl_db_grid.obs_y]
-	y.reverse()
-
-	#print(x)
-	offset = x[0] - -4.0
+	rotor_x, rotor_z = rotor_outline()
 
 	clevels = np.linspace(85, 120, 36)
 
-	#light_rainbow = cmap_map(lambda x: x/2 + 0.5, matplotlib.cm.rainbow)
+	title_font = title_font_present if presentation else title_font_text
+	label_font = label_font_present if presentation else label_font_text
 
-	print([(_x - offset)/R for _x in x])
-	print([_y/R for _y in y])
-	print(x_grid[0,:])
-	print(y_grid[:,0])
-	#print(x)
+	def label_contours(clabels):
+		for label in clabels:
+			if ARIAL:
+				label.set_fontname(ARIAL)
+			label.set_color("yellow")
 
-	mic_x = -0.054
-	#mic_x = 0.1
-	mic_y = 0.905
-	#mic_y = 1.1
-
-	title_font = title_font_text
-	if presentation:
-		title_font = title_font_present
-
-	label_font = label_font_text
-	if presentation:
-		label_font = label_font_present
-		
 	fig = plt.figure()
-	ax0 = plt.subplot(131)
+	plt.subplot(131)
 	plt.plot(rotor_x, rotor_z, 'k', linewidth=1.5)
-	plt2 = plt.contour([-_y/R for _y in y], [-(_x - offset)/R for _x in x], oaspl_db, levels=clevels, cmap=cmap_lines, linewidths=0.5)
-	plt1 = plt.contourf([-_y/R for _y in y], [-(_x - offset)/R for _x in x], oaspl_db, levels=clevels, cmap='plasma')
-	#plt.plot(mic_y, mic_x, 'k.', markersize=7)
-	#plt.clabel(plt2, clevels, inline=True, colors='k', fontsize=5)
+	plt2 = plt.contour(pred_y, pred_x, predicted, levels=clevels, cmap=cmap_lines, linewidths=0.5)
+	plt1 = plt.contourf(pred_y, pred_x, predicted, levels=clevels, cmap='plasma')
 	clabels = plt.clabel(plt2, clevels, colors='k', fontsize=font_size35)
 	plt.ylabel('$x/R$', **label_font)
 	plt.xlabel('$y/R$', labelpad=20, **label_font)
 	plt.title('OpenCOPTER', **title_font)
 	plt.ylim(-2, 2)
-	#plt.axis('equal')
-	
 	plt.axis('scaled')
-	
-	for label in clabels:
-		label.set_fontname('Arial')
-		#label.set_fontsize(font_size3)
-		label.set_color("yellow")
-		#label.set_bbox(dict(facecolor='white', edgecolor='white', pad=0.01))
-	
-	ax = plt.gca()
-	for label in (ax.get_xticklabels() + ax.get_yticklabels()):
-		if not presentation:
-			label.set_fontname('Times New Roman')
-			label.set_fontsize(font_size3)
-		else:
-			label.set_fontname('Arial')
-			label.set_fontsize(font_size2)
-		#label.set_color("yellow")
-
+	label_contours(clabels)
+	style_ticks(plt.gca(), presentation, present_size=font_size2, present_font=ARIAL)
 
 	ax1 = plt.subplot(132)
-	ax1.set_yticklabels([])
-	#ax.set_xticklabels([])
+	ax1.tick_params(labelleft=False)
 	plt.plot(rotor_x, rotor_z, 'k', linewidth=1.5)
 	plt2 = plt.contour(x_grid[0,:], y_grid[:,0], measured, levels=clevels, cmap=cmap_lines, linewidths=0.5)
 	plt.contourf(x_grid[0,:], y_grid[:,0], measured, levels=clevels, cmap='plasma')
-	#plt.plot(mic_y, mic_x, 'k.', markersize=7)
 	clabels = plt.clabel(plt2, clevels, colors='k', fontsize=font_size35)
 	plt.title('Measured', **title_font)
-	#plt.clabel(CS, clevels, inline=True)
-	#plt.contourf(y_grid[:,0], x_grid[0,:], measured, levels=clevels)
-	
-	#plt.axis('equal')
-
 	plt.ylim(-2, 2)
 	plt.axis('scaled')
-	#plt.colorbar()
 	plt.xlabel('$y/R$', labelpad=20, **label_font)
-	#plt.ylabel('-x/R')
-
-	for label in clabels:
-		label.set_fontname('Arial')
-		#label.set_fontsize(font_size3)
-		label.set_color("yellow")
-
-	ax = plt.gca()
-	for label in (ax.get_xticklabels() + ax.get_yticklabels()):
-		if not presentation:
-			label.set_fontname('Times New Roman')
-			label.set_fontsize(font_size3)
-		else:
-			label.set_fontsize(font_size1)
-
-	#ax = plt.subplot(133)
-	# cax = fig.add_axes([0.93, 0.11, 0.02, 0.77])
-	# cb = fig.colorbar(plt1, cax, orientation='vertical')#, label='BVI SPL [dB]', **label_font)
-	# cb.set_label('BVI SPL [dB]', labelpad=20, **label_font)
-
-	#ax = plt.gca()
-	# for label in (cax.get_xticklabels() + cax.get_yticklabels()):
-	# 	if not presentation:
-	# 		label.set_fontname('Times New Roman')
-	# 		label.set_fontsize(font_size3)
-	# 	else:
-	# 		label.set_fontsize(font_size1)
-
-
-
-
+	label_contours(clabels)
+	style_ticks(plt.gca(), presentation)
 
 	ax1 = plt.subplot(133)
-	ax1.set_yticklabels([])
-	arr = plt.imread(f'{os.path.dirname(os.path.realpath(__file__))}/hart_ii_bl_jia.JPG')
-
-	plt.imshow(np.fliplr(np.flipud(np.transpose(arr, [1, 0, 2]))) ,interpolation='bilinear', origin='lower', extent=[y[-1]/R, y[0]/R,-4/R,4/R])
-	#plt.plot(rotor_x, rotor_z, "k", linewidth=1)
+	ax1.tick_params(labelleft=False)
+	arr = plt.imread(image)
+	plt.imshow(np.fliplr(np.flipud(np.transpose(arr, [1, 0, 2]))), interpolation='bilinear', origin='lower', extent=extent)
 	plt.title('OVERFLOW + \n SAMCart', **title_font)
-	plt.xlabel('y [m]', **label_font)
-	#ax = plt.gca()
-	#ax.set_xticklabels([-1, 0, 1])
-	# plt.plot(rotor_x, rotor_z, 'k', linewidth=1.5)
-	# plt2 = plt.contour(x_grid[0,:], y_grid[:,0], measured, levels=clevels, cmap=cmap_lines, linewidths=0.5)
-	# plt.contourf(x_grid[0,:], y_grid[:,0], measured, levels=clevels, cmap=cmap)
-	# #plt.plot(mic_y, mic_x, 'k.', markersize=7)
-	# clabels = plt.clabel(plt2, clevels, colors='k', fontsize=font_size35)
-	# plt.title('Measured', **title_font)
-	#plt.clabel(CS, clevels, inline=True)
-	#plt.contourf(y_grid[:,0], x_grid[0,:], measured, levels=clevels)
-	
-	#plt.axis('equal')
-
 	plt.ylim(-2, 2)
-	#plt.xlim(y[0]/R, y[-1]/R)
-
 	plt.axis('scaled')
-	#plt.colorbar()
 	plt.xlabel('$y/R$', labelpad=20, **label_font)
-	#plt.ylabel('-x/R')
 
-	# for label in clabels:
-	# 	label.set_bbox(dict(facecolor='white', edgecolor='white', pad=0.01))
-
-	# ax = plt.gca()
-	# for label in (ax.get_xticklabels() + ax.get_yticklabels()):
-	# 	label.set_fontname('Times New Roman')
-	# 	label.set_fontsize(font_size3)
-
-	#ax = plt.subplot(133)
 	cax = fig.add_axes([0.93, 0.2, 0.02, 0.6])
-	cb = fig.colorbar(plt1, cax, orientation='vertical')#, label='BVI SPL [dB]', **label_font)
+	cb = fig.colorbar(plt1, cax, orientation='vertical')
 	cb.set_label('BVI SPL [dB]', labelpad=20, **label_font)
+	style_ticks(cax, presentation, present_font=ARIAL)
 
-	#ax = plt.gca()
-	for label in (cax.get_xticklabels() + cax.get_yticklabels()):
-		if not presentation:
-			label.set_fontname('Times New Roman')
-			label.set_fontsize(font_size3)
-		else:
-			label.set_fontname('Arial')
-			label.set_fontsize(font_size1)
-
-	if not presentation:
-		plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name.upper()}_cfd.pdf', dpi=500, bbox_inches="tight", pad_inches=0.0)
-	else:
-		plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name.upper()}_cfd.svg', dpi=500, bbox_inches="tight", pad_inches=0.0)
-	#plt.show()
-	plt.cla()
-	plt.clf()
-
-def plot_acoustic_contours_charm(plot_name: str, presentation: bool):
-	x_grid, y_grid, measured = read_hart_contour_tecplot(f'{os.path.dirname(os.path.realpath(__file__))}/{plot_name.lower()}-contour-meas.tec')
-
-	#wopwop_results_charm = parse_wopwop_results(f'/mnt/e/dissertation/CHARM HART II Results/hartIIBLPSU-WOPWOP_npsi24recon', 'charm_nobpm.nam')
-	wopwop_results_charm = parse_wopwop_results(f'/media/rrau/data_store/dissertation/CHARM HART II Results/hartIIBLPSU-WOPWOP_npsi24recon', 'charm_nobpm.nam')
-
-	wopwop_results = parse_wopwop_results(f'{os.path.dirname(os.path.realpath(__file__))}/{plot_name.upper()}/acoustics/full_system', 'case.nam')
-
-	i_max = len(wopwop_results.oaspl_db_grid.obs_x)
-	j_max = len(wopwop_results.oaspl_db_grid.obs_x[0])
-
-	phi = np.linspace(0, 2*math.pi, 1000)
-	rotor_x = 1*np.cos(phi)
-	rotor_z = 1*np.sin(phi)
-
-	print(f'i_max: {i_max}')
-	print(f'j_max: {j_max}')
+	save(f'Hart_{case}_cfd', presentation, formats=("pdf",))
 
 
-	oaspl_linear_charm = [oaspl_db.functions[2].data[0] for oaspl_db in wopwop_results_charm.oaspl_db]
+def plot_acoustic_contours_charm(case: str, full_system: str, presentation: bool):
+	image = find_image(f"CHARM_{case}")
+	if image is None:
+		print(f"skipping Hart_{case}_charm: no CHARM_{case} image in {IMAGES_DIR}")
+		return
 
-	oaspl_db_charm = [[oaspl_linear_charm[i*j_max + j] for i in range(i_max)] for j in range(j_max)]
+	(x_grid, y_grid, measured), (pred_y, pred_x, predicted), grid = contour_data(case, full_system)
+	extent = image_extent(grid)
 
-
-	oaspl_linear = [oaspl_db.functions[2].data[0] for oaspl_db in wopwop_results.oaspl_db]
-
-	oaspl_db = [[oaspl_linear[i*j_max + j] for i in range(i_max)] for j in range(j_max)]
-
-	#print(wopwop_results.oaspl_db_grid.obs_y[0])
-	#print(wopwop_results.oaspl_db_grid.obs_x[1])
-
-	x = wopwop_results.oaspl_db_grid.obs_x[0]
-	y = [_y[0] for _y in wopwop_results.oaspl_db_grid.obs_y]
-	y.reverse()
-
-	#print(x)
-	offset = x[0] - -4.0
+	rotor_x, rotor_z = rotor_outline()
 
 	clevels = np.linspace(85, 119, 18)
 
-	#light_rainbow = cmap_map(lambda x: x/2 + 0.5, matplotlib.cm.rainbow)
+	title_font = title_font_present if presentation else title_font_text
+	label_font = label_font_present if presentation else label_font_text
 
-	print([(_x - offset)/R for _x in x])
-	print([_y/R for _y in y])
-	print(x_grid[0,:])
-	print(y_grid[:,0])
-	#print(x)
-
-	mic_x = -0.054
-	#mic_x = 0.1
-	mic_y = 0.905
-	#mic_y = 1.1
-
-	title_font = title_font_text
-	if presentation:
-		title_font = title_font_present
-
-	label_font = label_font_text
-	if presentation:
-		label_font = label_font_present
+	def label_contours(clabels):
+		for label in clabels:
+			label.set_bbox(dict(facecolor='white', edgecolor='white', pad=0.01))
 
 	fig = plt.figure()
-	ax0 = plt.subplot(131)
+	plt.subplot(131)
 	plt.plot(rotor_x, rotor_z, 'k', linewidth=1.5)
-	plt2 = plt.contour([-_y/R for _y in y], [-(_x - offset)/R for _x in x], oaspl_db, levels=clevels, cmap=cmap_lines, linewidths=0.5)
-	plt1 = plt.contourf([-_y/R for _y in y], [-(_x - offset)/R for _x in x], oaspl_db, levels=clevels, cmap=cmap)
-	#plt.plot(mic_y, mic_x, 'k.', markersize=7)
-	#plt.clabel(plt2, clevels, inline=True, colors='k', fontsize=5)
+	plt2 = plt.contour(pred_y, pred_x, predicted, levels=clevels, cmap=cmap_lines, linewidths=0.5)
+	plt1 = plt.contourf(pred_y, pred_x, predicted, levels=clevels, cmap=cmap)
 	clabels = plt.clabel(plt2, clevels, colors='k', fontsize=font_size35)
 	plt.ylabel('$x/R$', **label_font)
 	plt.xlabel('$y/R$', labelpad=20, **label_font)
 	plt.title('OpenCOPTER', **title_font)
 	plt.ylim(-2, 2)
-	#plt.axis('equal')
-	
 	plt.axis('scaled')
-	
-	for label in clabels:
-		label.set_bbox(dict(facecolor='white', edgecolor='white', pad=0.01))
-	
-	ax = plt.gca()
-	for label in (ax.get_xticklabels() + ax.get_yticklabels()):
-		if not presentation:
-			label.set_fontname('Times New Roman')
-			label.set_fontsize(font_size3)
-		else:
-			label.set_fontname('Arial')
-			label.set_fontsize(font_size2)
-		#label.set_color("yellow")
-
+	label_contours(clabels)
+	style_ticks(plt.gca(), presentation, present_size=font_size2, present_font=ARIAL)
 
 	ax1 = plt.subplot(132)
-	ax1.set_yticklabels([])
-	#ax.set_xticklabels([])
+	ax1.tick_params(labelleft=False)
 	plt.plot(rotor_x, rotor_z, 'k', linewidth=1.5)
 	plt2 = plt.contour(x_grid[0,:], y_grid[:,0], measured, levels=clevels, cmap=cmap_lines, linewidths=0.5)
 	plt.contourf(x_grid[0,:], y_grid[:,0], measured, levels=clevels, cmap=cmap)
-	#plt.plot(mic_y, mic_x, 'k.', markersize=7)
 	clabels = plt.clabel(plt2, clevels, colors='k', fontsize=font_size35)
 	plt.title('Measured', **title_font)
-	#plt.clabel(CS, clevels, inline=True)
-	#plt.contourf(y_grid[:,0], x_grid[0,:], measured, levels=clevels)
-	
-	#plt.axis('equal')
-
 	plt.ylim(-2, 2)
 	plt.axis('scaled')
-	#plt.colorbar()
 	plt.xlabel('$y/R$', labelpad=20, **label_font)
-	#plt.ylabel('-x/R')
-
-	for label in clabels:
-		label.set_bbox(dict(facecolor='white', edgecolor='white', pad=0.01))
-
-	ax = plt.gca()
-	for label in (ax.get_xticklabels() + ax.get_yticklabels()):
-		if not presentation:
-			label.set_fontname('Times New Roman')
-			label.set_fontsize(font_size3)
-		else:
-			label.set_fontsize(font_size1)
-
-	#ax = plt.subplot(133)
-	# cax = fig.add_axes([0.93, 0.11, 0.02, 0.77])
-	# cb = fig.colorbar(plt1, cax, orientation='vertical')#, label='BVI SPL [dB]', **label_font)
-	# cb.set_label('BVI SPL [dB]', labelpad=20, **label_font)
-
-	#ax = plt.gca()
-	# for label in (cax.get_xticklabels() + cax.get_yticklabels()):
-	# 	if not presentation:
-	# 		label.set_fontname('Times New Roman')
-	# 		label.set_fontsize(font_size3)
-	# 	else:
-	# 		label.set_fontsize(font_size1)
-
+	label_contours(clabels)
+	style_ticks(plt.gca(), presentation)
 
 	ax0 = plt.subplot(133)
-	ax0.set_yticklabels([])
-	plt.plot(rotor_x, rotor_z, 'k', linewidth=1.5)
-	plt2 = plt.contour([-_y/R for _y in y], [(_x - offset)/R for _x in x], oaspl_db_charm, levels=clevels, cmap=cmap_lines, linewidths=0.5)
-	plt1 = plt.contourf([-_y/R for _y in y], [(_x - offset)/R for _x in x], oaspl_db_charm, levels=clevels, cmap=cmap)
-	#plt.plot(mic_y, mic_x, 'k.', markersize=7)
-	#plt.clabel(plt2, clevels, inline=True, colors='k', fontsize=5)
-	clabels = plt.clabel(plt2, clevels, colors='k', fontsize=font_size35)
-	#plt.ylabel('$x/R$', **label_font)
-	plt.xlabel('$y/R$', labelpad=20, **label_font)
+	ax0.tick_params(labelleft=False)
+	plt.imshow(np.flipud(plt.imread(image)), interpolation='bilinear', origin='lower', extent=extent)
 	plt.title('CHARM', **title_font)
 	plt.ylim(-2, 2)
-	#plt.axis('equal')
-	
 	plt.axis('scaled')
-	
-	for label in clabels:
-		label.set_bbox(dict(facecolor='white', edgecolor='white', pad=0.01))
-	
-	ax = plt.gca()
-	for label in (ax.get_xticklabels() + ax.get_yticklabels()):
-		if not presentation:
-			label.set_fontname('Times New Roman')
-			label.set_fontsize(font_size3)
-		else:
-			label.set_fontname('Arial')
-			label.set_fontsize(font_size2)
-		#label.set_color("yellow")
+	plt.xlabel('$y/R$', labelpad=20, **label_font)
+	style_ticks(plt.gca(), presentation, present_size=font_size2, present_font=ARIAL)
 
 	cax = fig.add_axes([0.93, 0.2, 0.02, 0.6])
-	cb = fig.colorbar(plt1, cax, orientation='vertical')#, label='BVI SPL [dB]', **label_font)
+	cb = fig.colorbar(plt1, cax, orientation='vertical')
 	cb.set_label('BVI SPL [dB]', labelpad=20, **label_font)
+	style_ticks(cax, presentation)
 
-	#ax = plt.gca()
-	for label in (cax.get_xticklabels() + cax.get_yticklabels()):
-		if not presentation:
-			label.set_fontname('Times New Roman')
-			label.set_fontsize(font_size3)
-		else:
-			label.set_fontsize(font_size1)
+	save(f'Hart_{case}_charm', presentation, formats=("png", "pdf"))
 
-	if not presentation:
-		plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name.upper()}_charm.png', dpi=500, bbox_inches="tight", pad_inches=0.0)
-		plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name.upper()}_charm.pdf', dpi=500, bbox_inches="tight", pad_inches=0.0)
-	else:
-		plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name.upper()}_charm.svg', dpi=500, bbox_inches="tight", pad_inches=0.0)
-	#plt.show()
-	plt.cla()
-	plt.clf()
 
-def plot_blade_normal_pressures(plot_name: str, presentation: bool, blade_results):
+# ---------------------------------------------------------------- blade airloads
 
-	with open(f'{os.path.dirname(os.path.realpath(__file__))}/../hart_ii_params.json5') as param_file:
-		params = pyjson5.load(param_file)
+def plot_blade_normal_pressures(case: str, presentation: bool, res):
+	omega = abs(res["omega"])
 
-	flight_condition = list(filter(lambda x: x["name"] == plot_name, params['flight_conditions']))[0]
-
-	#omega = flight_condition["omegas"][0]
-	omegas = []
-	for m in flight_condition["motion"]:
-		if ('blade_element_func' in m) and (m['blade_element_func'] == "rotation"):
-			omegas.append(m['omega'])
-
-	omega = omegas[0]
-	
-	# blade_results = loadmat(f'{os.path.dirname(os.path.realpath(__file__))}/{plot_name.upper()}/results.mat')
-
-	measured_blade_loading = read_hart_blade_data_tecplot(f'{os.path.dirname(os.path.realpath(__file__))}/CnM2_{plot_name}_ca.tec')
+	measured_blade_loading = read_hart_blade_data_tecplot(hart_data.data_path(f"CnM2_{case}_ca.tec", DATA_DIR))
 
 	measured_mean = measured_blade_loading.mean()
 	measured_blade_loading = measured_blade_loading - measured_mean
-	
-	blade_loading = blade_results['span_element_loading']
+
+	blade_loading = res["loading"]
 
 	computed_mean = blade_loading.mean()
 
 	blade_loading = blade_loading - computed_mean
 
 	measured_azimuth = np.linspace(0, 360, measured_blade_loading.size)
-	computational_azimuth = blade_results['span_element_azimuth']
-	#computational_azimuth = np.linspace(0, 360, blade_loading.size)
+	computational_azimuth = res["psi"]
 
-	plt.figure(num=1)
+	plt.figure()
 	plt.plot(measured_azimuth, measured_blade_loading, 'r.-', computational_azimuth, blade_loading, 'b', linewidth=0.5, markersize=0.7)
-	#plt.title(f'{TITLE_DICT[plot_name.upper()]} 87% Span blade loading. Mean removed.')
 	plt.legend(['Measured', 'OpenCOPTER'], ncol=2, frameon=False, fancybox=False)
-	#plt.xlabel("$\psi$")
-	#plt.ylabel("$C_nM^2$")
 	if not presentation:
-		plt.xlabel("$\psi$")
+		plt.xlabel(r"$\psi$")
 		plt.ylabel("$C_nM^2$")
 	else:
-		plt.xlabel("$\psi$", fontsize=font_size2)
+		plt.xlabel(r"$\psi$", fontsize=font_size2)
 		plt.ylabel("$C_nM^2$", fontsize=font_size2)
 	plt.ylim(-0.2, 0.2)
-	#plt.xticks(ticks=np.linspace(0, 360, 5))
 	if not presentation:
 		plt.xticks(ticks=np.linspace(0, 360, 5))
 	else:
 		plt.xticks(ticks=np.linspace(0, 360, 5), fontsize=font_size2)
 		plt.yticks(fontsize=font_size2)
 	plt.gca().set_aspect(400)
-	if not presentation:
-		plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name}_normal_loading.pdf', dpi=500, bbox_inches="tight", pad_inches=0.01)
-		plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name}_normal_loading.png', dpi=500, bbox_inches="tight", pad_inches=0.01)
-	else:
-		plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name}_normal_loading.svg', dpi=500, bbox_inches="tight", pad_inches=0.01)
-	plt.cla()
-	plt.clf()
+	save(f'Hart_{case}_normal_loading', presentation, pad=0.01)
 
 	# 10/rev high pass
 	measured_dt = (2.0*math.pi/omega)/measured_blade_loading.shape[0]
 	computed_dt = (2.0*math.pi/omega)/blade_loading.shape[0]
 
-	print(f'measured_dt: {measured_dt}')
-	print(f'computed_dt: {computed_dt}')
-
-	fblade_loading = sft.fft(blade_loading)
-	fblade_freqz = sft.fftfreq(fblade_loading.shape[0], d=computed_dt)
-
-	fmeasured_blade_loading = sft.fft(measured_blade_loading)
-	fmeasured_blade_freqz = sft.fftfreq(fmeasured_blade_loading.shape[0], d=measured_dt)
-
 	ten_per_rev = 10*omega*RADPS_2_HZ
-
-	print(f'fblade_freqz: {fblade_freqz}')
-	print(f'fmeasured_blade_freqz: {fmeasured_blade_freqz}')
 
 	measured_sos = sig.butter(13, ten_per_rev, 'highpass', output='sos', fs=1/measured_dt)
 	computed_sos = sig.butter(13, ten_per_rev, 'highpass', output='sos', fs=1/computed_dt)
@@ -1675,21 +1119,18 @@ def plot_blade_normal_pressures(plot_name: str, presentation: bool, blade_result
 	blade_loading = sig.sosfilt(computed_sos, blade_loading)
 	measured_blade_loading = sig.sosfilt(measured_sos, measured_blade_loading)
 
-	plt.figure(num=1)
+	plt.figure()
 	plt.plot(measured_azimuth, measured_blade_loading, 'r.-', computational_azimuth, blade_loading, 'b', linewidth=0.5, markersize=0.7)
 	if not presentation:
-		plt.xlabel("$\psi$")
+		plt.xlabel(r"$\psi$")
 		plt.ylabel("$C_nM^2$")
 	else:
-		plt.xlabel("$\psi$", fontsize=font_size2)
+		plt.xlabel(r"$\psi$", fontsize=font_size2)
 		plt.ylabel("$C_nM^2$", fontsize=font_size2)
-		
-	#plt.title(f'{TITLE_DICT[plot_name.upper()]}: 87% Span blade loading. 10/rev highpassed.')
+
 	plt.legend(['Measured', 'OpenCOPTER'], ncol=2, frameon=False, fancybox=False)
-	#plt.legend(['Measured', 'OpenCOPTER'])
-	#plt.xlim([20, 90])
 	plt.ylim(-0.05, 0.05)
-	
+
 	if not presentation:
 		plt.xticks(ticks=np.linspace(0, 360, 5))
 	else:
@@ -1697,33 +1138,24 @@ def plot_blade_normal_pressures(plot_name: str, presentation: bool, blade_result
 		plt.yticks(fontsize=font_size2)
 
 	plt.gca().set_aspect(1000)
-	if not presentation:
-		plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name}_normal_loading_hp.pdf', dpi=500, bbox_inches="tight", pad_inches=0.01)
-		plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name}_normal_loading_hp.png', dpi=500, bbox_inches="tight", pad_inches=0.01)
-	else:
-		plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name}_normal_loading_hp.svg', dpi=500, bbox_inches="tight", pad_inches=0.01)
-	plt.cla()
-	plt.clf()
+	save(f'Hart_{case}_normal_loading_hp', presentation, pad=0.01)
 
 	measured_adv_side_range = np.logical_and(measured_azimuth < 90, measured_azimuth > 10)
 	comp_adv_side_range = np.logical_and(computational_azimuth < 90, computational_azimuth > 10)
 
 	measured_ret_side_range = np.logical_and(measured_azimuth < 360, measured_azimuth > 280)
 	comp_ret_side_range = np.logical_and(computational_azimuth < 360, computational_azimuth > 280)
-	
-	plt.figure(num=1)
+
+	plt.figure()
 	plt.plot(measured_azimuth[measured_adv_side_range], measured_blade_loading[measured_adv_side_range], 'r.-', computational_azimuth[comp_adv_side_range], blade_loading[comp_adv_side_range], 'b', linewidth=0.5, markersize=0.7)
 	if not presentation:
-		plt.xlabel("$\psi$", fontsize=font_size0)
+		plt.xlabel(r"$\psi$", fontsize=font_size0)
 		plt.ylabel("$C_nM^2$", fontsize=font_size0)
 	else:
-		plt.xlabel("$\psi$", fontsize=font_size2)
+		plt.xlabel(r"$\psi$", fontsize=font_size2)
 		plt.ylabel("$C_nM^2$", fontsize=font_size2)
 
-	#plt.title(f'{TITLE_DICT[plot_name.upper()]}: 87% Span blade loading. 10/rev highpassed. Advancing side')
 	plt.legend(['Measured', 'OpenCOPTER'], ncol=2, frameon=False, fancybox=False, fontsize=font_size1)
-	#plt.legend(['Measured', 'OpenCOPTER'])
-	#plt.xlim([20, 90])
 	plt.ylim(-0.05, 0.05)
 	if not presentation:
 		plt.xticks(ticks=np.linspace(10, 90, 9), fontsize=font_size0)
@@ -1732,24 +1164,13 @@ def plot_blade_normal_pressures(plot_name: str, presentation: bool, blade_result
 		plt.xticks(ticks=np.linspace(10, 90, 9), fontsize=font_size2)
 		plt.yticks(fontsize=font_size2)
 	plt.gca().set_aspect(300)
-	if not presentation:
-		plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name}_normal_loading_hp_adv.pdf', dpi=500, bbox_inches="tight", pad_inches=0.01)
-		plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name}_normal_loading_hp_adv.png', dpi=500, bbox_inches="tight", pad_inches=0.01)
-	else:
-		plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name}_normal_loading_hp_adv.svg', dpi=500, bbox_inches="tight", pad_inches=0.01)
-	plt.cla()
-	plt.clf()
+	save(f'Hart_{case}_normal_loading_hp_adv', presentation, pad=0.01)
 
-	plt.figure(num=1)
+	plt.figure()
 	plt.plot(measured_azimuth[measured_ret_side_range], measured_blade_loading[measured_ret_side_range], 'r.-', computational_azimuth[comp_ret_side_range], blade_loading[comp_ret_side_range], 'b', linewidth=0.5, markersize=0.7)
-	plt.xlabel("$\psi$", fontsize=font_size0)
-	#plt.ylabel("$C_nM^2$", fontsize=font_size0)
-	#plt.title(f'{TITLE_DICT[plot_name.upper()]}: 87% Span blade loading. 10/rev highpassed. Retreating side')
+	plt.xlabel(r"$\psi$", fontsize=font_size0)
 	plt.legend(['Measured', 'OpenCOPTER'], ncol=2, frameon=False, fancybox=False, fontsize=font_size1)
-	#plt.legend(['Measured', 'OpenCOPTER'])
-	#plt.xlim([20, 90])
 	plt.ylim(-0.05, 0.05)
-	plt.xticks(ticks=np.linspace(280, 360, 9), fontsize=font_size0)
 	if not presentation:
 		plt.xticks(ticks=np.linspace(280, 360, 9), fontsize=font_size0)
 		plt.yticks(ticks=[], fontsize=font_size0)
@@ -1758,136 +1179,57 @@ def plot_blade_normal_pressures(plot_name: str, presentation: bool, blade_result
 		plt.yticks(ticks=[], fontsize=font_size2)
 
 	plt.gca().set_aspect(300)
-	if not presentation:
-		plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name}_normal_loading_hp_ret.pdf', dpi=500, bbox_inches="tight", pad_inches=0.01)
-		plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name}_normal_loading_hp_ret.png', dpi=500, bbox_inches="tight", pad_inches=0.01)
-	else:
-		plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name}_normal_loading_hp_ret.svg', dpi=500, bbox_inches="tight", pad_inches=0.01)
-	plt.cla()
-	plt.clf()
+	save(f'Hart_{case}_normal_loading_hp_ret', presentation, pad=0.01)
 
-	
-	# aoa_eff = blade_results['span_element_aoa_eff']
-	
-	# plt.figure(num=1)
-	# plt.plot(computational_azimuth, aoa_eff, linewidth=0.5)
-	# plt.title(f'{TITLE_DICT[plot_name.upper()]} 87% Effective AOA.')
-	# #plt.legend(['Measured', 'OpenCOPTER'])
-	# plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name}_aoa_eff.png', dpi=500, bbox_inches="tight", pad_inches=0.0)
-	# plt.cla()
-	# plt.clf()
 
-	# u_p = blade_results['span_element_up']
-	
-	# plt.figure(num=1)
-	# plt.plot(computational_azimuth, u_p, linewidth=0.5)
-	# plt.title(f'{TITLE_DICT[plot_name.upper()]} 87% U_p.')
-	# #plt.legend(['Measured', 'OpenCOPTER'])
-	# plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name}_u_p.png', dpi=500, bbox_inches="tight", pad_inches=0.0)
-	# plt.cla()
-	# plt.clf()
+# ---------------------------------------------------------------- wake
 
-	# aoa = blade_results['span_element_aoa']
-	
-	# plt.figure(num=1)
-	# plt.plot(computational_azimuth, aoa, linewidth=0.5)
-	# plt.title(f'{TITLE_DICT[plot_name.upper()]} 87% AOA.')
-	# #plt.legend(['Measured', 'OpenCOPTER'])
-	# plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name}_aoa.png', dpi=500, bbox_inches="tight", pad_inches=0.0)
-	# plt.cla()
-	# plt.clf()
+# The PIV measurement points of each y/R slice (their indices in DLR's files, counted from zero),
+# advancing side (positive y) first.
+SLICE_INDICES = {
+	0.4: (0, 8),
+	0.55: (8, 16),
+	0.7: (16, 23),
+	0.85: (23, 28),
+	0.97: (28, 30),
+	-0.4: (30, 36),
+	-0.55: (36, 42),
+	-0.7: (42, 47),
+	-0.85: (47, 51),
+	-0.97: (51, 53),
+}
 
-	# theta = blade_results['span_element_theta']
-	
-	# plt.figure(num=1)
-	# plt.plot(computational_azimuth, theta, linewidth=0.5)
-	# plt.title(f'{TITLE_DICT[plot_name.upper()]} 87% theta.')
-	# #plt.legend(['Measured', 'OpenCOPTER'])
-	# plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name}_theta.png', dpi=500, bbox_inches="tight", pad_inches=0.0)
-	# plt.cla()
-	# plt.clf()
 
-	# inflow_angle = blade_results['span_element_inflow_angle']
-	
-	# plt.figure(num=1)
-	# plt.plot(computational_azimuth, inflow_angle, linewidth=0.5)
-	# plt.title(f'{TITLE_DICT[plot_name.upper()]} 87% inflow angle.')
-	# #plt.legend(['Measured', 'OpenCOPTER'])
-	# plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name}_inflow_angle.png', dpi=500, bbox_inches="tight", pad_inches=0.0)
-	# plt.cla()
-	# plt.clf()
+def plot_wake_trajectory(case: str, presentation: bool, res):
+	print(f'Plotting wake trajectory for {case}')
 
-	# gamma = blade_results['span_element_gamma']
-	
-	# plt.figure(num=1)
-	# plt.plot(computational_azimuth, gamma, linewidth=0.5)
-	# plt.title(f'{TITLE_DICT[plot_name.upper()]} 87% gamma.')
-	# #plt.legend(['Measured', 'OpenCOPTER'])
-	# plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name}_gamma.png', dpi=500, bbox_inches="tight", pad_inches=0.0)
-	# plt.cla()
-	# plt.clf()
-
-def plot_wake_trajectory(plot_name: str, presentation: bool, wake_results):
-
-	# slice_indides = {
-	# 	-0.4: (0, 8),
-	# 	-0.55: (8, 16),
-	# 	-0.7: (16, 23),
-	# 	-0.85: (23, 28),
-	# 	-0.97: (28, 30),
-	# 	0.4: (30, 36),
-	# 	0.55: (36, 42),
-	# 	0.7: (42, 47),
-	# 	0.85: (47, 51),
-	# 	0.97: (51, 53),
-	# }
-	
-	slice_indides = {
-		0.4: (0, 8),
-		0.55: (8, 16),
-		0.7: (16, 23),
-		0.85: (23, 28),
-		0.97: (28, 30),
-		-0.4: (30, 36),
-		-0.55: (36, 42),
-		-0.7: (42, 47),
-		-0.85: (47, 51),
-		-0.97: (51, 53),
-	}
-	print(f'Plotting wake trajectory for {plot_name}')
-	#wake_results = loadmat(f'{os.path.dirname(os.path.realpath(__file__))}/{plot_name.upper()}/results.mat')
-
-	measured_wake_ret = read_hart_wake_tecplot(f'{os.path.dirname(os.path.realpath(__file__))}/dnw_ret_{plot_name.lower()}53.tec')
-	measured_wake_adv = read_hart_wake_tecplot(f'{os.path.dirname(os.path.realpath(__file__))}/dnw_adv_{plot_name.lower()}53.tec')
+	measured_wake_ret = read_hart_wake_tecplot(hart_data.data_path(f"dnw_ret_{case.lower()}53.tec", DATA_DIR))
+	measured_wake_adv = read_hart_wake_tecplot(hart_data.data_path(f"dnw_adv_{case.lower()}53.tec", DATA_DIR))
 
 	measured_wake = measured_wake_adv + measured_wake_ret
 
 	measured_wake.sort(key=lambda x: x[0])
 
-	print(f'measured_wake: {measured_wake}')
-	target_y_slices = wake_results['target_y_slices']
+	slice_indices = {round(k, 2): v for k, v in SLICE_INDICES.items()}
 
-	wake_element_index = wake_results['wake_element_index']
-	wake_element_trajectory = wake_results['wake_element_trajectory']
-	wake_element_core_size = wake_results['wake_element_core_size']
-	
-	for idx, target_y_slice in enumerate(target_y_slices):
+	wake_element_index = res['wake_element_index']
+	wake_element_trajectory = res['wake_element_trajectory']
+	wake_element_core_size = res['wake_element_core_size']
 
-		measured_indices = slice_indides[target_y_slice]
+	for idx, target_y_slice in enumerate(res['target_y_slices']):
+
+		measured_indices = slice_indices[round(float(target_y_slice), 2)]
 
 		wake_data_points = list(filter(lambda x: x[0] >= (measured_indices[0] + 1) and x[0] <= measured_indices[1], measured_wake))
 
 		measured_x = np.asarray([p[1]/R for p in wake_data_points])
 		measured_z = np.asarray([p[2]/R for p in wake_data_points])
 
-		
-		print(f"measured_x: {measured_x}")
-		print(f"measured_z: {measured_z}")
 		wake_x = wake_element_trajectory[idx, 0, 0:wake_element_index[idx]]
 		wake_z = wake_element_trajectory[idx, 1, 0:wake_element_index[idx]]
 
-		i_cos_aoa = math.cos(5.3*(math.pi/180.0))
-		i_sin_aoa = math.sin(5.3*(math.pi/180.0))
+		i_cos_aoa = math.cos(WAKE_TILT_DEG*(math.pi/180.0))
+		i_sin_aoa = math.sin(WAKE_TILT_DEG*(math.pi/180.0))
 
 		x_tppc = (wake_x*i_cos_aoa - wake_z*i_sin_aoa)
 		z_tppc = -(-wake_x*i_sin_aoa - wake_z*i_cos_aoa)
@@ -1898,105 +1240,44 @@ def plot_wake_trajectory(plot_name: str, presentation: bool, wake_results):
 
 			measured_z = measured_z - delta
 
-		plt.figure(num=1)
+		plt.figure()
 		plt.plot(measured_x, measured_z, 'r*', x_tppc, z_tppc, 'b-', linewidth=0.5)
-		plt.title(f'{TITLE_DICT[plot_name.upper()]}: Y slice: {target_y_slice:.2f}')
+		plt.title(f'{TITLE_DICT[case.upper()]}: Y slice: {target_y_slice:.2f}')
 		plt.legend(['Measured', 'OpenCOPTER'], ncol=2, frameon=False, fancybox=False)
-		#plt.legend(['Measured', 'OpenCOPTER'])
-		#plt.axis('scaled')
 		plt.xlim([-1.1, 1.1])
 		plt.ylim([-0.1, 0.15])
 		plt.gca().set_aspect(3)
 		plt.xlabel("$x/R$")
 		plt.ylabel("$z/R$")
-		#plt.gca().invert_xaxis()
-		if not presentation:
-			plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name}_wake_y{target_y_slice:.2f}.pdf', dpi=500, bbox_inches="tight", pad_inches=0.01)
-			plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name}_wake_y{target_y_slice:.2f}.png', dpi=500, bbox_inches="tight", pad_inches=0.01)
-		else:
-			plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name}_wake_y{target_y_slice:.2f}.svg', dpi=500, bbox_inches="tight", pad_inches=0.01)
-		plt.cla()
-		plt.clf()
+		save(f'Hart_{case}_wake_y{target_y_slice:.2f}', presentation, pad=0.01)
 
 		core_size = wake_element_core_size[idx, 0:wake_element_index[idx]]
-		plt.figure(num=1)
+		plt.figure()
 		plt.plot(core_size, linewidth=0.5)
-		plt.title(f'{TITLE_DICT[plot_name.upper()]}: Core size, Y slice: {target_y_slice:.2f}')
-		#plt.legend(['Measured', 'OpenCOPTER'])
-		#plt.axis('scaled')
-		#plt.xlim([-1.1, 1.1])
-		#plt.ylim([-0.1, 0.15])
-		#plt.gca().invert_xaxis()
-		if not presentation:
-			plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name}_core_size_y{target_y_slice:.2f}.pdf', dpi=500, bbox_inches="tight", pad_inches=0.01)
-			plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name}_core_size_y{target_y_slice:.2f}.png', dpi=500, bbox_inches="tight", pad_inches=0.01)
-		else:
-			plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name}_core_size_y{target_y_slice:.2f}.svg', dpi=500, bbox_inches="tight", pad_inches=0.01)
-		plt.cla()
-		plt.clf()
+		plt.title(f'{TITLE_DICT[case.upper()]}: Core size, Y slice: {target_y_slice:.2f}')
+		save(f'Hart_{case}_core_size_y{target_y_slice:.2f}', presentation, pad=0.01)
 
-	wake_fil_core_size = wake_results['wake_0_core_size'][2,:]
-	#core_size = wake_element_core_size[idx, 0:wake_element_index[idx]]
-	plt.figure(num=1)
-	plt.plot(wake_fil_core_size, linewidth=0.5)
-	plt.title(f'{TITLE_DICT[plot_name.upper()]}: Core size, Y slice: {target_y_slice:.2f}')
-	#plt.legend(['Measured', 'OpenCOPTER'])
-	#plt.axis('scaled')
-	#plt.xlim([-1.1, 1.1])
-	#plt.ylim([-0.1, 0.15])
-	#plt.gca().invert_xaxis()
-	if not presentation:
-		plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name}_fil_core_size.pdf', dpi=500, bbox_inches="tight", pad_inches=0.0)
-		plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name}_fil_core_size.png', dpi=500, bbox_inches="tight", pad_inches=0.0)
-	else:
-		plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name}_fil_core_size.svg', dpi=500, bbox_inches="tight", pad_inches=0.0)
-	plt.cla()
-	plt.clf()
+	plt.figure()
+	plt.plot(res['wake_0_core_size'], linewidth=0.5)
+	plt.title(f'{TITLE_DICT[case.upper()]}: Core size of the blade {RECORDED_BLADE} tip vortex')
+	save(f'Hart_{case}_fil_core_size', presentation)
 
-def plot_blade_twist(plot_name: str, presentation: bool):
 
-	with open(f'{os.path.dirname(os.path.realpath(__file__))}/../hart_ii_params.json5') as param_file:
-		params = pyjson5.load(param_file)
+# ---------------------------------------------------------------- blade controls
 
-	flight_condition = list(filter(lambda x: x["name"] == plot_name, params['flight_conditions']))[0]
+def plot_blade_twist(case: str, presentation: bool, res):
 
-	omegas = []
-	for m in flight_condition["motion"]:
-		if ('blade_element_func' in m) and (m['blade_element_func'] == "rotation"):
-			omegas.append(m['omega'])
+	blade_twist_azimuth = res['twist_azimuth']
 
-	omega = omegas[0]
-	ten_per_rev = 10*omega*RADPS_2_HZ
+	elastic_twist_array = res['elastic_twist']
 
-	blade_results = loadmat(f'{os.path.dirname(os.path.realpath(__file__))}/{plot_name.upper()}/results.mat')
-
-	#blade_twist_array = blade_results['blade_twist_array'][2,:]
-	blade_twist_azimuth = blade_results['blade_twist_azimuth'][2,:]
-	
-
-	# computed_dt = (2.0*math.pi/omega)/blade_twist_array.shape[0]
-	# computed_sos = sig.butter(13, ten_per_rev, 'highpass', output='sos', fs=1/computed_dt)
-
-	# #print(f'blade_twist_array: {blade_twist_array}')
-	# plt.figure(num=1)
-	# plt.plot(blade_twist_azimuth, blade_twist_array, linewidth=0.5)
-	# plt.title(f'{TITLE_DICT[plot_name.upper()]}: Blade twist over time.')
-	# plt.xlim([0, 360])
-	# plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name}_blade_twist.png', dpi=500, bbox_inches="tight", pad_inches=0.0)
-	# plt.cla()
-	# plt.clf()
-	
-	elastic_twist_array = blade_results['elastic_twist_array'][2,:]
-	
-	#print(f'blade_twist_array: {blade_twist_array}')
-	plt.figure(num=1)
+	plt.figure()
 	plt.plot(blade_twist_azimuth, elastic_twist_array*(180.0/math.pi), 'b', linewidth=1.0)
-	plt.plot(ELASTIC_TWIST_AZIMUTH[plot_name], ELASTIC_TWIST_ANGLE[plot_name], 'r*', linewidth=1.0, markersize=10)
-	#plt.title(f'{TITLE_DICT[plot_name.upper()]}: Elastic twist over time.')
-	plt.xlabel('$\psi$ [$^\circ$]', fontsize=font_size0)
-	
-	if plot_name == "BL":
-		plt.ylabel('$\\theta_e$ [$^\circ$]', fontsize=font_size0)
+	plt.plot(ELASTIC_TWIST_AZIMUTH[case], ELASTIC_TWIST_ANGLE[case], 'r*', linewidth=1.0, markersize=10)
+	plt.xlabel(r'$\psi$ [$^\circ$]', fontsize=font_size0)
+
+	if case == "BL":
+		plt.ylabel(r'$\theta_e$ [$^\circ$]', fontsize=font_size0)
 		plt.legend(['Fit', 'Measured'], ncol=2, frameon=False, fancybox=False, fontsize=font_size0)
 		plt.yticks(fontsize=font_size0)
 	else:
@@ -2006,210 +1287,128 @@ def plot_blade_twist(plot_name: str, presentation: bool):
 	plt.ylim([-3, 2])
 	plt.gca().set_aspect(60)
 	plt.xticks(ticks=np.linspace(0, 360, 5), fontsize=font_size0)
-	
-	plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name}_elastic_twist.pdf', dpi=500, bbox_inches="tight", pad_inches=0.01)
-	plt.cla()
-	plt.clf()
 
-	# collective_pitch_array = blade_results['collective_pitch_array'][:]
-	
-	# #print(f'blade_twist_array: {blade_twist_array}')
-	# plt.figure(num=1)
-	# plt.plot(blade_twist_azimuth, collective_pitch_array, linewidth=0.5)
-	# plt.title(f'{TITLE_DICT[plot_name.upper()]}: Collective pitch over time.')
-	# plt.xlim([0, 360])
-	# plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name}_collective.png', dpi=500, bbox_inches="tight", pad_inches=0.0)
-	# plt.cla()
-	# plt.clf()
+	save(f'Hart_{case}_elastic_twist', presentation, pad=0.01)
 
-	# sin_pitch_array = blade_results['sin_pitch_array'][2,:]
-	# sin_pitch_array_hp = sig.sosfilt(computed_sos, sin_pitch_array)
+	blade_flapping_array = res['flapping']
 
-	# #print(f'blade_twist_array: {blade_twist_array}')
-	# plt.figure(num=1)
-	# plt.plot(blade_twist_azimuth, sin_pitch_array, linewidth=0.5)
-	# plt.title(f'{TITLE_DICT[plot_name.upper()]}: 1S over time.')
-	# plt.xlim([0, 360])
-	# plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name}_1s.png', dpi=500, bbox_inches="tight", pad_inches=0.0)
-	# plt.cla()
-	# plt.clf()
-
-	# #print(f'blade_twist_array: {blade_twist_array}')
-	# plt.figure(num=1)
-	# plt.plot(blade_twist_azimuth, sin_pitch_array_hp, linewidth=0.5)
-	# plt.title(f'{TITLE_DICT[plot_name.upper()]}: 1S over time HP.')
-	# plt.xlim([0, 360])
-	# plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name}_1s_hp.png', dpi=500, bbox_inches="tight", pad_inches=0.0)
-	# plt.cla()
-	# plt.clf()
-
-	# cos_pitch_array = blade_results['cos_pitch_array'][2,:]
-	# cos_pitch_array_hp = sig.sosfilt(computed_sos, cos_pitch_array)
-
-	# #print(f'blade_twist_array: {blade_twist_array}')
-	# plt.figure(num=1)
-	# plt.plot(blade_twist_azimuth, cos_pitch_array, linewidth=0.5)
-	# plt.title(f'{TITLE_DICT[plot_name.upper()]}: 1C over time.')
-	# plt.xlim([0, 360])
-	# plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name}_1c.png', dpi=500, bbox_inches="tight", pad_inches=0.0)
-	# plt.cla()
-	# plt.clf()
-
-	# plt.figure(num=1)
-	# plt.plot(blade_twist_azimuth, cos_pitch_array_hp, linewidth=0.5)
-	# plt.title(f'{TITLE_DICT[plot_name.upper()]}: 1C over time HP.')
-	# plt.xlim([0, 360])
-	# plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name}_1c_hp.png', dpi=500, bbox_inches="tight", pad_inches=0.0)
-	# plt.cla()
-	# plt.clf()
-
-	# hhc_pitch_array = blade_results['hhc_pitch_array'][2,:]
-	
-	# #print(f'blade_twist_array: {blade_twist_array}')
-	# plt.figure(num=1)
-	# plt.plot(blade_twist_azimuth, hhc_pitch_array, linewidth=0.5)
-	# plt.title(f'{TITLE_DICT[plot_name.upper()]}: HHC over time.')
-	# plt.xlim([0, 360])
-	# plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name}_hhc.png', dpi=500, bbox_inches="tight", pad_inches=0.0)
-	# plt.cla()
-	# plt.clf()
-
-	blade_flapping_array = blade_results['blade_flapping_array'][2,:]
-	
-	#print(fblade_twist_array: {blade_twist_array}')
-	plt.figure(num=1)
+	plt.figure()
 	plt.plot(blade_twist_azimuth, blade_flapping_array*(180.0/math.pi), 'b', linewidth=1.0)
-	plt.plot(FLAPPING_AZIMUTH[plot_name], FLAPPING_ANGLE[plot_name]*(180.0/math.pi), 'r*', linewidth=1.0, markersize=10)
-	#plt.title(f'{TITLE_DICT[plot_name.upper()]}: Flapping over time.')
-	#if plot_name == "BL":
-	#	plt.legend(['Fit', 'Measured'], ncol=2, frameon=False, fancybox=False)
-	if plot_name == "BL":
-		plt.ylabel('$\\beta$ [$^\circ$]', fontsize=font_size0)
+	plt.plot(FLAPPING_AZIMUTH[case], FLAPPING_ANGLE[case]*(180.0/math.pi), 'r*', linewidth=1.0, markersize=10)
+	if case == "BL":
+		plt.ylabel(r'$\beta$ [$^\circ$]', fontsize=font_size0)
 		plt.legend(['Fit', 'Measured'], ncol=2, frameon=False, fancybox=False, fontsize=font_size0)
 		plt.yticks(fontsize=font_size0)
 	else:
 		plt.yticks(ticks = [], fontsize=font_size0)
 	plt.xlim([0, 360])
 	plt.ylim([-1.6, 0.8])
-	plt.xlabel('$\psi$ [$^\circ$]', fontsize=font_size0)
-	#plt.ylabel('$\\beta$ [$^\circ$]', fontsize=font_size0)
+	plt.xlabel(r'$\psi$ [$^\circ$]', fontsize=font_size0)
 	plt.xticks(ticks=np.linspace(0, 360, 5), fontsize=font_size0)
-	#plt.yticks(fontsize=font_size0)
 	plt.gca().set_aspect(120)
-	plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name}_flap.pdf', dpi=500, bbox_inches="tight", pad_inches=0.01)
-	plt.cla()
-	plt.clf()
+	save(f'Hart_{case}_flap', presentation, pad=0.01)
 
-	# blade_flapping_der_array = blade_results['blade_flapping_der_array'][2,:]
-	
-	# #print(f'blade_twist_array: {blade_twist_array}')
-	# plt.figure(num=1)
-	# plt.plot(blade_twist_azimuth, blade_flapping_der_array, linewidth=0.5)
-	# plt.title(f'{TITLE_DICT[plot_name.upper()]}: Flapping derivative over time.')
-	# plt.xlim([0, 360])
-	# plt.savefig(f'{os.path.dirname(os.path.realpath(__file__))}/Hart_{plot_name}_flap_dot.png', dpi=500, bbox_inches="tight", pad_inches=0.0)
-	# plt.cla()
-	# plt.clf()
+
+# ---------------------------------------------------------------- driver
+
+def parse_groups(text):
+	groups = [g.strip() for g in text.split(",") if g.strip()]
+	unknown = [g for g in groups if g not in GROUPS]
+	if unknown:
+		raise argparse.ArgumentTypeError(f"unknown plot group {', '.join(unknown)}; choose from {', '.join(GROUPS)}")
+	return groups
+
+
+def main():
+	global OUT_DIR, DATA_DIR, IMAGES_DIR
+
+	parser = argparse.ArgumentParser("plot_hart", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+	parser.add_argument("run_dir", help="directory searched for <case>/results.mat and <case>/acoustics/full_system")
+	parser.add_argument("--cases", nargs="+", default=list(hart_data.CASES), choices=list(hart_data.CASES))
+	parser.add_argument("--out", default=".", help="directory for the figures (default: the current directory)")
+	parser.add_argument("--data", help="directory of the HART-II measurements (default: $HART2_DATA, else data/ next to this script)")
+	parser.add_argument("--images", help="directory of the other groups' published results, for the overlay figures")
+	parser.add_argument("-p", action="store_true", help="plot for presentation", default=False, required=False)
+	parser.add_argument("--plots", type=parse_groups, default=list(GROUPS),
+		help=f"comma-separated plot groups, from {','.join(GROUPS)} (default: all whose inputs exist)")
+	args = parser.parse_args()
+
+	OUT_DIR = args.out
+	DATA_DIR = args.data
+	IMAGES_DIR = args.images
+	os.makedirs(OUT_DIR, exist_ok=True)
+
+	if not args.p:
+		if TIMES:
+			matplotlib.rcParams['font.family'] = 'serif'
+			matplotlib.rcParams['font.serif'] = TIMES
+			matplotlib.rcParams['mathtext.fontset'] = 'stix'
+	elif ARIAL:
+		matplotlib.rcParams['font.family'] = 'sans-serif'
+		matplotlib.rcParams['font.sans-serif'] = ARIAL
+
+	if args.images and not os.path.isdir(args.images):
+		print(f"--images {args.images} is not a directory")
+	elif "contours" in args.plots and not args.images:
+		print("no --images DIR: skipping the overlays of other groups' results (Hart_<case>_all, Hart_BL_cfd, Hart_BL_charm)")
+
+	for case in args.cases:
+		print(f"\n== {case} ==")
+		results_path = find_results(args.run_dir, case)
+		full_system = find_full_system(args.run_dir, case)
+		res = load_results(results_path) if results_path else None
+		if res is None:
+			print(f"{case}: no results.mat under {args.run_dir}; skipping the airloads, wake and controls groups")
+		if full_system is None:
+			print(f"{case}: no acoustics/full_system under {args.run_dir}; skipping the contours and spectra groups")
+		else:
+			print(f"{case}: acoustics in {full_system}")
+
+		if "contours" in args.plots and full_system:
+			if data_file(f"{case.lower()}-contour-meas.tec") is None:
+				print(f"{case}: skipping contours: {case.lower()}-contour-meas.tec is not in {hart_data.data_dir(args.data)} (see hart_data.py)")
+			else:
+				plot_acoustic_contours(case, full_system, args.p)
+				if args.images and os.path.isdir(args.images):
+					plot_acoustic_contours_all(case, full_system, args.p)
+					if case == "BL":
+						plot_acoustic_contours_cfd(case, full_system, args.p)
+						plot_acoustic_contours_charm(case, full_system, args.p)
+
+		if "airloads" in args.plots and res:
+			if "loading" not in res:
+				print(f"{case}: skipping airloads: results.mat has no span_element_loading (run with spanwise_time_series: [0.87])")
+			elif data_file(f"CnM2_{case}_ca.tec") is None:
+				print(f"{case}: skipping airloads: CnM2_{case}_ca.tec is not in {hart_data.data_dir(args.data)} (see hart_data.py)")
+			else:
+				plot_blade_normal_pressures(case, args.p, res)
+
+		if "wake" in args.plots and res:
+			missing = [name for name in (f"dnw_adv_{case.lower()}53.tec", f"dnw_ret_{case.lower()}53.tec") if data_file(name) is None]
+			if "wake_element_trajectory" not in res:
+				print(f"{case}: skipping wake: results.mat has no wake_element_trajectory (run with element_trajectories)")
+			elif missing:
+				print(f"{case}: skipping wake: {', '.join(missing)} not in {hart_data.data_dir(args.data)} (see hart_data.py)")
+			else:
+				plot_wake_trajectory(case, args.p, res)
+
+		if "controls" in args.plots and res:
+			if "elastic_twist" not in res:
+				print(f"{case}: skipping controls: results.mat has no blade twist histories")
+			else:
+				plot_blade_twist(case, args.p, res)
+
+		if "spectra" in args.plots:
+			omega = abs(res["omega"]) if res else HART_OMEGA
+			for side in ("adv", "ret"):
+				name = MIC_FILES[case][side][0]
+				if full_system is None:
+					pass
+				elif data_file(name) is None:
+					print(f"{case}: skipping the {side} spectrum: microphone file {name} is not in {hart_data.data_dir(args.data)} (see hart_data.py)")
+				else:
+					plot_spectrum(case, full_system, side, args.p, omega)
 
 
 if __name__ == "__main__":
-
-	parser = argparse.ArgumentParser("plot_hart", description="HART II Data plotting")
-
-	parser.add_argument(
-		"-p",
-		action="store_true",
-		help="Plot for presentation",
-		default=False,
-		required=False
-	)
-
-	args = parser.parse_args()
-
-	blade_results_bl = loadmat(f'{os.path.dirname(os.path.realpath(__file__))}/BL/results.mat')
-	blade_results_mn = loadmat(f'{os.path.dirname(os.path.realpath(__file__))}/MN/results.mat')
-	blade_results_mv = loadmat(f'{os.path.dirname(os.path.realpath(__file__))}/MV/results.mat')
-
-	if not args.p:
-		matplotlib.rcParams['font.family'] = 'serif'
-		matplotlib.rcParams['font.serif'] = prop_times.get_name()
-		matplotlib.rcParams['mathtext.fontset'] = 'stix'
-	else:
-		matplotlib.rcParams['font.family'] = 'sans-serif'
-		matplotlib.rcParams['font.sans-serif'] = prop_arial.get_name()
-
-
-	bl_adv_mic_x = 0.054*2
-	bl_adv_mic_y = -0.905*2
-
-	# TITLE = "BL, (x,y,z)/R = (1.000, -0.672, -1.1095) wrt. hub center"
-	bl_ret_mic_x = 1.0*2
-	bl_ret_mic_y = 0.672*2
-
-	mn_adv_mic_x = 0.5
-	mn_adv_mic_y = 1.36
-
-	mn_ret_mic_x = -2.0
-	mn_ret_mic_y = -0.46
-
-
-	mv_adv_mic_x = 0.0
-	mv_adv_mic_y = 1.81
-
-	mv_ret_mic_x = -2.5
-	mv_ret_mic_y = -0.894
-
-	plot_spectrum('BL', bl_adv_mic_x, bl_adv_mic_y, "adv", 0.0135, args.p)
-	plot_spectrum('BL', bl_ret_mic_x, bl_ret_mic_y, "ret", 0.0135, args.p)
-
-	plot_spectrum('MN', mn_adv_mic_x, mn_adv_mic_y, "adv", 0.0137, args.p)
-	plot_spectrum('MN', mn_ret_mic_x, mn_ret_mic_y, "ret", 0.0071, args.p)
-
-	plot_spectrum('MV', mv_adv_mic_x, mv_adv_mic_y, "adv", 0.0137, args.p)
-	plot_spectrum('MV', mv_ret_mic_x, mv_ret_mic_y, "ret", 0.013, args.p)
-
-	#plot_spectrum('BL')
-
-	# plot_acoustic_contours_all("BL", args.p)
-	# plot_acoustic_contours_all("MN", args.p)
-	# plot_acoustic_contours_all("MV", args.p)
-
-	#plot_acoustic_contours("BL", args.p)
-	# plot_acoustic_contours_cfd("BL", args.p)
-	# plot_acoustic_contours_charm("BL", args.p)
-	# #plot_blade_twist('BL', args.p)
-	# #plot_blade_twist('MN', args.p)
-	# #plot_blade_twist('MV', args.p)
-
-	plot_blade_normal_pressures('BL', args.p, blade_results_bl)
-	plot_wake_trajectory('BL', args.p, blade_results_bl)
-	plot_acoustic_contours("BL", args.p)
-
-	plot_blade_normal_pressures('MN', args.p, blade_results_mn)
-	plot_wake_trajectory('MN', args.p, blade_results_mn)
-	plot_acoustic_contours("MN", args.p)
-
-	plot_blade_normal_pressures('MV', args.p, blade_results_mv)
-	plot_wake_trajectory('MV', args.p, blade_results_mv)
-	plot_acoustic_contours("MV", args.p)
-
-	# theta_bl = blade_results_bl['collective_pitch_array'].mean()*(180.0/math.pi)
-	# theta_1s_bl = blade_results_bl['sin_pitch_array'].mean()*(180.0/math.pi)
-	# theta_1c_bl = blade_results_bl['cos_pitch_array'].mean()*(180.0/math.pi)
-
-	# theta_mn = blade_results_mn['collective_pitch_array'].mean()*(180.0/math.pi)
-	# theta_1s_mn = blade_results_mn['sin_pitch_array'].mean()*(180.0/math.pi)
-	# theta_1c_mn = blade_results_mn['cos_pitch_array'].mean()*(180.0/math.pi)
-
-	# theta_mv = blade_results_mv['collective_pitch_array'].mean()*(180.0/math.pi)
-	# theta_1s_mv = blade_results_mv['sin_pitch_array'].mean()*(180.0/math.pi)
-	# theta_1c_mv = blade_results_mv['cos_pitch_array'].mean()*(180.0/math.pi)
-
-	# print("Baseline:")
-	# print(f'theta: {theta_bl:.2f}\t theta_1c: {theta_1c_bl:.2f}\t theta_1s {theta_1s_bl:.2f}')
-
-	# print("Minimum Noise:")
-	# print(f'theta: {theta_mn:.2f}\t theta_1c: {theta_1c_mn:.2f}\t theta_1s {theta_1s_mn:.2f}')
-
-	# print("Minimum Vibration:")
-	# print(f'theta: {theta_mv:.2f}\t theta_1c: {theta_1c_mv:.2f}\t theta_1s {theta_1s_mv:.2f}')
+	main()
