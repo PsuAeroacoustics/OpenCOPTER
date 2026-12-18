@@ -618,7 +618,7 @@ The measured controls are from Smith et al., CEAS Aeronautical Journal 4 (2013),
 
 ### HART-II Airloads and Noise
 
-`oc_fly/example/hart_ii` holds the HART-II measurements: M<sup>2</sup>c<sub>n</sub> at 87% radius (`CnM2_<case>_ca.tec`) and the BVI noise on the microphone traverse (`<case>-contour-meas.tec`) for the BL, MN and MV cases. Two scripts compare oc_fly runs against them, each taking any number of `LABEL=RUN_DIR` pairs:
+Two scripts in `oc_fly/example/hart_ii` compare oc_fly runs with DLR's HART-II measurements: M<sup>2</sup>c<sub>n</sub> at 87% radius (`CnM2_<case>_ca.tec`) and the BVI noise on the microphone traverse (`<case>-contour-meas.tec`) for the BL, MN and MV cases. DLR's data may not be redistributed, so they are not in the repository: request them from DLR, install them with `hart_data.py install PATH_TO_DLR_DATA` (see `oc_fly/example/hart_ii/data/README.md`), and the scripts read them from that directory, `$HART2_DATA` or `--data DIR`. Each script takes any number of `LABEL=RUN_DIR` pairs:
 
 ```
 	python3 oc_fly/example/hart_ii/compare_airloads.py baseline=runs/baseline smoothed=runs/smoothed --out cmp

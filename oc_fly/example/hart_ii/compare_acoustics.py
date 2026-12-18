@@ -2,7 +2,10 @@
 """Compare predicted HART-II BVI noise (BVISPL, 6-40 BPF) with the DNW microphone traverse.
 
 Usage:
-	compare_acoustics.py LABEL=RUN_DIR [LABEL=RUN_DIR ...] [--cases BL MN MV] [--out DIR]
+	compare_acoustics.py LABEL=RUN_DIR [LABEL=RUN_DIR ...] [--cases BL MN MV] [--out DIR] [--data DIR]
+
+The measurements are DLR's <case>-contour-meas.tec files, which are not in the
+repository: see hart_data.py for installing them.
 
 Each RUN_DIR is searched recursively for <case>/acoustics/full_system, a
 PSU-WOPWOP case run on the deck oc_fly writes (run wopwop3 on the run's
@@ -31,6 +34,8 @@ import sys
 
 import numpy as np
 
+import hart_data
+
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -43,9 +48,9 @@ ROTOR_RADIUS = 2.0
 TOTAL_NOISE = 2
 
 
-def read_measured(case):
+def read_measured(case, data=None):
 	"""Measured BVISPL keyed by (x, y) rounded to the cm: x downstream, y advancing side."""
-	path = os.path.join(HERE, f"{case.lower()}-contour-meas.tec")
+	path = hart_data.data_path(f"{case.lower()}-contour-meas.tec", data)
 	data = np.loadtxt(path, skiprows=3)
 	return {(round(row[1], 2), round(row[0], 2)): row[3] for row in data}
 
@@ -89,8 +94,8 @@ def peak(x, y, levels, side):
 	return levels[iy, ix], x[ix], y[iy]
 
 
-def compare(case, runs):
-	measured = read_measured(case)
+def compare(case, runs, data=None):
+	measured = read_measured(case, data)
 	rows, maps = [], {}
 	for label, run_dir in runs:
 		full_system = find_full_system(run_dir, case)
@@ -147,6 +152,7 @@ def main():
 	parser.add_argument("runs", nargs="+", help="LABEL=RUN_DIR")
 	parser.add_argument("--cases", nargs="+", default=["BL", "MN", "MV"])
 	parser.add_argument("--out", default=".")
+	parser.add_argument("--data", help="directory of the HART-II measurements (default: $HART2_DATA, else data/ next to this script)")
 	args = parser.parse_args()
 
 	runs = []
@@ -159,7 +165,7 @@ def main():
 
 	all_rows = []
 	for case in args.cases:
-		rows, maps = compare(case, runs)
+		rows, maps = compare(case, runs, args.data)
 		if maps:
 			print(f"wrote {plot(case, maps, args.out)}")
 		all_rows.extend(rows)

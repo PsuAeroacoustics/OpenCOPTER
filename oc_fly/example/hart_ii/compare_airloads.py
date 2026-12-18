@@ -2,12 +2,13 @@
 """Compare predicted HART-II blade airloads, M^2 c_n at 87% radius, with the measurements.
 
 Usage:
-	compare_airloads.py LABEL=RUN_DIR [LABEL=RUN_DIR ...] [--cases BL MN MV] [--out DIR]
+	compare_airloads.py LABEL=RUN_DIR [LABEL=RUN_DIR ...] [--cases BL MN MV] [--out DIR] [--data DIR]
 
 Each RUN_DIR is searched recursively for <case>/results.mat, as oc_fly writes
 it when the parameter file asks for results: {spanwise_time_series: [0.87]}.
-The measured data are the CnM2_<case>_ca.tec files next to this script
-(2048 samples over one revolution, starting at psi = 0).
+The measured data are DLR's CnM2_<case>_ca.tec files (2048 samples over one
+revolution, starting at psi = 0), which are not in the repository: see
+hart_data.py for installing them, and --data for where they are read from.
 
 The signals are split into harmonic bands with an FFT on each signal's own
 uniform azimuth grid. That filter has no phase lag, unlike a causal
@@ -46,6 +47,8 @@ import sys
 import numpy as np
 import scipy.io as sio
 
+import hart_data
+
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -61,8 +64,8 @@ GRID = 2048
 TITLES = {"BL": "Baseline", "MN": "Minimum noise", "MV": "Minimum vibration"}
 
 
-def read_measured(case):
-	path = os.path.join(HERE, f"CnM2_{case}_ca.tec")
+def read_measured(case, data=None):
+	path = hart_data.data_path(f"CnM2_{case}_ca.tec", data)
 	values = np.loadtxt(path, skiprows=3)
 	psi = np.arange(values.size)*360.0/values.size
 	return psi, values
@@ -115,8 +118,8 @@ def lag_degrees(measured, predicted, mask):
 	return best_shift*step, best_corr
 
 
-def compare(case, runs):
-	psi, measured = read_measured(case)
+def compare(case, runs, data=None):
+	psi, measured = read_measured(case, data)
 	grid, measured = resample(psi, measured)
 	bands_measured = {"low": band(measured, LOW_BAND), "high": band(measured, HIGH_BAND)}
 
@@ -189,6 +192,7 @@ def main():
 	parser.add_argument("runs", nargs="+", help="LABEL=RUN_DIR")
 	parser.add_argument("--cases", nargs="+", default=["BL", "MN", "MV"])
 	parser.add_argument("--out", default=".")
+	parser.add_argument("--data", help="directory of the HART-II measurements (default: $HART2_DATA, else data/ next to this script)")
 	args = parser.parse_args()
 
 	runs = []
@@ -201,7 +205,7 @@ def main():
 
 	all_rows = []
 	for case in args.cases:
-		grid, measured, bands_measured, predictions, rows = compare(case, runs)
+		grid, measured, bands_measured, predictions, rows = compare(case, runs, args.data)
 		if predictions:
 			print(f"wrote {plot(case, grid, measured, bands_measured, predictions, args.out)}")
 		all_rows.extend(rows)
