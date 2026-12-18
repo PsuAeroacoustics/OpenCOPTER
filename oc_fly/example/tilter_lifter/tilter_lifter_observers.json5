@@ -1,0 +1,36 @@
+{
+	observer: {
+		// Rotor 0 is the rotor to be relative to
+		// FFT settings
+		cutoff_units: "frequency",
+		high_pass_cutoff: 10,
+		low_pass_cutoff: 10000,
+		// Planar observer points	
+		// type: "plane",
+		// radii_relative: true,
+		// reference_rotor: 0,
+		// nb: [23, 17, 1],
+		// min: [-2, -1.345, -1.1075],
+		// max: [2, 1.345, -1.1075],
+        
+        // Spherical observer points
+        // type: "sphere",
+        // radii_relative: false,
+        // radius: 30.48,
+        // nb_theta: 7,
+		// nb_psi: 7,
+		// theta_min: 0,
+		// theta_max: 180,
+		// psi_min: -90, 
+		// psi_max: 90,
+		// reference_rotor: 0,
+
+        // Observer points from external file
+		type: "external_file",
+		fileName: "spherical_observers.inp",
+        radii_relative: false,
+		reference_rotor: 0,
+        radius: 30.48,
+
+	}
+}

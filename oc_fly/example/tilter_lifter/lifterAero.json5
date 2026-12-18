@@ -1,0 +1,266 @@
+{
+    // All positions are dimensional unless otherwise noted
+    "components": [
+        {
+            "type": "connection",
+            // Hinge used for blade pitch trim
+            "name": "lifter_pitch_hinge",
+            "origin": [
+                0.1,
+                0,
+                0
+            ],
+            "axis": [
+                -1,
+                0,
+                0
+            ],
+            "children": [
+                {
+                    "ref": "lifter_blade"
+                }
+            ]
+        }
+    ],
+    // Multiple rotors can be defined in this array
+    "rotors": [
+        {
+            "type": "rotor",
+            // Name is used as a reference in files that include this file
+            "name": "lifter",
+            "radius": 1.0,
+            "origin": [
+                0,
+                0,
+                0
+            ],
+            "axis": [
+                0,
+                0,
+                1
+            ],
+            "axis_angle_function": "constant",
+            "children": [
+                {
+                    "type": "connection",
+                    "name": "blade attach 0",
+                    "axis": [
+                        0,
+                        0,
+                        1
+                    ],
+                    "axis_angle": 0,
+                    "children": [
+                        {
+                            "ref": "lifter_pitch_hinge"
+                        }
+                    ]
+                },
+                {
+                    "type": "connection",
+                    "name": "blade attach 1",
+                    "axis": [
+                        0,
+                        0,
+                        1
+                    ],
+                    "axis_angle": 90,
+                    "children": [
+                        {
+                            "ref": "lifter_pitch_hinge"
+                        }
+                    ]
+                },
+                {
+                    "type": "connection",
+                    "name": "blade attach 2",
+                    "axis": [
+                        0,
+                        0,
+                        1
+                    ],
+                    "axis_angle": 180,
+                    "children": [
+                        {
+                            "ref": "lifter_pitch_hinge"
+                        }
+                    ]
+                },
+                {
+                    "type": "connection",
+                    "name": "blade attach 3",
+                    "axis": [
+                        0,
+                        0,
+                        1
+                    ],
+                    "axis_angle": 270,
+                    "children": [
+                        {
+                            "ref": "lifter_pitch_hinge"
+                        }
+                    ]
+                }
+            ]
+        }
+    ],
+    "blades": [
+        {
+            "type": "blade",
+            "name": "lifter_blade",
+            "origin": [
+                0,
+                0,
+                0
+            ],
+            // Root cut-out, rotor radius non-dimensionalized
+            "r_c": 0.20,
+            // chord distribution, rotor radius non-dimensionalized
+            "c": [
+                0.17,
+                0.17,
+                0.16,
+                0.15,
+                0.14,
+                0.13,
+                0.12,
+                0.11,
+                0.10,
+                0.10,
+                0.10
+            ],
+            // Twist distribution in degrees
+            "twist": [
+                   18.0,
+                   16.0,
+                   15.0,
+                   12.0,
+                   10.0,
+                    9.0,
+                    7.0,
+                    6.0,
+                    5.0,
+                    4.0,
+                    2.0
+            ],
+            "airfoils": [
+                {
+                    "type": "C81",
+                    // Extent is nondimensional
+                    "extent": [
+                        0.20,
+                        0.25
+                    ],
+                    "filename": "../polars/NACA23012.C81",
+                    "thickness": 0.13
+                },
+                {
+                    "type": "C81",
+                    "extent": [
+                        0.25,
+                        0.30
+                    ],
+                    "filename": "../polars/NACA23012.C81",
+                    "thickness": 0.13
+                },
+                {
+                    "type": "C81",
+                    "extent": [
+                        0.30,
+                        0.35
+                    ],
+                    "filename": "../polars/NACA23012.C81",
+                    "thickness": 0.12
+                },
+                {
+                    "type": "C81",
+                    "extent": [
+                        0.35,
+                        0.40
+                    ],
+                    "filename": "../polars/NACA23012.C81",
+                    "thickness": 0.11
+                },
+                {
+                    "type": "C81",
+                    "extent": [
+                        0.40,
+                        0.50
+                    ],
+                    "filename": "../polars/NACA23012.C81",
+                    "thickness": 0.11
+                },
+                {
+                    "type": "C81",
+                    "extent": [
+                        0.50,
+                        0.60
+                    ],
+                    "filename": "../polars/NACA23012.C81",
+                    "thickness": 0.11
+                },
+                {
+                    "type": "C81",
+                    "extent": [
+                        0.60,
+                        0.70
+                    ],
+                    "filename": "../polars/NACA23012.C81",
+                    "thickness": 0.10
+                },
+                {
+                    "type": "C81",
+                    "extent": [
+                        0.70,
+                        0.75
+                    ],
+                    "filename": "../polars/NACA23012.C81",
+                    "thickness": 0.10
+                },
+                {
+                    "type": "C81",
+                    "extent": [
+                        0.75,
+                        0.80
+                    ],
+                    "filename": "../polars/NACA23012.C81",
+                    "thickness": 0.10
+                },
+                {
+                    "type": "C81",
+                    "extent": [
+                        0.80,
+                        0.90,
+                    ],
+                    "filename": "../polars/NACA23012.C81",
+                    "thickness": 0.10
+                },
+                {
+                    "type": "C81",
+                    "extent": [
+                        0.90,
+                        1.00
+                    ],
+                    "filename": "../polars/NACA23012.C81",
+                    "thickness": 0.10
+                }
+            ],
+            // This defines the quarter chord line.
+            // It is an offset from the blades y axis (which points down the span)
+            // rotor radius non-dimensionalized
+            "x": [
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0
+            ]
+        }
+    ]
+}

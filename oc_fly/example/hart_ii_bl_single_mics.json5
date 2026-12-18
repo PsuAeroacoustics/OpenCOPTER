@@ -1,14 +1,20 @@
 {
+	// Two microphones on the HART-II traverse for BL time histories, in rotor
+	// radii in the oc_fly (tunnel) frame: x downstream, y toward the advancing
+	// side, z up. The first is on the advancing side, the second on the
+	// retreating side.
 	observer: {
 		cutoff_units: "bpf",
 		high_pass_cutoff: 0,
-		type: "plane",
+		type: "points",
+		// Level in the tunnel, like the traverse in hart_ii_observers.json5
+		frame: "wind",
 		radii_relative: true,
 		// Rotor 0 is the rotor to be relative to
 		reference_rotor: 0,
-		nb: [2, 1, 1],
-        x: [1.0, -0.054],
-        y: [-0.672, 0.905],
-        z: [-1.1095, -1.101]
+		layout: [2, 1, 1],
+		x: [-0.054, 1.0],
+		y: [0.905, -0.672],
+		z: [-1.1095, -1.101]
 	}
 }
