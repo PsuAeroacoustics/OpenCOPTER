@@ -145,6 +145,10 @@ extern(C++) struct RotorWakeT(ArrayContainer AC) {
 	 +/
 	double[][][] release_history;
 
+	/// Per blade, the smoothing half-width, in points, that release_history
+	/// was kept for; the history starts again when it changes.
+	size_t[] release_history_points;
+
 	size_t current_shed_idx;
 	alias tip_vortices this;
 
@@ -161,6 +165,7 @@ extern(C++) struct RotorWakeT(ArrayContainer AC) {
 
 		last_gammas = new Chunk[][num_blades];
 		release_history = new double[][][num_blades];
+		release_history_points = new size_t[num_blades];
 
 		foreach(ref gamma_array; last_gammas) {
 			gamma_array = new Chunk[radial_elements/chunk_size];
@@ -1622,14 +1627,29 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 			// With release smoothing keep the release radii the circulation
 			// gives, newest first, so that each point can later be moved to
 			// their centred average (after the convection below).
-			immutable size_t smoothing_points = centroid_release && blade_geo.near_wake.release_smoothing > 0
-				? cast(size_t)(blade_geo.near_wake.release_smoothing/abs(omega*dt) + 0.5) : 0;
+			// Both angles become whole steps of the rotation, at most the
+			// filament's length; a rotor that does not turn has neither.
+			immutable double step_angle = abs(omega*dt);
+			immutable bool turning = step_angle > 0 && std.math.isFinite(step_angle);
+			immutable double filament_points = current_tip_filament.chunks.length*chunk_size;
+			immutable double release_smoothing = blade_geo.near_wake.release_smoothing;
+			immutable double coherence_angle = blade_geo.near_wake.coherence_angle;
+			immutable size_t smoothing_points = turning && centroid_release && release_smoothing > 0
+				? cast(size_t)std.math.fmin(release_smoothing/step_angle + 0.5, filament_points) : 0;
 			// Half-length, in points, of the convection-velocity average below.
-			immutable size_t coherence_points = blade_geo.near_wake.coherence_angle > 0
-				? cast(size_t)(blade_geo.near_wake.coherence_angle/abs(omega*dt) + 0.5) : 0;
+			immutable size_t coherence_points = turning && coherence_angle > 0
+				? cast(size_t)std.math.fmin(coherence_angle/step_angle + 0.5, filament_points) : 0;
 			immutable bool coherent = coherence_points > 0;
+			// The history holds the radii of the steps just before this one at
+			// this window, or nothing: it starts again whenever smoothing is
+			// switched off or its window changes.
+			auto stored = &wake_history.history[0].rotor_wakes[rotor_idx].release_history[blade_idx];
+			auto stored_points = &wake_history.history[0].rotor_wakes[rotor_idx].release_history_points[blade_idx];
+			if(*stored_points != smoothing_points) {
+				*stored = null;
+				*stored_points = smoothing_points;
+			}
 			if(smoothing_points > 0) {
-				auto stored = &wake_history.history[0].rotor_wakes[rotor_idx].release_history[blade_idx];
 				if((*stored).length != 1 + num_inboard) *stored = new double[][1 + num_inboard];
 				foreach(k; 0..1 + num_inboard) {
 					immutable double raw = k == 0 ? release.tip_r : release.inboard[k - 1].r;
@@ -1899,7 +1919,7 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 				// release points move with them.
 				const double[] radii_history = smoothing_points > 0
 					? wake_history.history[0].rotor_wakes[rotor_idx].release_history[blade_idx][trailer_idx] : null;
-				if(smoothing_points > 0 && 2*smoothing_points < (*current_chunks).length*chunk_size
+				if(smoothing_points > 0 && 2*smoothing_points + 1 < (*current_chunks).length*chunk_size
 					&& radii_history.length == 3*smoothing_points + 1) {
 					static double[] moves;
 					moves.length = smoothing_points + 1;
@@ -1920,6 +1940,27 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 						pc.z[lane] += dr*g[2];
 						pc.release_x[lane] = ex*(en + move)/en;
 						pc.release_y[lane] = ey*(en + move)/en;
+					}
+					// The segments on either side of the moved points take their
+					// new vectors, lengths (next step's l_0) and volumes, as the
+					// convection above gave the others, so the move is not taken
+					// for stretching.
+					foreach(i; smoothing_points - 1..2*smoothing_points + 1) {
+						static if(AC == ArrayContainer.none) {
+							auto seg = &(*current_chunks)[i/chunk_size];
+							auto next = &(*current_chunks)[(i + 1)/chunk_size];
+						} else {
+							auto seg = (*current_chunks)[i/chunk_size];
+							auto next = (*current_chunks)[(i + 1)/chunk_size];
+						}
+						immutable size_t lane = i%chunk_size, next_lane = (i + 1)%chunk_size;
+						seg.dx[lane] = seg.x[lane] - next.x[next_lane];
+						seg.dy[lane] = seg.y[lane] - next.y[next_lane];
+						seg.dz[lane] = seg.z[lane] - next.z[next_lane];
+						immutable double length = sqrt(seg.dx[lane]*seg.dx[lane] + seg.dy[lane]*seg.dy[lane] + seg.dz[lane]*seg.dz[lane]);
+						next.l_0[next_lane] = length;
+						seg.volume[lane] = seg.r_c[lane]*seg.r_c[lane]*length;
+						if(i > 0) seg.d_volume[lane] = (*previous_chunks)[(i - 1)/chunk_size].volume[(i - 1)%chunk_size] - seg.volume[lane];
 					}
 				}
 			}

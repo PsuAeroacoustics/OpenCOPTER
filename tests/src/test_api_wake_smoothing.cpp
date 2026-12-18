@@ -65,3 +65,30 @@ TEST(WakeSmoothing, SmoothedWakeStaysFiniteAndMoves) {
     EXPECT_NEAR(smooth[0], plain[0], 1.0e-3);
     EXPECT_GT(change, 0.0);
 }
+
+namespace {
+// Tip vortex of blade 0 after the rotor turns for some steps and then stops.
+std::vector<double> stopped_tip_vortex_z(double release_smoothing, double coherence_angle, int* last_step) {
+    SmallRotor rotor(0.0, false, 50, false, false, nullptr, -6.5*M_PI/180.0, release_smoothing, coherence_angle);
+    for (size_t i = 0; i < 30; i++) EXPECT_EQ(rotor.step(i), 0) << oc_simulation_last_error();
+    oc_rotor_input_set_angular_velocity(rotor.rotor_input, 0.0);
+    *last_step = 0;
+    for (size_t i = 30; i < 34; i++) *last_step |= rotor.step(i);
+    OC_RotorWake* rw = oc_wake_get_rotor_wake(oc_wake_history_get_wake(rotor.wake, 0), 0);
+    std::vector<double> z(64);
+    oc_vortex_filament_fill_z(oc_rotor_wake_get_tip_vortex(rw, 0), z.data(), z.size());
+    return z;
+}
+}  // namespace
+
+TEST(WakeSmoothing, StoppedRotorIsNotSmoothed) {
+    // With no rotation there is no angle to smooth over: the steps after the
+    // rotor stops treat the wake as unsmoothed ones would, and stay finite.
+    int plain_step = 0, smooth_step = 0;
+    const auto plain = stopped_tip_vortex_z(0.0, 0.0, &plain_step);
+    const auto smooth = stopped_tip_vortex_z(6.0*M_PI/180.0, 10.0*M_PI/180.0, &smooth_step);
+    EXPECT_EQ(smooth_step, plain_step);
+    if (plain_step == 0) {
+        for (size_t i = 0; i < 30; i++) ASSERT_TRUE(std::isfinite(smooth[i])) << i;
+    }
+}
