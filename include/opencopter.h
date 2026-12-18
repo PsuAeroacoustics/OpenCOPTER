@@ -257,8 +257,8 @@ void oc_blade_geometry_set_blade_length(OC_BladeGeometry* geom, double length);
 /** Set azimuth_offset on a BladeGeometry */
 void oc_blade_geometry_set_azimuth_offset(OC_BladeGeometry* geom, double offset);
 
-/** Bound-circulation models (see OC_NearWakeSettings). */
-#define OC_BOUND_CIRCULATION_LEGACY    0
+/** Bound-circulation models (see OC_NearWakeSettings). Value 0, the original
+ * legacy model, was removed and is rejected. */
 #define OC_BOUND_CIRCULATION_NEAR_WAKE 1
 
 /**
@@ -268,12 +268,11 @@ void oc_blade_geometry_set_azimuth_offset(OC_BladeGeometry* geom, double offset)
  *   circulation with trailers truncated after `angle` radians of rotation,
  *   where the blade's own vortex-wake trailers take over, and with the airfoil
  *   table inside the solve, so section lift equals the Kutta-Joukowski lift of
- *   the circulation. OC_BOUND_CIRCULATION_LEGACY keeps the original model.
+ *   the circulation.
  * angle: near-wake length in radians of rotation (default 40 deg); finite,
  *   and rounded to whole chunks of time steps.
  * num_trailers: trailed vortices per blade, the tip vortex plus
- *   num_trailers - 1 inboard trailers; 0 is the model default (1 legacy,
- *   2 near wake).
+ *   num_trailers - 1 inboard trailers; 0 is the default, 2.
  * inboard_core_radius: initial core radius of inboard trailers, in average chords.
  * tolerance, max_iterations: convergence of the near-wake solve.
  * release_smoothing: half-width (rad of rotation) of a centred average of the

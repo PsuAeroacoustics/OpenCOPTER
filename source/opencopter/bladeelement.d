@@ -701,11 +701,9 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 
 	debug writeln("rotor state frame name: ", rotor_state.inflow_model.frame.name);
 
-	// With the near_wake model the blade's own trailers act on it only beyond
-	// the near wake, which its Weissinger-L circulation represents.
-	immutable bool near_wake_model = blade.near_wake.model == BoundCirculationModel.near_wake;
-	immutable size_t own_trailer_skip = near_wake_model
-		? near_wake_skip_chunks(blade.near_wake.angle, rotor_input.angular_velocity, dt) : 0;
+	// The blade's own trailers act on it only beyond the near wake, which its
+	// Weissinger-L circulation represents.
+	immutable size_t own_trailer_skip = near_wake_skip_chunks(blade.near_wake.angle, rotor_input.angular_velocity, dt);
 
 	// Inflow is measured in the aerodynamic frame, the blade frame without
 	// feathering, because theta is measured from the hub plane. See
@@ -876,17 +874,14 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 		conditions.tip_relief_dmach = blade.airfoil.tip_relief_dmach(blade.chunks[chunk_idx].r, blade.chunks[chunk_idx].chord);
 	}
 
-	if(near_wake_model) {
-		// The Weissinger-L trailers end where the blade's own free-wake
-		// trailers start acting on it, a whole number of wake chunks behind it.
+	// The Weissinger-L trailers end where the blade's own free-wake trailers
+	// start acting on it, a whole number of wake chunks behind it.
+	{
 		immutable status = solve_near_wake_circulation(blade, blade_state, rotor, rotor_input, own_trailer_skip*chunk_size*abs(omega)*dt, section_conditions);
 		if(status != NearWakeSolveStatus.converged) {
 			auto wl = blade_state.circulation_model;
 			throw new NearWakeSolveError(status, rotor_idx, blade_idx, iteration, wl.last_worst_station, wl.last_residual, wl.last_iterations);
 		}
-	} else {
-		// The settings may have changed since the blade state was built.
-		blade_state.circulation_model.ensure(blade, BoundCirculationModel.legacy, double.infinity);
 	}
 
 	foreach(chunk_idx; 0..blade.chunks.length) {
@@ -897,36 +892,9 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 		immutable Chunk u_inf = sqrt(u_squared);
 		immutable Chunk dimensional_u_inf = u_inf[]*tip_speed;
 
+		// Circulation and effective angle from the near-wake solve above.
 		Chunk gamma;
-		if(near_wake_model) {
-			// Circulation and effective angle from the near-wake solve above.
-			gamma[] = blade_state.circulation_model.solved_gamma[chunk_idx*chunk_size..(chunk_idx + 1)*chunk_size];
-		} else {
-			// Legacy model. The Mach-independent slope converts the bound
-			// circulation, which the Weissinger-L matrix finds for a 2 pi
-			// section, back to an effective angle; the table's own slope and
-			// zero-lift angle never reach the circulation.
-			immutable Chunk C_l_alpha = blade.airfoil.lift_curve_slope(chunk_idx);
-
-			gamma = blade_state.circulation_model.compute_bound_circulation_band(blade_state, chunk_idx, rotor_input.angular_velocity, C_l_alpha, blade.airfoil.zero_lift_aoa(chunk_idx));
-
-			debug writeln("gamma_hat: ", gamma);
-
-			// Denormalize gamma
-			gamma[] *= 0.5 * blade.blade_length * dimensional_u_inf[];
-
-			debug writeln("gamma: ", gamma);
-
-			immutable Chunk alpha_0 = blade.airfoil.zero_lift_aoa(chunk_idx);
-			foreach(k; 0..chunk_size) {
-				// gamma is proportional to the section speed, so the ratio is
-				// finite as the speed goes to zero; at exactly zero speed there
-				// is no circulation and the section keeps its geometric angle.
-				blade_state.chunks[chunk_idx].aoa_eff[k] = u_inf[k] > 0.0
-					? 2.0*std.math.sgn(rotor_input.angular_velocity)*gamma[k]/(u_inf[k]*C_l_alpha[k]*blade.chunks[chunk_idx].chord[k]*std.math.abs(rotor_input.angular_velocity)*rotor.radius*rotor.radius) + alpha_0[k]
-					: blade_state.chunks[chunk_idx].aoa[k];
-			}
-		}
+		gamma[] = blade_state.circulation_model.solved_gamma[chunk_idx*chunk_size..(chunk_idx + 1)*chunk_size];
 
 		debug writeln("aoa_eff: ", blade_state.chunks[chunk_idx].aoa_eff);
 		debug writeln("aoa_0: ", blade.airfoil.zero_lift_aoa(chunk_idx)[]);

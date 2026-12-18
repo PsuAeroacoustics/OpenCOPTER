@@ -68,7 +68,7 @@ struct NeuralFoilOptions {
 
 /** @brief Bound-circulation and trailed-wake model of a blade (see OC_NearWakeSettings). */
 struct NearWakeSettings {
-    enum class Model : int { legacy = 0, near_wake = 1 };  // OC_BOUND_CIRCULATION_*
+    enum class Model : int { near_wake = 1 };  // OC_BOUND_CIRCULATION_*
     Model model = Model::near_wake;
     double angle = 40.0*3.14159265358979323846/180.0;   ///< near-wake length, rad of rotation
     size_t num_trailers = 0;          ///< tip + inboard trailers; 0 = model default

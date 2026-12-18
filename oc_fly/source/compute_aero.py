@@ -174,10 +174,10 @@ def apply_root_drag(blade, settings):
 def apply_near_wake(blade, settings):
 	"""Set a blade's bound-circulation and trailed-wake model from its "near_wake" object.
 
-	Keys, all optional: model ("near_wake", the default, or "legacy"),
+	Keys, all optional: model ("near_wake", the only one),
 	angle_deg (near-wake length in degrees of rotation, default 40),
-	num_trailers (tip vortex plus inboard trailers; 0 or absent for the model
-	default: 1 legacy, 2 near_wake), inboard_core_radius (inboard trailer core
+	num_trailers (tip vortex plus inboard trailers; 0 or absent for the
+	default, 2), inboard_core_radius (inboard trailer core
 	in average chords, default 1.5), tolerance and max_iterations,
 	release_smoothing_deg (half-width, in degrees of rotation, of a centred
 	average of the trailed vortices' release radii, default 0, off) and coherence_deg (half-length,

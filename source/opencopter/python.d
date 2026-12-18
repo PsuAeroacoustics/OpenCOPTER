@@ -1395,11 +1395,11 @@ extern(C) void PydMain() {
 		:return: The list of radial stations. The length of this list may be different than (span_elements x chord_elements)
 	});
 
-	def!(get_near_wake_model, Docstring!q{The bound-circulation model of a :class:`BladeGeometry`, "near_wake" or "legacy".});
+	def!(get_near_wake_model, Docstring!q{The bound-circulation model of a :class:`BladeGeometry`, "near_wake".});
 	def!(get_near_wake_angle, Docstring!q{The near-wake length of a :class:`BladeGeometry`, in radians of rotation.});
 	def!(get_release_smoothing, Docstring!q{The release-smoothing half-width of the trailed vortices of a :class:`BladeGeometry`, in radians of rotation.});
 	def!(get_coherence_angle, Docstring!q{The coherence half-length of the trailed vortices of a :class:`BladeGeometry`, in radians of rotation.});
-	def!(get_num_trailers, Docstring!q{Trailed vortices per blade, after applying the model default.});
+	def!(get_num_trailers, Docstring!q{Trailed vortices per blade, after applying the default.});
 
 	def!(set_twist, Docstring!q{
 		Set the spanwise twist distribution of a :class:`BladeGeometry` from a linear array.
@@ -2672,16 +2672,15 @@ extern(C) void PydMain() {
 			:param model: "near_wake" (default): Weissinger-L circulation with trailers truncated
 				after `angle` of rotation, where the own free-wake trailers of the blade take over, and
 				with the airfoil table inside the solve, so section lift equals the Kutta-Joukowski
-				lift of the circulation. "legacy": the original model, for reproducing earlier results.
+				lift of the circulation. The only model; the legacy model was removed.
 			:param angle: Near-wake length in radians of rotation, rounded to whole chunks of time steps.
 			:param num_trailers: Trailed vortices per blade: the tip vortex plus num_trailers - 1
-				inboard trailers. 0 is the model default (1 for legacy, 2 for near_wake).
+				inboard trailers. 0 is the default, 2.
 			:param inboard_core_radius: Initial core radius of the inboard trailers, in average chords.
 			:param tolerance: Convergence tolerance of the section lift coefficient.
 			:param max_iterations: Iteration limit of the near-wake solve.
 			:param release_smoothing: Half-width, in radians of rotation, of a centred average of the
-				release radii, applied to each point as it ages from one to two half-widths
-				(near_wake model only); 0 is off.
+				release radii, applied to each point as it ages from one to two half-widths; 0 is off.
 			:param coherence_angle: Half-length, in radians of rotation, over which the convection
 				velocity is averaged along each trailed filament; 0 is off.
 		}),

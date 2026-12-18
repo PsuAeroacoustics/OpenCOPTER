@@ -1053,15 +1053,14 @@ struct TrailedWakeRelease {
  +	The trailed-wake release of a blade with element radii r (increasing)
  +	and bound circulation gamma: the tip vortex carries the signed peak
  +	circulation, and num_inboard trailers return it between the root r_root
- +	and the same peak element. With centroid_release the tip vortex leaves
- +	from the centroid of the outboard circulation drop, otherwise from the
- +	tip.
+ +	and the same peak element. The tip vortex leaves from the centroid of
+ +	the outboard circulation drop.
  +/
-TrailedWakeRelease trailed_wake_release(const double[] r, const double[] gamma, double r_root, size_t num_inboard, bool centroid_release) {
+TrailedWakeRelease trailed_wake_release(const double[] r, const double[] gamma, double r_root, size_t num_inboard) {
 	assert(r.length == gamma.length && r.length > 0);
 	TrailedWakeRelease release;
 	release.peak = find_circulation_peak(gamma);
-	release.tip_r = centroid_release ? outboard_release_radius(r, gamma, release.peak.index) : 1.0;
+	release.tip_r = outboard_release_radius(r, gamma, release.peak.index);
 	if(num_inboard > 0) {
 		release.inboard = inboard_trailer_releases(r, gamma, release.peak.index, r_root, num_inboard);
 	}
@@ -1086,7 +1085,7 @@ unittest {
 					g[e] = sign*(e <= pk ? (r[e] - r_root)/(r[pk] - r_root) : 1.0 - 0.5*(r[e] - r[pk])/(1.0 - r[pk]));
 				}
 				foreach(n_in; [0UL, 1, 2, 4]) {
-					auto rel = trailed_wake_release(r, g, r_root, n_in, true);
+					auto rel = trailed_wake_release(r, g, r_root, n_in);
 					assert(rel.peak.index == pk && !rel.peak.unloaded);
 					assert(rel.peak.gamma == g[pk], "signed peak");
 					assert(rel.tip_r >= r[pk] && rel.tip_r <= 1.0);
@@ -1097,15 +1096,12 @@ unittest {
 					}
 					if(n_in > 0) assert(abs(total) < 1.0e-12, "zero net trailed circulation");
 				}
-				// Legacy releases the tip vortex at the tip, with the same peak.
-				auto legacy = trailed_wake_release(r, g, r_root, 0, false);
-				assert(legacy.tip_r == 1.0 && legacy.peak.gamma == g[pk]);
 			}
 		}
 		// No loading: no circulation anywhere, the tip vortex at the tip.
 		auto zero = new double[ne];
 		zero[] = 0;
-		auto rel0 = trailed_wake_release(r, zero, r_root, 2, true);
+		auto rel0 = trailed_wake_release(r, zero, r_root, 2);
 		assert(rel0.peak.unloaded && rel0.peak.gamma == 0 && rel0.tip_r == 1.0);
 		foreach(t; rel0.inboard) assert(t.gamma == 0 && t.r >= r_root && t.r <= 1.0);
 	}
@@ -1121,7 +1117,7 @@ unittest {
 			immutable double x = (r[e] - r_root)/(1.0 - r_root);
 			g[e] = sin(PI*x)*(1.0 + 1.5*x);
 		}
-		auto rel = trailed_wake_release(r, g, r_root, 1, true);
+		auto rel = trailed_wake_release(r, g, r_root, 1);
 		tip_r ~= rel.tip_r;
 		tip_g ~= rel.peak.gamma;
 		in_r ~= rel.inboard[0].r;
@@ -1269,9 +1265,8 @@ unittest {
 /++
  +	Global position of the blade state at radius r_query, linear between
  +	elements. Outboard of the last element the position is extrapolated
- +	along the last two, so a release near the tip (the legacy tip vortex at
- +	1 - r_0/16) stays at its radius on grids whose last element lies further
- +	inboard; on a straight blade this is the blade-frame point. Inboard of
+ +	along the last two, so a release near the tip stays at its radius on
+ +	grids whose last element lies further inboard; on a straight blade this is the blade-frame point. Inboard of
  +	the first element the first element's position is returned.
  +/
 double[3] blade_state_position_at(BS)(auto ref BS blade_state, const double[] r_elements, double r_query) {
@@ -1328,9 +1323,6 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 			// overrides the rotor's value for its blade.
 			immutable double r_0_nd = ac_input_state.rotor_inputs[rotor_idx].effective_r_0(blade_idx);
 			immutable double release_r0 = r_0_nd*ac.rotors[rotor_idx].radius;
-			// Release radius of the tip vortex (non-dimensional), as before:
-			// r_0/16 inboard of the tip.
-			immutable double release_r = 1.0 - r_0_nd/16.0;
 			
 			// tip vortex is accessed here
 			static if(AC == ArrayContainer.none) {
@@ -1465,8 +1457,7 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 				gamma_elements[e] = blade_state.chunks[e/chunk_size].gamma[e%chunk_size];
 			}
 			immutable size_t num_inboard = blade_geo.near_wake.trailers() > 1 ? blade_geo.near_wake.trailers() - 1 : 0;
-			immutable bool centroid_release = blade_geo.near_wake.model == BoundCirculationModel.near_wake;
-			auto release = trailed_wake_release(r_elements, gamma_elements, r_c, num_inboard, centroid_release);
+			auto release = trailed_wake_release(r_elements, gamma_elements, r_c, num_inboard);
 			immutable double max_gamma = release.peak.gamma;
 
 			// With release smoothing keep the release radii the circulation
@@ -1479,7 +1470,7 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 			immutable double filament_points = current_tip_filament.chunks.length*chunk_size;
 			immutable double release_smoothing = blade_geo.near_wake.release_smoothing;
 			immutable double coherence_angle = blade_geo.near_wake.coherence_angle;
-			immutable size_t smoothing_points = turning && centroid_release && release_smoothing > 0
+			immutable size_t smoothing_points = turning && release_smoothing > 0
 				? cast(size_t)std.math.fmin(release_smoothing/step_angle + 0.5, filament_points) : 0;
 			// Half-length, in points, of the convection-velocity average below.
 			immutable size_t coherence_points = turning && coherence_angle > 0
@@ -1511,15 +1502,13 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 			}
 
 			// Trail the tip vortex from the (possibly deformed) blade,
-			// interpolating the blade state's positions. With the near_wake
-			// model it leaves from the |dGamma|-weighted centroid of the
-			// outboard circulation drop, from the peak to the tip, the rule the
-			// inboard trailers follow: its first moment, and so the far-wake
-			// impulse, then matches the outboard loading; releasing the peak
-			// circulation at the tip overstates it. The legacy model releases
-			// it at 1 - r_0/16, which on an undeformed blade is the point the
-			// blade frame gave before.
-			immutable double[3] tip_pos = blade_state_position_at(blade_state, r_elements, centroid_release ? release.tip_r : release_r);
+			// interpolating the blade state's positions. It leaves from the
+			// |dGamma|-weighted centroid of the outboard circulation drop, from
+			// the peak to the tip, the rule the inboard trailers follow: its
+			// first moment, and so the far-wake impulse, then matches the
+			// outboard loading; releasing the peak circulation at the tip
+			// overstates it.
+			immutable double[3] tip_pos = blade_state_position_at(blade_state, r_elements, release.tip_r);
 			current_tip_filament.chunks[0].x[0] = tip_pos[0];
 			current_tip_filament.chunks[0].y[0] = tip_pos[1];
 			current_tip_filament.chunks[0].z[0] = tip_pos[2];
@@ -1941,8 +1930,7 @@ unittest {
 
 unittest {
 	// Positions on a straight blade are reproduced at any radius, including
-	// outboard of the last element (the legacy tip-vortex release at
-	// 1 - r_0/16 on a coarse grid) and are held at the first element inboard.
+	// outboard of the last element and are held at the first element inboard.
 	import std.math : isClose;
 	static struct PositionChunk { Chunk x, y, z; }
 	static struct PositionState { PositionChunk[] chunks; }

@@ -34,6 +34,9 @@ TEST(WakeSmoothing, DefaultsOffAndValidated) {
     bad = back;
     bad.coherence_angle = NAN;
     EXPECT_EQ(oc_blade_geometry_set_near_wake(blade, &bad), -1);
+    bad = back;
+    bad.model = 0;  // the removed legacy model
+    EXPECT_EQ(oc_blade_geometry_set_near_wake(blade, &bad), -1);
     EXPECT_EQ(oc_blade_geometry_get_near_wake(blade).coherence_angle, 0.25);
 }
 
