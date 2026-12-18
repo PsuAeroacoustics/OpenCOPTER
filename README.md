@@ -316,6 +316,26 @@ nw.num_trailers = 3;
 oc_blade_geometry_set_near_wake(blade, &nw);   /* 0 on success */
 ```
 
+### Trailed-Wake Smoothing
+
+Two optional `near_wake` settings, both off by default, take out kinks that the dynamic-inflow convection otherwise puts into the trailed wake in forward flight. The HART-II example uses them.
+
+- **`release_smoothing_deg`** (C/C++ `release_smoothing`, radians). The tip vortex leaves the blade at the centroid of the outboard circulation drop, and the inboard trailers at their own centroids. When the circulation has two outboard lobes, as in BVI, that point hops between them from one step to the next, and the filament gets a staircase in plan view. This setting moves each point, radially in the rotor plane, to a raised-cosine average of the release radii from this many degrees before its release to this many after. The average is centred, so it has no phase lag. A point's move is known once the later releases are, at an age of one half-width, and it is spread over ages from one to two half-widths, before the point reaches the next blade (90&deg; away on four blades).
+- **`coherence_deg`** (C/C++ `coherence_angle`, radians). Points of the tip vortex released near the advancing edge sit where the dynamic-inflow downwash and the upflow through the disk nearly balance, in a steep velocity gradient, so neighbouring points drift apart and the filament grows arches. This setting averages the rotor's convection velocity along each filament over this many degrees of age on either side, with raised-cosine weights, before any point moves. The window narrows at the filament's ends, so the newest point keeps its own velocity. The fuselage's velocity is added point by point, not averaged.
+
+The rms second difference along the tip vortices of HART-II, in 10<sup>&minus;3</sup>R, is:
+
+| BL, MN, MV | Under the disk | Behind it | Advancing edge | Retreating edge |
+|---|---|---|---|---|
+| Off | 5.7, 7.4, 5.4 | 10.0, 7.9, 9.1 | 34, 29, 2.1 | 3.4, 26, 18 |
+| `release_smoothing_deg` 12, `coherence_deg` 15 | 2.0, 2.3, 1.6 | 0.6, 0.7, 0.7 | 1.0, 1.3, 0.5 | 0.4, 0.7, 1.0 |
+
+Over 90% of what is left under the disk is in the newest 24&deg; of each filament, where the centred average is not yet known or not yet fully applied; older parts of the filament have 0.4&ndash;0.5. With the smoothing on, the 1&ndash;9/rev airloads are unchanged and the power changes by under 0.3%. The tip vortex's height against the PIV changes by under 2% (rms 0.053, 0.044, 0.051 R). The 10&ndash;50/rev BVI airload correlation goes from 0.52, 0.61, 0.26 to 0.64, 0.59, 0.21, and on BL the advancing-side BVI pulse moves from 12&deg; late to 1&deg;. The BVISPL mean error goes from +1.5, &minus;1.9, &minus;2.5 dB to +1.6, &minus;1.6, &minus;3.0 dB. The filament average costs about 6% more run time. The table is for BL, MN and MV with the example's settings over 40 revolutions.
+
+```json5
+near_wake: {release_smoothing_deg: 12, coherence_deg: 15},
+```
+
 Limitations of the circulation models:
 
 - **Lifting line in stall.** Past stall the table slope is negative, and the coupled lifting-line equations can have more than one solution. The Newton solve finds the one nearest the previous step's, or failing that the one nearest the sections' uncoupled loads, and failing both it decouples the separated sections (see *Failed solves*). The lifting line is not a model of separated flow, and deep-stall loads from it are approximate. At high advance ratio this is common: with inflow, the sections next to the reverse-flow boundary meet the air at near 90&deg;, past stall on either side, and at the root a strong inboard trailer can hold a few sections on the attached branch while their neighbours are separated. Over the H-34 points of `oc_fly/example/h34` (&mu; 0.46&ndash;1.05, C81 sections, trimmed to zero flapping), 28% of blade-steps decouple sections, 3.3 of 48 on average; a few decouple the whole blade. Where it was checked, the loads agree to 0.2% with a run that kept each failed solve's last iterate. HART-II never needs it, and its results are unchanged.
@@ -393,7 +413,7 @@ Each ```Blade``` object has the following fields:
 | ```tip_relief``` | Optional. Transonic tip relief for drag, used by the drag-divergence correction and by C81 drag lookups: ```true``` for the standard relief (a Mach decrement of 0.08 at the tip, over one chord), or ```{"dmach": 0.08, "chords": 1.0}``` |
 | ```yawed_flow``` | Optional, default ```"off"```. How the spanwise flow acts on the sections (see [Yawed Flow](#yawed-flow)): ```"friction"``` (or ```true```), skin friction along the whole in-plane velocity; ```"full"```, the whole section drag along it |
 | ```root_drag``` | Optional. Non-lifting root end from ```r_start``` (over R) to the first section (see [Root End Drag](#root-end-drag)): ```{"r_start": 0.08, "c_d": 0.04}```, with an optional ```chord``` over R (default the first section's) |
-| ```near_wake``` | Optional. Bound-circulation model (see [Bound Circulation and Near Wake](#bound-circulation-and-near-wake)): ```{"model": "near_wake", "angle_deg": 40, "num_trailers": 2, "inboard_core_radius": 1.5}```, every key optional, or ```{"model": "legacy"}``` |
+| ```near_wake``` | Optional. Bound-circulation model (see [Bound Circulation and Near Wake](#bound-circulation-and-near-wake)): ```{"model": "near_wake", "angle_deg": 40, "num_trailers": 2, "inboard_core_radius": 1.5, "release_smoothing_deg": 0, "coherence_deg": 0}```, every key optional, or ```{"model": "legacy"}```; see [Trailed-Wake Smoothing](#trailed-wake-smoothing) |
 
 Each ```Airfoil``` object has an ```extent``` (```[r_start, r_end]```, non-dimensional radius), a ```thickness```, a ```type``` and the fields that type needs:
 | Type | Fields |

@@ -401,7 +401,7 @@ void BladeGeometry::set_azimuth_offset(double o) { OC_CHECK(ptr_, "BladeGeometry
 double BladeGeometry::azimuth_offset() const { return ptr_ ? oc_blade_geometry_get_azimuth_offset(bgp(*this)) : 0.0; }
 void BladeGeometry::set_near_wake(const NearWakeSettings& s) {
     OC_CHECK(ptr_, "BladeGeometry::set_near_wake called on null object");
-    OC_NearWakeSettings c{static_cast<int>(s.model), s.angle, s.num_trailers, s.inboard_core_radius, s.tolerance, s.max_iterations};
+    OC_NearWakeSettings c{static_cast<int>(s.model), s.angle, s.num_trailers, s.inboard_core_radius, s.tolerance, s.max_iterations, s.release_smoothing, s.coherence_angle};
     if (oc_blade_geometry_set_near_wake(bgp(*this), &c) != 0) throw std::invalid_argument("BladeGeometry::set_near_wake: invalid settings");
 }
 void BladeGeometry::set_root_drag(double r_start, double c_d, double chord) {
@@ -417,6 +417,8 @@ NearWakeSettings BladeGeometry::near_wake() const {
     s.inboard_core_radius = c.inboard_core_radius;
     s.tolerance = c.tolerance;
     s.max_iterations = c.max_iterations;
+    s.release_smoothing = c.release_smoothing;
+    s.coherence_angle = c.coherence_angle;
     return s;
 }
 

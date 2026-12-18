@@ -77,6 +77,8 @@ struct NearWakeSettings {
     double inboard_core_radius = 1.5; ///< inboard trailer core, average chords
     double tolerance = 1.0e-8;
     size_t max_iterations = 50;
+    double release_smoothing = 0.0;         ///< half-width (rad of rotation) of the centred average of release radii; 0 = off
+    double coherence_angle = 0.0;     ///< rad of rotation the convection velocity is averaged over along a filament; 0 = off
 };
 
 /** @brief Compressibility-correction options.

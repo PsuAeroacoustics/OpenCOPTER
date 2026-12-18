@@ -703,6 +703,29 @@ extern (C++) struct NearWakeSettings {
 	double tolerance = 1.0e-8;
 	/// Iteration limit of the near_wake solve.
 	size_t max_iterations = 50;
+	/++
+	 +	Half-width, as rotor rotation in radians, of a centred average of the
+	 +	release radii of the trailed vortices over the steps before and after
+	 +	each one's release (near_wake model only), for the trailed sheet's
+	 +	roll-up over several chords. Each point leaves the blade at the radius
+	 +	the circulation gives and is moved radially to the average as it ages
+	 +	from one to two half-widths, once the later releases are known; so the
+	 +	smoothing has no phase lag, and it is done long before the point
+	 +	reaches another blade. Without it a tip vortex jumps inboard or
+	 +	outboard whenever the circulation peak moves between two lobes. 0 (the
+	 +	default) leaves each point where it was released.
+	 +/
+	double release_smoothing = 0;
+	/++
+	 +	Half-length, as rotor rotation in radians, over which the convection
+	 +	velocity of the blade's trailed vortices is averaged along each
+	 +	filament (raised-cosine weights, narrowing towards the blade so the
+	 +	newest point keeps its own velocity). It stands for the coherence of a
+	 +	rolled-up vortex: without it, points of a vortex where the induced
+	 +	velocity changes steeply, at the edge of the wake, drift apart and the
+	 +	filament kinks. 0 (the default) convects each point by its own velocity.
+	 +/
+	double coherence_angle = 0;
 
 	/// The number of trailers per blade after applying the model default.
 	size_t trailers() const {
@@ -714,7 +737,8 @@ extern (C++) struct NearWakeSettings {
 	/// non-negative angle, and positive core radius, tolerance and iteration limit.
 	bool valid() const {
 		return (model == BoundCirculationModel.legacy || model == BoundCirculationModel.near_wake)
-			&& isFinite(angle) && angle >= 0.0 && inboard_core_radius > 0.0 && tolerance > 0.0 && max_iterations > 0;
+			&& isFinite(angle) && angle >= 0.0 && inboard_core_radius > 0.0 && tolerance > 0.0 && max_iterations > 0
+			&& isFinite(release_smoothing) && release_smoothing >= 0.0 && isFinite(coherence_angle) && coherence_angle >= 0.0;
 	}
 }
 
@@ -823,6 +847,18 @@ extern (C++) struct BladeGeometryT(ArrayContainer AC) {
 		enforce(model == "near_wake" || model == "legacy", "set_near_wake: model must be \"near_wake\" or \"legacy\", not \""~model~"\"");
 		immutable settings = NearWakeSettings(model.to!BoundCirculationModel, angle, num_trailers, inboard_core_radius, tolerance, max_iterations);
 		enforce(settings.valid(), "set_near_wake: invalid settings");
+		near_wake = settings;
+	}
+
+	/++
+	 +	Set NearWakeSettings.release_smoothing and coherence_angle (radians of
+	 +	rotation), keeping the other near-wake settings; 0 turns either off.
+	 +/
+	extern(D) void set_trailed_wake_smoothing(double release_smoothing, double coherence_angle) {
+		auto settings = near_wake;
+		settings.release_smoothing = release_smoothing;
+		settings.coherence_angle = coherence_angle;
+		enforce(settings.valid(), "set_trailed_wake_smoothing: the angles must be finite and not negative");
 		near_wake = settings;
 	}
 
@@ -1378,6 +1414,17 @@ unittest {
 	BladeGeometry g;
 	assertThrown(g.set_near_wake("near_wake", double.infinity));
 	assertThrown(g.set_near_wake("near_wake", double.nan));
+	// The smoothing angles keep the other settings and must be finite, >= 0.
+	g.set_near_wake("near_wake", 0.5, 3);
+	g.set_trailed_wake_smoothing(0.05, 0.25);
+	assert(g.near_wake.release_smoothing == 0.05 && g.near_wake.coherence_angle == 0.25);
+	assert(g.near_wake.angle == 0.5 && g.near_wake.num_trailers == 3);
+	assertThrown(g.set_trailed_wake_smoothing(-0.1, 0));
+	assertThrown(g.set_trailed_wake_smoothing(0, double.nan));
+	assert(g.near_wake.release_smoothing == 0.05);
+	// set_near_wake starts from the defaults, smoothing off.
+	g.set_near_wake("near_wake");
+	assert(g.near_wake.release_smoothing == 0 && g.near_wake.coherence_angle == 0);
 	assertNotThrown(g.set_near_wake("near_wake", 0.5));
 	assert(g.near_wake.angle == 0.5);
 }

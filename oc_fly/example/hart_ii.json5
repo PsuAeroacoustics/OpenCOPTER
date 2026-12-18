@@ -118,6 +118,12 @@
 				// Transonic tip relief for the drag-divergence correction
 				// below: a Mach decrement of 0.08 at the tip, over one chord.
 				tip_relief: true,
+				// Smooth the trailed wake: release radii averaged over +-12 deg
+				// of release (centred, no lag) and the HP convection velocity
+				// over +-15 deg of each filament, so the release point hopping
+				// between circulation lobes and the unstable balance of
+				// downwash and upflow at the advancing edge leave no kinks.
+				near_wake: {release_smoothing_deg: 12, coherence_deg: 15},
 				airfoils: [
 					{
 						// NeuralFoil on the measured HART-II section, with

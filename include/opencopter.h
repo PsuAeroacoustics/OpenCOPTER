@@ -276,6 +276,12 @@ void oc_blade_geometry_set_azimuth_offset(OC_BladeGeometry* geom, double offset)
  *   2 near wake).
  * inboard_core_radius: initial core radius of inboard trailers, in average chords.
  * tolerance, max_iterations: convergence of the near-wake solve.
+ * release_smoothing: half-width (rad of rotation) of a centred average of the
+ *   trailed vortices' release radii, applied to each point as it ages from
+ *   one to two half-widths; near_wake model only; 0 (default) is off.
+ * coherence_angle: half-length (rad of rotation) over which the convection
+ *   velocity is averaged along each trailed filament; 0 (default) is off.
+ * Both come last, so positional initializers that leave them out keep them off.
  */
 typedef struct OC_NearWakeSettings {
     int model;
@@ -284,6 +290,8 @@ typedef struct OC_NearWakeSettings {
     double inboard_core_radius;
     double tolerance;
     size_t max_iterations;
+    double release_smoothing;
+    double coherence_angle;
 } OC_NearWakeSettings;
 
 /** Default near-wake settings. */

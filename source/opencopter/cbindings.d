@@ -1031,10 +1031,12 @@ extern(C) struct OC_NearWakeSettings {
     double inboard_core_radius;
     double tolerance;
     size_t max_iterations;
+    double release_smoothing;
+    double coherence_angle;
 }
 
 private OC_NearWakeSettings to_oc_near_wake(const NearWakeSettings s) {
-    return OC_NearWakeSettings(cast(int)s.model, s.angle, s.num_trailers, s.inboard_core_radius, s.tolerance, s.max_iterations);
+    return OC_NearWakeSettings(cast(int)s.model, s.angle, s.num_trailers, s.inboard_core_radius, s.tolerance, s.max_iterations, s.release_smoothing, s.coherence_angle);
 }
 
 extern(C) OC_NearWakeSettings oc_near_wake_settings_default() {
@@ -1050,7 +1052,7 @@ extern(C) int oc_blade_geometry_set_near_wake(OC_BladeGeometry* geom, const OC_N
     auto g = cast(BladeGeometry*)geom;
     if (g is null || settings is null) return -1;
     immutable converted = NearWakeSettings(cast(BoundCirculationModel)settings.model, settings.angle, settings.num_trailers,
-        settings.inboard_core_radius, settings.tolerance, settings.max_iterations);
+        settings.inboard_core_radius, settings.tolerance, settings.max_iterations, settings.release_smoothing, settings.coherence_angle);
     if (!converted.valid()) return -1;
     g.near_wake = converted;
     return 0;

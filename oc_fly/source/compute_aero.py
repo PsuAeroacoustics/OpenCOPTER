@@ -179,13 +179,17 @@ def apply_near_wake(blade, settings):
 	angle_deg (near-wake length in degrees of rotation, default 40),
 	num_trailers (tip vortex plus inboard trailers; 0 or absent for the model
 	default: 1 legacy, 2 near_wake), inboard_core_radius (inboard trailer core
-	in average chords, default 1.5), tolerance and max_iterations.
+	in average chords, default 1.5), tolerance and max_iterations,
+	release_smoothing_deg (half-width, in degrees of rotation, of a centred
+	average of the trailed vortices' release radii, default 0, off) and coherence_deg (half-length,
+	in degrees of rotation, over which their convection velocity is averaged
+	along each filament, default 0, off).
 	"""
 	if settings is None:
 		return
 	if not isinstance(settings, dict):
 		raise ValueError(f"near_wake must be an object, not {settings!r}")
-	known = {'model', 'angle_deg', 'num_trailers', 'inboard_core_radius', 'tolerance', 'max_iterations'}
+	known = {'model', 'angle_deg', 'num_trailers', 'inboard_core_radius', 'tolerance', 'max_iterations', 'release_smoothing_deg', 'coherence_deg'}
 	unknown = set(settings) - known
 	if unknown:
 		raise ValueError(f"Unrecognized near_wake keys: {sorted(unknown)}")
@@ -197,6 +201,10 @@ def apply_near_wake(blade, settings):
 		float(settings.get('tolerance', 1.0e-8)),
 		int(settings.get('max_iterations', 50))
 	)
+	release_smoothing = float(settings.get('release_smoothing_deg', 0.0))*math.pi/180.0
+	coherence = float(settings.get('coherence_deg', 0.0))*math.pi/180.0
+	if release_smoothing != 0.0 or coherence != 0.0:
+		blade.set_trailed_wake_smoothing(release_smoothing, coherence)
 
 def build_blade_airfoil(blade_object, elements, r_c, geom_directory):
 	"""Build a blade's BladeAirfoil from its 'airfoils' list and apply its airfoil settings.

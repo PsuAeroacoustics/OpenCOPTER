@@ -406,6 +406,14 @@ double get_near_wake_angle(ref PyBladeGeometry bg) {
 	return bg.near_wake.angle;
 }
 
+double get_release_smoothing(ref PyBladeGeometry bg) {
+	return bg.near_wake.release_smoothing;
+}
+
+double get_coherence_angle(ref PyBladeGeometry bg) {
+	return bg.near_wake.coherence_angle;
+}
+
 size_t get_num_trailers(ref PyBladeGeometry bg) {
 	return bg.near_wake.trailers();
 }
@@ -1391,6 +1399,8 @@ extern(C) void PydMain() {
 
 	def!(get_near_wake_model, Docstring!q{The bound-circulation model of a :class:`BladeGeometry`, "near_wake" or "legacy".});
 	def!(get_near_wake_angle, Docstring!q{The near-wake length of a :class:`BladeGeometry`, in radians of rotation.});
+	def!(get_release_smoothing, Docstring!q{The release-smoothing half-width of the trailed vortices of a :class:`BladeGeometry`, in radians of rotation.});
+	def!(get_coherence_angle, Docstring!q{The coherence half-length of the trailed vortices of a :class:`BladeGeometry`, in radians of rotation.});
 	def!(get_num_trailers, Docstring!q{Trailed vortices per blade, after applying the model default.});
 
 	def!(set_twist, Docstring!q{
@@ -2673,6 +2683,16 @@ extern(C) void PydMain() {
 			:param inboard_core_radius: Initial core radius of the inboard trailers, in average chords.
 			:param tolerance: Convergence tolerance of the section lift coefficient.
 			:param max_iterations: Iteration limit of the near-wake solve.
+		}),
+		Def!(PyBladeGeometry.set_trailed_wake_smoothing, void function(double, double), Docstring!q{
+			Smooth the trailed vortices of a :class:`BladeGeometry`, keeping its other near-wake
+			settings. Call it after set_near_wake, which turns both off.
+
+			:param release_smoothing: Half-width, in radians of rotation, of a centred average of the
+				release radii, applied to each point as it ages from one to two half-widths
+				(near_wake model only); 0 is off.
+			:param coherence_angle: Half-length, in radians of rotation, over which the convection
+				velocity is averaged along each trailed filament; 0 is off.
 		}),
 		Def!(PyBladeGeometry.set_root_drag, void function(double, double, double), Docstring!q{
 			Set the drag of the non-lifting root end of a :class:`BladeGeometry`, from r_start out to the
