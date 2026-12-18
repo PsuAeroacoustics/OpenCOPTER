@@ -139,8 +139,7 @@ def build_flight_case(aircraft, flight_condition, computational_parameters, resu
 
 				# plus 1R to finish going past the other rotor, and then wake_trail_distance more radii after that
 				wake_dists[o_idx] = max(wake_dists[o_idx], delta_x + 1 + wake_trail_distance[o_idx])
-			
-			print(f"o_idx {origin} other_origin {other_origin}  wake_dists[o_idx] {wake_dists[o_idx]}")
+
 		if wake_dists[o_idx] <= 0:
 			# if all others are upstream, just trail wake_trail_distance radii behind
 			wake_dists[o_idx] = wake_trail_distance[o_idx]
@@ -148,9 +147,7 @@ def build_flight_case(aircraft, flight_condition, computational_parameters, resu
 	wake_history_revs = np.zeros(wake_dists.size)
 
 	for idx, mu in enumerate(mus):
-		print("mu = ", mu)
 		if mu != 0:
-			print("mu = ", mu)			
 			wake_history_revs[idx] = round(wake_dists[idx]/(mu*2.0*math.pi)) # this is an array
 		else:
 			wake_history_revs[idx] = round(wake_dists[idx]/(0.1*2.0*math.pi)) # this is an array
