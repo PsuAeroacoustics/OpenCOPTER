@@ -864,7 +864,8 @@ extern (C++) struct BladeGeometryT(ArrayContainer AC) {
 		this.r_c = r_c;
 	}
 
-	this(ref typeof(this) blade) {
+	// Every way of copying a blade copies the same fields.
+	private void copy_from(B)(auto ref B blade) {
 		this.airfoil = blade.airfoil;
 		this.chunks = blade.chunks;
 		this.azimuth_offset = blade.azimuth_offset;
@@ -876,56 +877,15 @@ extern (C++) struct BladeGeometryT(ArrayContainer AC) {
 		this.root_drag = blade.root_drag;
 	}
 
-	this(typeof(this)* blade) {
-		this.airfoil = blade.airfoil;
-		this.chunks = blade.chunks;
-		this.azimuth_offset = blade.azimuth_offset;
-		this.average_chord = blade.average_chord;
-		this.blade_length = blade.blade_length;
-		this.frame = blade.frame;
-		this.r_c = blade.r_c;
-		this.near_wake = blade.near_wake;
-		this.root_drag = blade.root_drag;
-	}
+	this(ref typeof(this) blade) { copy_from(blade); }
 
-	ref typeof(this) opAssign(typeof(this) blade) {
-		this.airfoil = blade.airfoil;
-		this.chunks = blade.chunks;
-		this.azimuth_offset = blade.azimuth_offset;
-		this.average_chord = blade.average_chord;
-		this.blade_length = blade.blade_length;
-		this.frame = blade.frame;
-		this.r_c = blade.r_c;
-		this.near_wake = blade.near_wake;
-		this.root_drag = blade.root_drag;
-		return this;
-	}
+	this(typeof(this)* blade) { copy_from(blade); }
 
-	ref typeof(this) opAssign(ref typeof(this) blade) {
-		this.airfoil = blade.airfoil;
-		this.chunks = blade.chunks;
-		this.azimuth_offset = blade.azimuth_offset;
-		this.average_chord = blade.average_chord;
-		this.blade_length = blade.blade_length;
-		this.frame = blade.frame;
-		this.r_c = blade.r_c;
-		this.near_wake = blade.near_wake;
-		this.root_drag = blade.root_drag;
-		return this;
-	}
+	ref typeof(this) opAssign(typeof(this) blade) { copy_from(blade); return this; }
 
-	ref typeof(this) opAssign(typeof(this)* blade) {
-		this.airfoil = blade.airfoil;
-		this.chunks = blade.chunks;
-		this.azimuth_offset = blade.azimuth_offset;
-		this.average_chord = blade.average_chord;
-		this.blade_length = blade.blade_length;
-		this.frame = blade.frame;
-		this.r_c = blade.r_c;
-		this.near_wake = blade.near_wake;
-		this.root_drag = blade.root_drag;
-		return this;
-	}
+	ref typeof(this) opAssign(ref typeof(this) blade) { copy_from(blade); return this; }
+
+	ref typeof(this) opAssign(typeof(this)* blade) { copy_from(blade); return this; }
 }
 
 

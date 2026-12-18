@@ -7,7 +7,6 @@ import opencopter.inflow;
 import opencopter.liftmodels;
 import opencopter.math;
 import opencopter.memory;
-import opencopter.trim;
 import opencopter.wake : WakeHistoryT, WakeT, is_wake, update_wake, compute_wake_induced_velocities, InducedVelocities, near_wake_skip_chunks;
 import opencopter.weissingerl : NearWakeSolveStatus;
 import opencopter.bwi;
@@ -23,65 +22,6 @@ import std.traits;
 import std.typecons;
 
 import core.memory;
-
-/++
- +	Wake that gives the blade the dynamic-inflow velocity directly, instead of
- +	the vortex wake's Biot-Savart velocity. The blade's near wake is then part
- +	of that inflow, so compute_blade_properties uses the legacy bound
- +	circulation with it whatever the blade's near_wake settings say.
- +/
-struct DynamicInflowWake(RS) {
-
-	RS[] rotor_states;
-}
-
-InducedVelocities compute_wake_induced_velocities(W, AS)(auto ref W wake, immutable Chunk x, immutable Chunk y, immutable Chunk z, auto ref AS ac_state, size_t rotor_idx, size_t blade_idx, size_t blade_chunk_idx = 0, bool single_rotor = false, bool shed_only = false, bool tip_only = false, bool trackBWIevents = false, size_t own_trailer_skip_chunks = 0)
-	if(isInstanceOf!(DynamicInflowWake, W))
-{
-	import std.stdio : writeln;
-	InducedVelocities ret;
-	
-	ret.v_x[] = 0.0;
-	ret.v_y[] = 0.0;
-	ret.v_z[] = 0.0;
-	
-	if(!shed_only) {
-		auto global_infow = Vector!(4, Chunk)(0);
-		foreach(i_rotor_idx, ref interacting_rotor; wake.rotor_states) {
-			auto xyz_chunk = Vector!(4, Chunk)(1);
-
-			xyz_chunk.mData[0][] = x[];
-			xyz_chunk.mData[1][] = y[];
-			xyz_chunk.mData[2][] = z[];
-
-			//writeln("\t\tglobal_x = ", x[]);
-			//writeln("\t\tglobal_y = ", y[]);
-			//writeln("\t\tglobal_z = ", z[]);
-			auto xyz_tpp = interacting_rotor.inflow_model.frame.inverse_global_matrix * xyz_chunk;  // back currected!!
-			
-			//writeln("\t\ttpp_x = ", xyz_tpp[0][]);
-			//writeln("\t\ttpp_y = ", xyz_tpp[1][]);
-			//writeln("\t\ttpp_z = ", xyz_tpp[2][]);
-			immutable Chunk lambda_i = interacting_rotor.inflow_model.inflow_at(xyz_tpp)[];
-
-			//writeln("\t\tinduced inflow from rotor ", i_rotor_idx, " = ", lambda_i[]);
-			auto local_inflow = Vector!(4, Chunk)(0);
-			
-			local_inflow[2][] = lambda_i[];
-			local_inflow[3][] = 0.0;
-			global_infow += interacting_rotor.inflow_model.frame.global_matrix * local_inflow;  // back currected!!
-			//writeln("\t\tx global inflow from rotor ", i_rotor_idx, " = ", global_infow[0][]);
-			//writeln("\t\ty global inflow from rotor ", i_rotor_idx, " = ", global_infow[1][]);
-			//writeln("\t\tz global inflow from rotor ", i_rotor_idx, " = ", global_infow[2][]);
-		}
-
-		ret.v_x[] = global_infow[0][];
-		ret.v_y[] = global_infow[1][];
-		ret.v_z[] = global_infow[2][];
-	}
-
-	return ret;
-}
 
 /// Relative velocity, inflow angle and geometric angle of attack of a section.
 struct SectionKinematics {
@@ -763,11 +703,7 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 
 	// With the near_wake model the blade's own trailers act on it only beyond
 	// the near wake, which its Weissinger-L circulation represents.
-	// The near-wake model needs the vortex wake: with DynamicInflowWake the
-	// inflow model already covers the near wake, and its Weissinger-L
-	// trailers would count it twice.
-	enum bool vortex_wake = !isInstanceOf!(DynamicInflowWake, W);
-	immutable bool near_wake_model = vortex_wake && blade.near_wake.model == BoundCirculationModel.near_wake;
+	immutable bool near_wake_model = blade.near_wake.model == BoundCirculationModel.near_wake;
 	immutable size_t own_trailer_skip = near_wake_model
 		? near_wake_skip_chunks(blade.near_wake.angle, rotor_input.angular_velocity, dt) : 0;
 
@@ -1068,32 +1004,29 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 
 	// Nitya, 09.14
 	
-	static if(!isInstanceOf!(DynamicInflowWake, W))
-	{
-		if(converged && trackBWIevents){
-			auto normal = Vector!(4, Chunk)(0);
-			normal[2][] = 1;
-			auto updated_normal = blade.frame.global_matrix * normal;  // Darshan : Haven't changed, kept for Nitya
-			double[3] normalVec;
-			normalVec[0] = updated_normal[0][0];
-			normalVec[1] = updated_normal[1][0];
-			normalVec[2] = updated_normal[2][0];
-			//double[] r = get_geometry_array!"r"(blade);
-			//writeln("1. bladeElement, before  iteration:", iteration);
-			// foreach (i_rotor_idx; 0..wake.rotor_wakes.length){
-			// 	//writeln("wake.rotor_wakes[i_rotor_idx].interaction_perRotor[rotor_idx].blade_vortex_interaction[blade_idx].tip_vortex_interaction.length:", wake.rotor_wakes[i_rotor_idx].interaction_perRotor[rotor_idx].blade_vortex_interaction[blade_idx].tip_vortex_interaction.length);
-			// 	foreach (i_blade_idx; 0..wake.rotor_wakes[i_rotor_idx].interaction_perRotor[rotor_idx].blade_vortex_interaction[blade_idx].tip_vortex_interaction.length) {
-			// 		/*if(wake.rotor_wakes[i_rotor_idx].interaction_perRotor[rotor_idx].blade_vortex_interaction[blade_idx].tip_vortex_interaction[i_blade_idx].interaction_pts.empty){
-			// 			writeln("no interaction point");
-			// 		} else{
-			// 			wake.rotor_wakes[i_rotor_idx].interaction_perRotor[rotor_idx].blade_vortex_interaction[blade_idx].tip_vortex_interaction[i_blade_idx].interaction_pts.clear();
-			// 		}*/
-			// 		wake.rotor_wakes[i_rotor_idx].interaction_perRotor[rotor_idx].blade_vortex_interaction[blade_idx].tip_vortex_interaction[i_blade_idx].interaction_pts.clear();
-			// 	} 
-			// }
-			calculate_BWI_points(wake, blade_state, rotor_idx, blade_idx, blade, normalVec, iteration);
-			// writeln("1. bladeElement, after iteration:", iteration);
-		}
+	if(converged && trackBWIevents){
+		auto normal = Vector!(4, Chunk)(0);
+		normal[2][] = 1;
+		auto updated_normal = blade.frame.global_matrix * normal;  // Darshan : Haven't changed, kept for Nitya
+		double[3] normalVec;
+		normalVec[0] = updated_normal[0][0];
+		normalVec[1] = updated_normal[1][0];
+		normalVec[2] = updated_normal[2][0];
+		//double[] r = get_geometry_array!"r"(blade);
+		//writeln("1. bladeElement, before  iteration:", iteration);
+		// foreach (i_rotor_idx; 0..wake.rotor_wakes.length){
+		// 	//writeln("wake.rotor_wakes[i_rotor_idx].interaction_perRotor[rotor_idx].blade_vortex_interaction[blade_idx].tip_vortex_interaction.length:", wake.rotor_wakes[i_rotor_idx].interaction_perRotor[rotor_idx].blade_vortex_interaction[blade_idx].tip_vortex_interaction.length);
+		// 	foreach (i_blade_idx; 0..wake.rotor_wakes[i_rotor_idx].interaction_perRotor[rotor_idx].blade_vortex_interaction[blade_idx].tip_vortex_interaction.length) {
+		// 		/*if(wake.rotor_wakes[i_rotor_idx].interaction_perRotor[rotor_idx].blade_vortex_interaction[blade_idx].tip_vortex_interaction[i_blade_idx].interaction_pts.empty){
+		// 			writeln("no interaction point");
+		// 		} else{
+		// 			wake.rotor_wakes[i_rotor_idx].interaction_perRotor[rotor_idx].blade_vortex_interaction[blade_idx].tip_vortex_interaction[i_blade_idx].interaction_pts.clear();
+		// 		}*/
+		// 		wake.rotor_wakes[i_rotor_idx].interaction_perRotor[rotor_idx].blade_vortex_interaction[blade_idx].tip_vortex_interaction[i_blade_idx].interaction_pts.clear();
+		// 	} 
+		// }
+		calculate_BWI_points(wake, blade_state, rotor_idx, blade_idx, blade, normalVec, iteration);
+		// writeln("1. bladeElement, after iteration:", iteration);
 	}
 }
 
@@ -1127,64 +1060,7 @@ void compute_rotor_properties(RG, RS, RIS, AS, WIS, WG, W)(auto ref RG rotor, au
 
 	
 
-	static if(isPointer!RS) {
-		auto dynWake = DynamicInflowWake!(PointerTarget!RS)(ac_state.rotor_states.data);
-	} else {
-		auto dynWake = DynamicInflowWake!(RS)(ac_state.rotor_states);
-	}
-	
-
-	Chunk[] backup_CT = new Chunk[rotor.blades[0].chunks.length];
-	//writeln("calculating blade properties");
 	foreach(blade_idx; 0..rotor.blades.length) {
-		//writeln("blade_idx = ",blade_idx);
-		// if(iteration > 0) {
-		// 	//debug writeln("1. iteration:", iteration);
-		// 	//writeln("\n blade properites for blade ", blade_idx);
-		// 	rotor.blades[blade_idx].compute_blade_properties(
-		// 		rotor_state.blade_states[blade_idx],
-		// 		rotor,
-		// 		rotor_input,
-		// 		rotor_state,
-		// 		ac_state,
-		// 		dynWake,
-		// 		dt,
-		// 		rotor_idx,
-		// 		blade_idx,
-		// 		atmo,
-		// 		iteration,
-		// 		trackBWIevents,
-		// 		converged
-		// 	);
-		// 	//writeln("blade state calculation done: dynamic inflow wake \n");
-
-		// 	auto blade_frame_forces = Vec4(0, 0, rotor_state.blade_states[blade_idx].C_T, 0);
-		// 	auto blade_frame_moments = Vec4(0.0, rotor_state.blade_states[blade_idx].C_My, rotor_state.blade_states[blade_idx].C_Mz, 0.0);
-			
-		// 	auto global_frame_forces = rotor.blades[blade_idx].frame.global_matrix*blade_frame_forces; //back corrected!!
-		// 	auto rotor_frame_forces = rotor.frame.parent.inverse_global_matrix*global_frame_forces; // back Corrected!!
-
-		// 	auto global_frame_moments = rotor.blades[blade_idx].frame.global_matrix*blade_frame_moments; //back corrected!!
-		// 	auto rotor_frame_moments = rotor.frame.parent.inverse_global_matrix*global_frame_moments; //back Corrected!!
-
-		// 	C_T += rotor_frame_forces[2];
-		// 	rotor_state.C_Q += rotor_frame_moments[2];
-
-			
-		// 	rotor_state.C_Mx += rotor_frame_moments[0];
-		// 	rotor_state.C_My += rotor_frame_moments[1];
-		// }
-
-		// foreach(chunk_idx, ref blade_chunk; rotor_state.blade_states[blade_idx].chunks) {
-		// 	backup_CT[chunk_idx][] = blade_chunk.dC_T[];
-		// 	blade_chunk.dynamic_u_p[] = blade_chunk.u_p[];
-		// 	blade_chunk.dynamic_dC_Db_induced[] = blade_chunk.dC_Db_induced[];
-		// 	blade_chunk.dynamic_dC_Db_profile[] = blade_chunk.dC_Db_profile[];
-		// 	blade_chunk.aoa_eff[] = blade_chunk.aoa[];
-		// }
-		//debug writeln("2. iteration:", iteration);
-		//debug writeln("blade_idx:", blade_idx, "rotor_idx:", rotor_idx);
-		//writeln("\n blade properites for blade ", blade_idx);
 		rotor.blades[blade_idx].compute_blade_properties(
 			rotor_state.blade_states[blade_idx],
 			rotor,
@@ -1200,68 +1076,45 @@ void compute_rotor_properties(RG, RS, RIS, AS, WIS, WG, W)(auto ref RG rotor, au
 			trackBWIevents,
 			converged
 		);
-		//writeln("blade state calculation done wake \n");
+		// The blade loads are components along the aerodynamic frame's
+		// axes (see aerodynamic_frame), so they are taken to the hub
+		// through it rather than through the blade frame: a rotation of
+		// the blade frame about its span, which theta already accounts
+		// for, would otherwise tilt the thrust moment into the torque.
+		immutable BladeLoadFrame load_frame = *rotor_state.blade_states[blade_idx].load_frame;
+		immutable AerodynamicFrame aero_frame = load_frame.frame;
+		immutable rotation_sign = load_frame.rotation_sign;
+		// Indexing returns an rvalue for the array container, so read the fields directly.
+		auto blade_frame_forces = Vec4(
+			rotor_state.blade_states[blade_idx].C_R,
+			-rotation_sign*rotor_state.blade_states[blade_idx].C_Db,
+			rotor_state.blade_states[blade_idx].C_T,
+			0
+		);
+		auto blade_frame_moments = Vec4(0.0, rotor_state.blade_states[blade_idx].C_My, rotor_state.blade_states[blade_idx].C_Mz, 0.0);
+		
+		// Hub loads are resolved in the non-rotating hub frame, the rotor
+		// frame's parent: the rotor frame spins about the shaft (its z
+		// axis, which it shares with the parent), so thrust and torque are
+		// the same in either, but the in-plane moments must not rotate
+		// with the blades.
+		immutable Mat4 global_to_hub = rotor.frame.parent.inverse_global_matrix;
+		auto global_frame_forces = aero_frame.to_global*blade_frame_forces;
+		auto rotor_frame_forces = global_to_hub*global_frame_forces;
 
-		// foreach(chunk_idx, ref blade_chunk; rotor_state.blade_states[blade_idx].chunks) {
-		// 	blade_chunk.dC_T[] = backup_CT[chunk_idx][];
-		// }
+		auto global_frame_moments = aero_frame.to_global*blade_frame_moments;
+		auto rotor_frame_moments = global_to_hub*global_frame_moments;
 
-		// if(iteration == 0) {
-			// The blade loads are components along the aerodynamic frame's
-			// axes (see aerodynamic_frame), so they are taken to the hub
-			// through it rather than through the blade frame: a rotation of
-			// the blade frame about its span, which theta already accounts
-			// for, would otherwise tilt the thrust moment into the torque.
-			immutable BladeLoadFrame load_frame = *rotor_state.blade_states[blade_idx].load_frame;
-			immutable AerodynamicFrame aero_frame = load_frame.frame;
-			immutable rotation_sign = load_frame.rotation_sign;
-			// Indexing returns an rvalue for the array container, so read the fields directly.
-			auto blade_frame_forces = Vec4(
-				rotor_state.blade_states[blade_idx].C_R,
-				-rotation_sign*rotor_state.blade_states[blade_idx].C_Db,
-				rotor_state.blade_states[blade_idx].C_T,
-				0
-			);
-			auto blade_frame_moments = Vec4(0.0, rotor_state.blade_states[blade_idx].C_My, rotor_state.blade_states[blade_idx].C_Mz, 0.0);
-			
-			// Hub loads are resolved in the non-rotating hub frame, the rotor
-			// frame's parent: the rotor frame spins about the shaft (its z
-			// axis, which it shares with the parent), so thrust and torque are
-			// the same in either, but the in-plane moments must not rotate
-			// with the blades.
-			immutable Mat4 global_to_hub = rotor.frame.parent.inverse_global_matrix;
-			auto global_frame_forces = aero_frame.to_global*blade_frame_forces;
-			auto rotor_frame_forces = global_to_hub*global_frame_forces;
+		C_T += rotor_frame_forces[2];
+		rotor_state.C_Q += rotor_frame_moments[2];
 
-			auto global_frame_moments = aero_frame.to_global*blade_frame_moments;
-			auto rotor_frame_moments = global_to_hub*global_frame_moments;
-
-			C_T += rotor_frame_forces[2];
-			rotor_state.C_Q += rotor_frame_moments[2];
-
-			rotor_state.C_Mx += rotor_frame_moments[0];
-			rotor_state.C_My += rotor_frame_moments[1];
-		// }
+		rotor_state.C_Mx += rotor_frame_moments[0];
+		rotor_state.C_My += rotor_frame_moments[1];
 	}
 
 	rotor_state.C_T = C_T;
 
 	//writeln("rotor_C_T = ", rotor_state.C_T);
-}
-
-void print_frame(F)(F frame, int depth = 0) {
-	import std.stdio : writeln;
-	import std.range : repeat;
-
-	string indent = "\t".repeat(depth).join;
-	writeln(indent, " ", frame.name);
-	writeln(indent, " ", "local_matrix", ": ", frame.local_matrix);
-	writeln(indent, " ", "global_matrix", ": ", frame.global_matrix);
-	writeln(indent, " ", "inv_global_matrix", ": ", frame.inverse_global_matrix);
-
-	foreach(ref child; frame.children) {
-		print_frame(child, depth + 1);
-	}
 }
 
 void update_global_aircraft_state(ArrayContainer AC = ArrayContainer.None)(ref AircraftStateT!AC ac_state, ref AircraftT!AC aircraft, ref AircraftInputStateT!AC ac_input_state) {

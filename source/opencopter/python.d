@@ -30,7 +30,6 @@ import std.traits : isBasicType;
 
 import numd.linearalgebra.matrix;
 
-alias BI = opencopter.inflow.BeddosInflow!(ArrayContainer.array);
 alias HP = opencopter.inflow.HuangPetersInflowT!(ArrayContainer.array);
 alias NI = opencopter.inflow.NullInflow!(ArrayContainer.array);
 alias SW = opencopter.inflow.SimpleWingT!(ArrayContainer.array);
@@ -44,13 +43,12 @@ alias Inflow_D = opencopter.inflow.InflowT!(ArrayContainer.array);
 // Flat keyword arguments rather than nested option structs, which pyd does
 // not wrap conveniently.
 
-private NeuralFoilOptions py_neuralfoil_options(string model_size, double reference_reynolds, bool tabulate,
+private NeuralFoilOptions py_neuralfoil_options(string model_size, double reference_reynolds,
 	double n_crit, double xtr_upper, double xtr_lower, double table_alpha_step_deg, int table_n_re)
 {
 	NeuralFoilOptions o;
 	o.model_size = model_size;
 	o.reference_reynolds = reference_reynolds;
-	o.tabulate = tabulate;
 	o.n_crit = n_crit;
 	o.xtr_upper = xtr_upper;
 	o.xtr_lower = xtr_lower;
@@ -60,24 +58,24 @@ private NeuralFoilOptions py_neuralfoil_options(string model_size, double refere
 }
 
 NeuralFoil create_neuralfoil(double[] x, double[] y, string model_size = "xlarge", double reference_reynolds = 1.0e6,
-	bool tabulate = true, double n_crit = 9.0, double xtr_upper = 1.0, double xtr_lower = 1.0,
+	double n_crit = 9.0, double xtr_upper = 1.0, double xtr_lower = 1.0,
 	double table_alpha_step_deg = 0.1, int table_n_re = 48)
 {
-	return new NeuralFoil(x, y, py_neuralfoil_options(model_size, reference_reynolds, tabulate, n_crit, xtr_upper, xtr_lower, table_alpha_step_deg, table_n_re));
+	return new NeuralFoil(x, y, py_neuralfoil_options(model_size, reference_reynolds, n_crit, xtr_upper, xtr_lower, table_alpha_step_deg, table_n_re));
 }
 
 NeuralFoil create_neuralfoil_naca4(string code, string model_size = "xlarge", double reference_reynolds = 1.0e6,
-	bool tabulate = true, double n_crit = 9.0, double xtr_upper = 1.0, double xtr_lower = 1.0,
+	double n_crit = 9.0, double xtr_upper = 1.0, double xtr_lower = 1.0,
 	double table_alpha_step_deg = 0.1, int table_n_re = 48)
 {
-	return NeuralFoil.naca4(code, py_neuralfoil_options(model_size, reference_reynolds, tabulate, n_crit, xtr_upper, xtr_lower, table_alpha_step_deg, table_n_re));
+	return NeuralFoil.naca4(code, py_neuralfoil_options(model_size, reference_reynolds, n_crit, xtr_upper, xtr_lower, table_alpha_step_deg, table_n_re));
 }
 
 NeuralFoil create_neuralfoil_from_selig_file(string filename, string model_size = "xlarge", double reference_reynolds = 1.0e6,
-	bool tabulate = true, double n_crit = 9.0, double xtr_upper = 1.0, double xtr_lower = 1.0,
+	double n_crit = 9.0, double xtr_upper = 1.0, double xtr_lower = 1.0,
 	double table_alpha_step_deg = 0.1, int table_n_re = 48)
 {
-	return NeuralFoil.from_selig_file(filename, py_neuralfoil_options(model_size, reference_reynolds, tabulate, n_crit, xtr_upper, xtr_lower, table_alpha_step_deg, table_n_re));
+	return NeuralFoil.from_selig_file(filename, py_neuralfoil_options(model_size, reference_reynolds, n_crit, xtr_upper, xtr_lower, table_alpha_step_deg, table_n_re));
 }
 
 CompressibleAirfoil create_compressible_airfoil(AirfoilModel base, bool prandtl_glauert = true, double reference_mach = 0.0,
@@ -2326,7 +2324,6 @@ extern(C) void PydMain() {
 		Def!(NeuralFoil.get_Cd, double function(double, double)),
 		Def!(NeuralFoil.lift_curve_slope, double function()),
 		Def!(NeuralFoil.zero_lift_aoa, double function()),
-		Def!(NeuralFoil.tabulated),
 		Def!(NeuralFoil.table_size)
 	);
 
@@ -2336,7 +2333,6 @@ extern(C) void PydMain() {
 		Def!(CompressibleAirfoil.get_Cl, double function(double, double)),
 		Def!(CompressibleAirfoil.get_Cd, double function(double, double)),
 		Def!(CompressibleAirfoil.lift_curve_slope, double function()),
-		Def!(CompressibleAirfoil.lift_curve_slope_at, double function(double)),
 		Def!(CompressibleAirfoil.zero_lift_aoa, double function())
 	);
 

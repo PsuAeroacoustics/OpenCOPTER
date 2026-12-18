@@ -434,7 +434,6 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 
 	package int[] ipiv; // Used by lapack for matrix inversion. Keep it around instead of re-allocing each update
 
-	package ptrdiff_t z_length;
 	package ptrdiff_t time_history;
 	package ptrdiff_t curr_state;
 	package Chunk[] time_delay_alpha;
@@ -529,21 +528,9 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 	package double convection_speed = 1.0;
 	package double cot_chi;
 
-	size_t n_r = 16;
-	size_t n_psi = 6;
-	double v_0;
-
-	Chunk[] contraction_array;
-	double[] contraction_array_alias;
-	Chunk[] contraction_z_array;
-	double[] contraction_z_array_alias;
-
-	bool contraction_mapping = false;
-
 	/// Convect the wake with the x and y components of the induced velocity as
 	/// well as the axial one (see in_plane_inflow_at). The radial component is
-	/// the wake's contraction, so contraction_mapping is ignored while this is
-	/// set.
+	/// the wake's contraction.
 	bool in_plane_velocities = false;
 
 	/// Convect the rotor's own trailed vortices by where they left the blade
@@ -578,12 +565,6 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 		return thrust_scaled_loads ? 2.0/sqrt(3.0) : sqrt(3.0);
 	}
 
-	/// Whether the contraction mapping is applied: it is ignored while the
-	/// in-plane components convect the wake.
-	private bool mapping_active() const {
-		return contraction_mapping && !in_plane_velocities;
-	}
-
 	/// A point in the model's coordinates, normalised by the radius: past a
 	/// 90 deg skew (a wake leaving upward) the field is the mirror image in
 	/// the disk plane of the one at the mirrored skew angle (see
@@ -598,17 +579,8 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 
 	/// The axial induced velocity at a point in model_coordinates.
 	private Chunk axial_inflow_at(immutable Chunk[3] c) {
-		if(!mapping_active) {
-			immutable Chunk V = abs(omega*rotor.radius)*inflow_at_impl(this, c[0], c[1], c[2])[];
-			return V;
-		} else {
-			immutable k_bar = compute_contraction_multiplier(c[0], c[1], c[2]);
-
-			immutable Chunk x_c = c[0][]/k_bar[];
-			immutable Chunk y_c = c[1][]/k_bar[];
-			immutable Chunk V = abs(omega*rotor.radius)*inflow_at_impl(this, x_c, y_c, c[2])[];
-			return V;
-		}
+		immutable Chunk V = abs(omega*rotor.radius)*inflow_at_impl(this, c[0], c[1], c[2])[];
+		return V;
 	}
 
 	// Tables for the in-plane velocity: Q with one more column than Qmn_bar
@@ -625,11 +597,6 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 	package Chunk[] re_ip;
 	package Chunk[] im_ip;
 	package Chunk[] rope_ip;
-	bool debug_coords = false;
-
-	double[] zero;
-	Chunk[] c_zero;
-
 	Frame* local_frame;
 	Mat4 global_inverse;
 
@@ -661,13 +628,6 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 		size_t num_chunks = rotor.blades[0].chunks.length;
 
 		openblas_set_num_threads(1);
-
-		z_length = 48;
-		contraction_z_array_alias = linspace(-5.0, 5.0, z_length);
-		contraction_z_array = cast(Chunk[])contraction_z_array_alias.ptr[0..z_length];
-
-		contraction_array_alias = new double[z_length];
-		contraction_array = cast(Chunk[])contraction_array_alias.ptr[0..z_length];
 
 		nu_scratch = new Chunk[num_chunks];
 		forces_scratch = new Chunk[num_chunks];
@@ -811,8 +771,6 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 
 		times = new double[time_history];
 		
-		zero = new double[total_sin_states];
-		c_zero = new Chunk[total_sin_states];
 		time_delay_alpha = new Chunk[2*total_states];
 		time_delay_alpha_2 = new Chunk[2*total_states];
 		time_delay_a = new Chunk[2*total_states];
@@ -849,10 +807,6 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 		adjoint_mat_sin = new double[total_sin_states];
 		LM_c_scratch = new double[total_states];
 
-		zero[] = 0;
-		foreach(ref ch; c_zero) {
-			ch[] = 0;
-		}
 		alpha_scratch[] = 0;
 		beta_scratch[] = 0;
 		delta_scratch[] = 0;
@@ -1250,27 +1204,6 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 		return -1;
 	}
 
-	@nogc auto find_z_bracket(double z) {
-		ptrdiff_t l = 0;
-		ptrdiff_t R = z_length - 1;
-
-		while(l <= R) {
-			auto m = (l + R)/2;
-
-			if(m == (z_length - 1)) {
-				return m;
-			} else if ((contraction_z_array_alias[m] <= z) && (contraction_z_array_alias[m + 1] > z)) {
-				return m;
-			} else if(contraction_z_array_alias[m] <= z) {
-				l = m + 1;
-			} else if(contraction_z_array_alias[m] > z) {
-				R = m - 1;
-			}
-		}
-
-		return 0;
-	}
-
 	@nogc void interpolate_to_time(immutable Chunk t, ref Chunk[] time_delay_alpha_buffer, ref Chunk[] time_delay_a_buffer, ref Chunk[] time_delay_beta_buffer, ref Chunk[] time_delay_b_buffer) {
 
 		ptrdiff_t[chunk_size] upper_bounds;
@@ -1403,40 +1336,6 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 			time_delay_b_buffer[i + total_odd_sin_states][] = time_delay_beta_buffer[i + total_odd_sin_states][];
 			time_delay_b_buffer[i + total_odd_sin_states + total_sin_states][] = time_delay_beta_buffer[i + total_odd_sin_states + total_sin_states][];
 		}
-	}
-
-	@nogc Chunk interpolate_contraction_ratio(immutable Chunk z) {
-		Chunk K;
-
-		size_t[chunk_size] lower_bounds;
-		size_t[chunk_size] upper_bounds;
-
-		Chunk z_upper;
-		Chunk z_lower;
-		Chunk K_upper;
-		Chunk K_lower;
-		foreach(idx, ref _z; z[].map!(a => a.isNaN ? 0 : a).enumerate) {
-			lower_bounds[idx] = find_z_bracket(_z);
-			if(lower_bounds[idx] == (z_length - 1)) {
-				lower_bounds[idx]--;
-				upper_bounds[idx] = lower_bounds[idx] + 1;
-			} else {
-				upper_bounds[idx] = lower_bounds[idx] + 1;
-			}
-
-			z_lower[idx] = contraction_z_array_alias[lower_bounds[idx]];
-			z_upper[idx] = contraction_z_array_alias[upper_bounds[idx]];
-
-			K_upper[idx] = contraction_array_alias[upper_bounds[idx]];
-			K_lower[idx] = contraction_array_alias[lower_bounds[idx]];
-
-			immutable Chunk dz = z_upper[] - z_lower[];
-			immutable Chunk z_delta = z[] - z_lower[];
-			immutable Chunk K_delta = K_upper[] - K_lower[];
-			K[] = (K_lower[] + z_delta[]*K_delta[]/dz[]);
-		}
-
-		return K;
 	}
 
 	override @nogc double wake_skew() {
@@ -1823,102 +1722,6 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 
 		advance_states(dt*t_scale);
 
-		// The contraction ratios are only read when contraction_mapping is on, and
-		// refreshing them costs ~600 off-disk inflow evaluations per update.
-		if(mapping_active) {
-			v_0 = compute_inflow_average_at_disk;
-
-			auto v_inf = sqrt(advance_ratio*advance_ratio + axial_advance_ratio*axial_advance_ratio);
-
-			foreach(z_idx, ref z_chunk; contraction_z_array) {
-				auto v_z = compute_inflow_average_at_z(z_chunk);
-				immutable Chunk v_0_v_z = (v_inf + v_0)/(v_inf + v_z[]);
-				contraction_array[z_idx] = sqrt(v_0_v_z);
-			}
-		}
-
-		// global_inverse = local_frame.inverse_global_matrix;   // This is not used anywhere, should it be removed?
-		// if (advance_ratio > 0) {
-		// 	immutable local_freestream = global_inverse*ac_state.freestream;
-		// 	immutable normal = Vec4(0, 0, -1, 0);
-		// 	immutable projected_freestream = local_freestream - local_freestream.dot(normal)*normal;
-		// 	immutable x_axis = Vec4(-1, 0, 0, 0);
-		// 	immutable double freestream_rotation = acos(projected_freestream.dot(x_axis)/projected_freestream.magnitude);
-		// 	local_frame.rotate(Vec3(0, 0, -1), freestream_rotation);
-		// 	local_frame.update(local_frame.parent.global_matrix);
-		// 	global_inverse = local_frame.inverse_global_matrix;
-		// }
-
-	}
-
-	double compute_inflow_average_at_disk() {
-		Chunk v_z = 0;
-
-		double d_psi = 2.0*PI/n_psi.to!double;
-		double d_r = 1.0/n_r.to!double;
-		immutable Chunk z = 0;
-
-		foreach(psi_i; 0..n_psi) {
-			immutable double psi = 2.0*PI*psi_i.to!double/n_psi.to!double;
-			immutable double cos_psi = cos(psi);
-			immutable double sin_psi = sin(psi);
-			foreach(ref r_idx_chunk; iota(1, n_r+1, 1).chunks(chunk_size)) {
-				immutable Chunk r_idx_d = r_idx_chunk.map!(a => a.to!double).staticArray!Chunk;
-				immutable Chunk r_chunk = r_idx_d[]/n_r.to!double;
-				immutable Chunk x_r = r_chunk[]*cos_psi;
-				immutable Chunk y_r = r_chunk[]*sin_psi;
-				immutable v = inflow_at_impl(this, x_r, y_r, z);
-				v_z[] += v[];
-			}
-		}
-
-		return v_z.sum*d_r*d_psi*1.0/PI;
-	}
-
-	Chunk compute_inflow_average_at_z(immutable Chunk z) {
-		Chunk v_z = 0;
-
-		immutable Chunk x_c = -z[]*tan_chi;
-
-		double d_psi = 2.0*PI/n_psi.to!double;
-		double d_r = 1.0/n_r.to!double;
-
-		foreach(psi_i; 0..n_psi) {
-			immutable double psi = 2.0*PI*psi_i.to!double/n_psi.to!double;
-			immutable double cos_psi = cos(psi);
-			immutable double sin_psi = sin(psi);
-			foreach(r_j; 1..n_r+1) {
-				immutable Chunk x_r = (r_j.to!double/n_r.to!double)*cos_psi;
-				immutable Chunk y_r = (r_j.to!double/n_r.to!double)*sin_psi;
-				immutable Chunk x = x_c[] + x_r[];
-				immutable v = inflow_at_impl(this, x, y_r, z);
-				v_z[] += v[];
-			}
-		}
-
-		v_z[] *= d_r*d_psi*1.0/PI;
-		return v_z;
-	}
-
-	@nogc Chunk compute_contraction_multiplier(immutable Chunk x, immutable Chunk y, immutable Chunk z) {
-		immutable K = interpolate_contraction_ratio(z);
-
-		immutable Chunk x_0 = z[]*tan_chi;
-		immutable Chunk x_r = x_0[] + x[];
-
-		immutable Chunk r_0_squared = x_r[]*x_r[] + y[]*y[];
-		immutable Chunk r_0 = sqrt(r_0_squared);
-		
-		Chunk k_bar = 0;
-		foreach(r_idx, ref _r_0; r_0[]) {
-			if(_r_0 <= 1.0) {
-				k_bar[r_idx] = K[r_idx];
-			} else {
-				k_bar[r_idx] = (K[r_idx] + _r_0 - 1.0)/_r_0;
-			}
-		}
-
-		return k_bar;
 	}
 
 	override void update_wing_circulation(WingStateT!AC wing_state){
@@ -2517,8 +2320,7 @@ unittest {
 unittest {
 	// With the in-plane velocities off (the default) nothing changes, and
 	// turning them on leaves the axial velocity as it was. They take the
-	// place of the contraction mapping, which is then ignored. Past a 90 deg
-	// skew the mirrored evaluation reverses the in-plane components and not
+	// Past a 90 deg skew the mirrored evaluation reverses the in-plane components and not
 	// the axial one.
 	immutable double chi = PI/3.0;
 	auto hp = test_huang_peters();
@@ -2541,9 +2343,6 @@ unittest {
 	hp.in_plane_velocities = true;
 	immutable Chunk axial_on = hp.inflow_at(xyz);
 	immutable convecting_on = hp.induced_velocity_at(xyz);
-	hp.contraction_mapping = true;
-	immutable Chunk axial_on_mapped = hp.inflow_at(xyz);
-	hp.contraction_mapping = false;
 	immutable Chunk[2] in_plane = hp.in_plane_inflow_at(xyz);
 
 	hp.up_flow = true;
@@ -2553,7 +2352,6 @@ unittest {
 
 	foreach(i; 0..chunk_size) {
 		assert(axial_on[i] == axial_off[i]);
-		assert(axial_on_mapped[i] == axial_off[i]);
 		assert(axial_up[i] == axial_off[i]);
 		assert(convecting_off[0][i] == 0.0 && convecting_off[1][i] == 0.0 && convecting_off[2][i] == axial_off[i]);
 		assert(convecting_on[0][i] == in_plane[0][i] && convecting_on[1][i] == in_plane[1][i] && convecting_on[2][i] == axial_off[i]);

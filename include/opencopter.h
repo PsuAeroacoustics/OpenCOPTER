@@ -652,10 +652,6 @@ double oc_airfoil_zero_lift_aoa(const OC_AirfoilModel* af);
  * is read only by the compressible drag-divergence model. */
 double oc_airfoil_get_Cl_at(const OC_AirfoilModel* af, double alpha, double mach, double reynolds, double tip_relief_dmach);
 double oc_airfoil_get_Cd_at(const OC_AirfoilModel* af, double alpha, double mach, double reynolds, double tip_relief_dmach);
-/* Linear lift-curve slope at a section Mach number (includes the
- * Prandtl-Glauert factor for a compressible airfoil). Informational: the
- * blade-element solution does not use it. */
-double oc_airfoil_lift_curve_slope_at(const OC_AirfoilModel* af, double mach);
 
 /* Message describing why the most recent airfoil constructor on this thread
  * returned NULL ("" after a success). Valid until the next constructor call. */
@@ -663,7 +659,7 @@ const char* oc_airfoil_last_error(void);
 
 /* --- libNeuralFoil ---------------------------------------------------------
  * Coefficients from the NeuralFoil network as functions of angle of attack
- * and Reynolds number. By default the network is precomputed onto an
+ * and Reynolds number. The network is precomputed onto an
  * (alpha, log Re) table, extended past stall to +-180 deg with Viterna-Corrigan,
  * and sampled bilinearly. NeuralFoil is incompressible: wrap it with
  * oc_compressible_airfoil_create() for rotor work.
@@ -680,15 +676,13 @@ typedef struct OC_NeuralFoilOptions {
     int cst_weights_per_side; /* CST fit order (8) */
     double reference_reynolds;/* used when a query has no Reynolds number, and for
                                  the lift-curve slope and zero-lift angle (1e6) */
-    int tabulate;             /* precompute the (alpha, Re) table (1) */
     double table_alpha_min_deg;   /* raw network sweep (-20, 100, 0.1) */
     double table_alpha_max_deg;
     double table_alpha_step_deg;
     double table_re_min;          /* log-spaced Reynolds axis (1e4, 2e7, 48) */
     double table_re_max;
     int table_n_re;
-    int table_viterna_post_stall; /* (1) */
-    double table_viterna_cd_max;  /* (2.01) */
+    double table_viterna_cd_max;  /* Viterna-Corrigan cd near 90 deg (2.01) */
 } OC_NeuralFoilOptions;
 
 /* 1 when this library was built with libNeuralFoil. */

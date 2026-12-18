@@ -96,10 +96,9 @@ struct NeuralFoilTableSpec {
 	double re_max = 2.0e7;
 	/// ditto
 	int n_re = 48;
-	/// Replace the network beyond each column's stall points with a
-	/// Viterna-Corrigan extension to +-180 degrees.
-	bool viterna_post_stall = true;
-	/// Maximum drag coefficient, near 90 degrees, for the extension (the 2D flat-plate value).
+	/// Maximum drag coefficient, near 90 degrees, of the Viterna-Corrigan
+	/// extension that replaces the network beyond each column's stall points,
+	/// to +-180 degrees (the 2D flat-plate value).
 	double viterna_cd_max = 2.01;
 }
 
@@ -126,9 +125,7 @@ struct NeuralFoilOptions {
 	/// Reynolds number for queries that do not supply one, and for the
 	/// lift-curve slope and zero-lift angle the circulation solution uses.
 	double reference_reynolds = 1.0e6;
-	/// Precompute and sample the (alpha, Re) table (recommended).
-	bool tabulate = true;
-	/// Table grid, when tabulating.
+	/// Grid of the (alpha, Re) table the coefficients are sampled from.
 	NeuralFoilTableSpec table;
 }
 
@@ -539,9 +536,7 @@ class NeuralFoil : AirfoilModel {
 
 		network = load_network(options.data_file, options.scale_file);
 
-		if(options.tabulate) {
-			build_table();
-		}
+		build_table();
 
 		alpha_0_ref = find_zero_lift_angle(options.reference_reynolds);
 		cl_alpha_ref = find_lift_curve_slope(options.reference_reynolds, alpha_0_ref);
@@ -561,53 +556,27 @@ class NeuralFoil : AirfoilModel {
 		return new NeuralFoil(x, y, options);
 	}
 
-	/// True when coefficients come from the precomputed table.
-	bool tabulated() const {
-		return table !is null;
-	}
-
-	/// Number of points in the table, or zero.
+	/// Number of points in the table.
 	size_t table_size() const {
-		return table is null ? 0 : table.size;
+		return table.size;
 	}
 
 	private double resolve_reynolds(double reynolds) const {
 		return (isFinite(reynolds) && reynolds > 0.0) ? reynolds : options.reference_reynolds;
 	}
 
-	/// Coefficients at one operating point, from the table when built.
+	/// Coefficients at one operating point, from the table.
 	NeuralFoilCoefficients evaluate(double alpha, double reynolds) {
-		immutable re = resolve_reynolds(reynolds);
-		if(table !is null) {
-			NeuralFoilCoefficients c;
-			double slope;
-			table.sample(alpha, re, c.cl, c.cd, c.cm, slope);
-			return c;
-		}
-		return evaluate_untabulated(alpha, re);
+		NeuralFoilCoefficients c;
+		double slope;
+		table.sample(alpha, resolve_reynolds(reynolds), c.cl, c.cd, c.cm, slope);
+		return c;
 	}
 
-	// A tiny per-thread memo for direct inference. BladeAirfoil asks for cl and
-	// then cd at the same operating points, chunk by chunk, so without it every
-	// element would cost two inferences. Static class members are thread-local
-	// in D, so this needs no locking.
-	private static struct MemoEntry {
-		const(void)* owner;
-		double alpha;
-		double reynolds;
-		NeuralFoilCoefficients value;
-	}
-	private static MemoEntry[2*chunk_size] memo;
-	private static size_t memo_next;
-
-	/// Coefficients straight from the network, bypassing any table.
+	/// Coefficients straight from the network, bypassing the table, for
+	/// checking it.
 	NeuralFoilCoefficients evaluate_untabulated(double alpha, double reynolds) {
 		immutable re = max(1.0, resolve_reynolds(reynolds));
-		const(void)* self = cast(const(void)*)this;
-		foreach(ref e; memo) {
-			if(e.owner is self && e.alpha == alpha && e.reynolds == re) return e.value;
-		}
-
 		NeuralFoilCoefficients c;
 		immutable status = oc_nf_evaluate(network, cst_upper.ptr, cst_lower.ptr, cast(int)cst_upper.length,
 			cst_le, cst_te, alpha, re, options.n_crit, options.xtr_upper, options.xtr_lower,
@@ -615,9 +584,6 @@ class NeuralFoil : AirfoilModel {
 		if(status != 0) {
 			c = NeuralFoilCoefficients(double.nan, double.nan, double.nan, double.nan);
 		}
-
-		memo[memo_next] = MemoEntry(self, alpha, re, c);
-		memo_next = (memo_next + 1) % memo.length;
 		return c;
 	}
 
@@ -633,7 +599,7 @@ class NeuralFoil : AirfoilModel {
 			"The Viterna cd_max must be finite and positive.");
 
 		immutable raw_intervals = floor((spec.alpha_max_deg - spec.alpha_min_deg)/spec.alpha_step_deg);
-		immutable full_intervals = spec.viterna_post_stall ? ceil(360.0/spec.alpha_step_deg) : raw_intervals;
+		immutable full_intervals = ceil(360.0/spec.alpha_step_deg);
 		enforce(raw_intervals >= 1.0 && raw_intervals < int.max && full_intervals >= 1.0 && full_intervals < int.max,
 			"NeuralFoil table needs at least two angle samples and its grid dimensions must fit in an int.");
 		immutable n_alpha_raw = cast(int)raw_intervals + 1;
@@ -654,8 +620,8 @@ class NeuralFoil : AirfoilModel {
 		foreach(c; cst_lower) key.put(format("%.17g,", c));
 		key.put(format("|%.17g|%.17g|%.17g|%.17g|%.17g|%s|%s", cst_le, cst_te, options.n_crit,
 			options.xtr_upper, options.xtr_lower, options.data_file, options.scale_file));
-		key.put(format("|%.17g|%.17g|%.17g|%.17g|%.17g|%d|%s|%.17g", spec.alpha_min_deg, spec.alpha_max_deg,
-			spec.alpha_step_deg, spec.re_min, spec.re_max, spec.n_re, spec.viterna_post_stall, spec.viterna_cd_max));
+		key.put(format("|%.17g|%.17g|%.17g|%.17g|%.17g|%d|%.17g", spec.alpha_min_deg, spec.alpha_max_deg,
+			spec.alpha_step_deg, spec.re_min, spec.re_max, spec.n_re, spec.viterna_cd_max));
 		immutable cache_key = key.data;
 
 		synchronized(cache_lock()) {
@@ -671,9 +637,9 @@ class NeuralFoil : AirfoilModel {
 		t.log_re_min = log_re_min;
 		t.log_re_step = log_re_step;
 		t.n_alpha = n_alpha_out;
-		immutable output_step_deg = spec.viterna_post_stall ? 360.0/full_intervals : spec.alpha_step_deg;
+		immutable output_step_deg = 360.0/full_intervals;
 		t.alpha_step_rad = output_step_deg*deg2rad;
-		t.alpha_min_rad = spec.viterna_post_stall ? -PI : spec.alpha_min_deg*deg2rad;
+		t.alpha_min_rad = -PI;
 		t.cl = new double[cast(size_t)n_alpha_out*spec.n_re];
 		t.cd = new double[t.cl.length];
 		t.cm = new double[t.cl.length];
@@ -701,16 +667,6 @@ class NeuralFoil : AirfoilModel {
 			auto col_cl = raw_cl[col..col + n_alpha_raw].dup;
 			auto col_cd = raw_cd[col..col + n_alpha_raw].dup;
 			auto col_cm = raw_cm[col..col + n_alpha_raw].dup;
-
-			if(!spec.viterna_post_stall) {
-				foreach(ia; 0..n_alpha_raw) {
-					immutable k = t.at(ia, jr);
-					t.cl[k] = col_cl[ia];
-					t.cd[k] = col_cd[ia];
-					t.cm[k] = col_cm[ia];
-				}
-				continue;
-			}
 
 			try {
 				extend_polar_post_stall(col_alpha, col_cl, col_cd, col_cm, spec.viterna_cd_max);
@@ -783,17 +739,10 @@ class NeuralFoil : AirfoilModel {
 		return best_alpha;
 	}
 
-	// Lift-curve slope at the zero-lift angle: the interpolant's own slope when
-	// tabulated, a central difference of the network otherwise.
+	// Lift-curve slope at the zero-lift angle: the interpolant's own slope.
 	private double find_lift_curve_slope(double reynolds, double alpha_0) {
-		double slope;
-		if(table !is null) {
-			double cl, cd, cm;
-			table.sample(alpha_0, reynolds, cl, cd, cm, slope);
-		} else {
-			enum eps = 1.0e-4;
-			slope = (evaluate_untabulated(alpha_0 + eps, reynolds).cl - evaluate_untabulated(alpha_0 - eps, reynolds).cl)/(2.0*eps);
-		}
+		double slope, cl, cd, cm;
+		table.sample(alpha_0, reynolds, cl, cd, cm, slope);
 		enforce(isFinite(slope) && abs(slope) > 1.0e-8, "Could not find a usable NeuralFoil lift-curve slope.");
 		return slope;
 	}
@@ -954,7 +903,6 @@ unittest {
 	// falls with Reynolds number, a table that agrees with the network inside
 	// the attached range, and a physical polar around the whole circle.
 	auto af = NeuralFoil.naca4("0012", quick_test_options());
-	assert(af.tabulated());
 	assert(af.table_size == (cast(size_t)floor(360.0/0.5) + 1)*8);
 	assert(abs(af.zero_lift_aoa()) < 0.2*PI/180.0);
 	assert(af.lift_curve_slope() > 5.0 && af.lift_curve_slope() < 7.5);
@@ -994,11 +942,8 @@ unittest {
 unittest {
 	if(!neuralfoil_available()) return;
 
-	// Camber moves the zero-lift angle negative; the untabulated path works.
-	auto o = quick_test_options();
-	o.tabulate = false;
-	auto af = NeuralFoil.naca4("4412", o);
-	assert(!af.tabulated());
+	// Camber moves the zero-lift angle negative.
+	auto af = NeuralFoil.naca4("4412", quick_test_options());
 	assert(af.zero_lift_aoa() < -2.0*PI/180.0 && af.zero_lift_aoa() > -6.0*PI/180.0);
 	assert(af.get_Cl_at(0.0, FlowConditions(0.0, 1.0e6)) > 0.3);
 

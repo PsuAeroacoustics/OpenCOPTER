@@ -195,7 +195,7 @@ The section Reynolds number passed to the models is computed from the local chor
 The model works as follows:
 
 - The coordinates (Selig order: trailing edge, upper surface, leading edge, lower surface, trailing edge) are normalized and fitted with Kulfan CST parameters by libNeuralFoil.
-- By default the network is precomputed once per airfoil onto an (&alpha;, log Re) table and sampled bilinearly. A direct inference costs about 0.2 ms, which is far too slow to call per element per time step. The table takes under a second to build and is shared by every model of the same airfoil.
+- The network is precomputed once per airfoil onto an (&alpha;, log Re) table and sampled bilinearly. A direct inference costs about 0.2 ms, which is far too slow to call per element per time step. The table takes under a second to build and is shared by every model of the same airfoil.
 - Past each Reynolds number's stall points the network is extrapolating, so the table replaces it there with a Viterna-Corrigan extension to &plusmn;180&deg;, giving reverse-flow sections a physical polar.
 - The zero-lift angle used by the circulation solution, and with the legacy circulation model its lift-curve slope, are evaluated at `reference_reynolds` (default 10<sup>6</sup>).
 
@@ -421,9 +421,9 @@ Each ```Airfoil``` object has an ```extent``` (```[r_start, r_end]```, non-dimen
 | ```"C81"``` | ```filename```: the C81 deck |
 | ```"aerodas"``` | ```xfoil_polar```: an XFOIL polar, extended post stall by AERODAS |
 | ```"thinaf"``` | None: thin airfoil theory |
-| ```"neuralfoil"``` | ```coordinates```: a Selig-format coordinate file, or ```naca```: a 4-digit code such as ```"0012"```. Optional: ```xtr``` (transition location on both surfaces, default 1: free transition), ```xtr_upper```, ```xtr_lower```, ```n_crit``` (default 9), ```model_size``` (default ```"xlarge"```), ```reference_reynolds```, ```tabulate```, ```table_alpha_step_deg```, ```table_n_re``` |
+| ```"neuralfoil"``` | ```coordinates```: a Selig-format coordinate file, or ```naca```: a 4-digit code such as ```"0012"```. Optional: ```xtr``` (transition location on both surfaces, default 1: free transition), ```xtr_upper```, ```xtr_lower```, ```n_crit``` (default 9), ```model_size``` (default ```"xlarge"```), ```reference_reynolds```, ```table_alpha_step_deg```, ```table_n_re``` |
 
-File names are taken relative to the geometry file's directory, except C81 decks, which are taken relative to the working directory.
+File names are taken relative to the geometry file's directory; a C81 deck or NeuralFoil coordinate file not found there is taken as given, relative to the working directory.
 
 Any airfoil can also have a ```compressibility``` field (see [Compressibility Corrections](#compressibility-corrections)):
 ```JSON
@@ -533,7 +533,7 @@ The wake is taken as straight and moving at the present V, so the delay does not
 
 ### In-Plane Inflow
 
-The Huang&ndash;Peters model normally supplies only the induced velocity along the rotor axis. With `inflow_in_plane` set, the two in-plane components are taken from the gradient of the same velocity potentials, with no new states, following Huang's thesis (Washington University in St. Louis, 2015): the potential gradient above the disk, the adjoint theorem below it, and his downstream composition and blend for the in-plane components. The axial component is unchanged. The radial component is the wake's contraction, so the model's contraction mapping is ignored while the in-plane components are on.
+The Huang&ndash;Peters model normally supplies only the induced velocity along the rotor axis. With `inflow_in_plane` set, the two in-plane components are taken from the gradient of the same velocity potentials, with no new states, following Huang's thesis (Washington University in St. Louis, 2015): the potential gradient above the disk, the adjoint theorem below it, and his downstream composition and blend for the in-plane components. The axial component is unchanged. The radial component is the wake's contraction.
 
 It is meant for hover and low speed, where the wake is convected by the inflow model alone and otherwise does not contract. For the HART-II rotor in hover at C<sub>T</sub> = 0.0046 (`huang_peters`, 40 revolutions), against Landgrebe's generalized hover wake:
 
@@ -543,7 +543,7 @@ It is meant for hover and low speed, where the wake is convected by the inflow m
 | `inflow_in_plane` off | 0.978 / 0.978 / 0.978 | 0.047 / 0.153 / 0.392 | 70.2 kW | 0.50 |
 | `inflow_in_plane` on | 0.921 / 0.866 / 0.787 | 0.078 / 0.205 / 0.508 | 52.7 kW | 0.66 |
 
-The wake contracts to the right radius, but more slowly than measured wakes do over the first revolution, and it still descends too slowly. The run took 19% longer. The contraction mapping failed on this case after nine revolutions (a non-finite circulation).
+The wake contracts to the right radius, but more slowly than measured wakes do over the first revolution, and it still descends too slowly. The run took 19% longer.
 
 In forward flight the in-plane components are not validated and are off in the examples. Against the exact linear solution for single pressure terms, they are within 1&ndash;25% on the disk and above it, but 15&ndash;120% out in the wake downstream of the disk and below it outside the wake, where the axial component is also poor.
 

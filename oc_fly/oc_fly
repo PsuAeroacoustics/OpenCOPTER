@@ -25,21 +25,6 @@ import multiprocessing
 from multiprocessing import Process, JoinableQueue, Queue
 import queue as queue_module
 
-def calculate_sound_power_level(oaspl_db,area):
-
-	spatial_avg_pressure = 0
-	for i in range(23):
-		for j in range(17):
-			ms_pressure_temp = math.exp(oaspl_db[i][j]*0.1)
-			spatial_avg_pressure = spatial_avg_pressure + ms_pressure_temp
-			
-	spatial_avg_pressure = spatial_avg_pressure/(np.size(oaspl_db))
-	print("total number of grid points is", np.size(oaspl_db))
-
-	sound_power_level = 10*np.log10(spatial_avg_pressure) + 10*np.log10(area)
-
-	return sound_power_level
-
 FlightCase = namedtuple("FlightCase", "aircraft condition wake_lengths total_wake computational_parameters results observer acoustics motion_vec_dict trim_vec_dict component_dict name bwi_params")
 
 def find_frame(root_frame, frame_name):

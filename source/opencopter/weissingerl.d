@@ -121,13 +121,9 @@ struct WeissingerL(ArrayContainer AC) {
 	double near_wake_angle;
 
 	this(size_t _elements, ref BladeGeometryT!AC blade, double _radius, double _direction) {
-		import std.stdio : writeln;
-		
 		elements = _elements;
 		radius = _radius;
 		direction = _direction;
-		writeln("elements going in WL model: ", elements);
-		writeln("num_chunks going in WL model: ", elements/chunk_size);
 
 		solved_gamma = new double[elements];
 		solved_gamma[] = 0;
@@ -252,10 +248,8 @@ struct WeissingerL(ArrayContainer AC) {
 		immutable integration_elements = elements;
 
 		auto influence = allocate_dense(elements, elements);
-		//writeln("influence matrix initialized");
 		double[][] _influence_inv = allocate_dense(elements, elements);
 
-		//writeln("defined influence_inv");
 
 		immutable m = integration_elements;
 		// The collocation stations are psi_v = v*PI/(m + 1) for v = 1 .. m, which
@@ -416,7 +410,6 @@ struct WeissingerL(ArrayContainer AC) {
 			}
 		}
 		
-		//writeln("calculated influence_inv matrix");
 	}
 
 	Chunk compute_bound_circulation_band(BS)(auto ref BS blade_state, size_t chunk_idx, double direction_multiplier, Chunk Cl_alpha, Chunk alpha_zero) {

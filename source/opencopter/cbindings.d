@@ -1880,14 +1880,12 @@ extern(C) struct OC_NeuralFoilOptions {
     double xtr_lower;
     int cst_weights_per_side;
     double reference_reynolds;
-    int tabulate;
     double table_alpha_min_deg;
     double table_alpha_max_deg;
     double table_alpha_step_deg;
     double table_re_min;
     double table_re_max;
     int table_n_re;
-    int table_viterna_post_stall;
     double table_viterna_cd_max;
 }
 
@@ -1907,14 +1905,12 @@ extern(C) void oc_neuralfoil_options_default(OC_NeuralFoilOptions* out_options) 
     out_options.xtr_lower = d.xtr_lower;
     out_options.cst_weights_per_side = d.cst_weights_per_side;
     out_options.reference_reynolds = d.reference_reynolds;
-    out_options.tabulate = d.tabulate ? 1 : 0;
     out_options.table_alpha_min_deg = d.table.alpha_min_deg;
     out_options.table_alpha_max_deg = d.table.alpha_max_deg;
     out_options.table_alpha_step_deg = d.table.alpha_step_deg;
     out_options.table_re_min = d.table.re_min;
     out_options.table_re_max = d.table.re_max;
     out_options.table_n_re = d.table.n_re;
-    out_options.table_viterna_post_stall = d.table.viterna_post_stall ? 1 : 0;
     out_options.table_viterna_cd_max = d.table.viterna_cd_max;
 }
 
@@ -1929,14 +1925,12 @@ private NeuralFoilOptions to_neuralfoil_options(const(OC_NeuralFoilOptions)* c) 
     o.xtr_lower = c.xtr_lower;
     o.cst_weights_per_side = c.cst_weights_per_side;
     o.reference_reynolds = c.reference_reynolds;
-    o.tabulate = c.tabulate != 0;
     o.table.alpha_min_deg = c.table_alpha_min_deg;
     o.table.alpha_max_deg = c.table_alpha_max_deg;
     o.table.alpha_step_deg = c.table_alpha_step_deg;
     o.table.re_min = c.table_re_min;
     o.table.re_max = c.table_re_max;
     o.table.n_re = c.table_n_re;
-    o.table.viterna_post_stall = c.table_viterna_post_stall != 0;
     o.table.viterna_cd_max = c.table_viterna_cd_max;
     return o;
 }
@@ -2095,12 +2089,6 @@ extern(C) double oc_airfoil_get_Cl_at(OC_AirfoilModel* af, double alpha, double 
 extern(C) double oc_airfoil_get_Cd_at(OC_AirfoilModel* af, double alpha, double mach, double reynolds, double tip_relief_dmach) {
     auto a = cast(AirfoilModel)af;
     if (a !is null) return a.get_Cd_at(alpha, FlowConditions(mach, reynolds, tip_relief_dmach));
-    return 0.0;
-}
-
-extern(C) double oc_airfoil_lift_curve_slope_at(OC_AirfoilModel* af, double mach) {
-    auto a = cast(AirfoilModel)af;
-    if (a !is null) return a.lift_curve_slope_at(mach);
     return 0.0;
 }
 

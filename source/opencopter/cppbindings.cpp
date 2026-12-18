@@ -512,9 +512,6 @@ double AirfoilModel::get_Cl_at(double a, double m, double re, double dm) const {
 double AirfoilModel::get_Cd_at(double a, double m, double re, double dm) const {
     return ptr_ ? oc_airfoil_get_Cd_at(amp(*this), a, m, re, dm) : 0.0;
 }
-double AirfoilModel::lift_curve_slope_at(double m) const {
-    return ptr_ ? oc_airfoil_lift_curve_slope_at(amp(*this), m) : 0.0;
-}
 
 namespace {
 // The C structs borrow the strings' storage; `options` must outlive the call.
@@ -529,14 +526,12 @@ OC_NeuralFoilOptions to_oc(const NeuralFoilOptions& o) {
     c.xtr_lower = o.xtr_lower;
     c.cst_weights_per_side = o.cst_weights_per_side;
     c.reference_reynolds = o.reference_reynolds;
-    c.tabulate = o.tabulate ? 1 : 0;
     c.table_alpha_min_deg = o.table_alpha_min_deg;
     c.table_alpha_max_deg = o.table_alpha_max_deg;
     c.table_alpha_step_deg = o.table_alpha_step_deg;
     c.table_re_min = o.table_re_min;
     c.table_re_max = o.table_re_max;
     c.table_n_re = o.table_n_re;
-    c.table_viterna_post_stall = o.table_viterna_post_stall ? 1 : 0;
     c.table_viterna_cd_max = o.table_viterna_cd_max;
     return c;
 }

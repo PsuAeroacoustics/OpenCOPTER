@@ -5,7 +5,6 @@ import opencopter.memory;
 import opencopter.math;
 import opencopter.wake;
 
-public import opencopter.inflow.beddos;
 public import opencopter.inflow.huangpeters;
 public import opencopter.inflow.simplewing;
 public import opencopter.inflow.winginflow;
