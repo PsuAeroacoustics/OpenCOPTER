@@ -298,7 +298,7 @@ The legacy model's closer C81 power comes from errors that cancel. Its induced p
 
 Python:
 ```python
-blade.set_near_wake("near_wake", 40*math.pi/180, 2)   # model, angle (rad), num_trailers, inboard_core_radius, tolerance, max_iterations
+blade.set_near_wake("near_wake", 40*math.pi/180, 2)   # model, angle (rad), num_trailers, inboard_core_radius, tolerance, max_iterations, release_smoothing, coherence_angle (rad)
 blade.set_near_wake("legacy")
 ```
 

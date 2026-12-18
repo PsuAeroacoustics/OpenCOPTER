@@ -2668,7 +2668,7 @@ extern(C) void PydMain() {
 			The azimuthal offset for this blade. This is added to the :class:`RotorInputState` azimuth.
 		}),
 		Member!("average_chord", Docstring!q{The dimensional average chord of the blade}),
-		Def!(PyBladeGeometry.set_near_wake, void function(string, double, size_t, double, double, size_t), Docstring!q{
+		Def!(PyBladeGeometry.set_near_wake, void function(string, double, size_t, double, double, size_t, double, double), Docstring!q{
 			Set the bound-circulation and trailed-wake model of a :class:`BladeGeometry`.
 			Set it before creating the aircraft state; changing it later rebuilds the
 			circulation model on the next step.
@@ -2683,11 +2683,6 @@ extern(C) void PydMain() {
 			:param inboard_core_radius: Initial core radius of the inboard trailers, in average chords.
 			:param tolerance: Convergence tolerance of the section lift coefficient.
 			:param max_iterations: Iteration limit of the near-wake solve.
-		}),
-		Def!(PyBladeGeometry.set_trailed_wake_smoothing, void function(double, double), Docstring!q{
-			Smooth the trailed vortices of a :class:`BladeGeometry`, keeping its other near-wake
-			settings. Call it after set_near_wake, which turns both off.
-
 			:param release_smoothing: Half-width, in radians of rotation, of a centred average of the
 				release radii, applied to each point as it ages from one to two half-widths
 				(near_wake model only); 0 is off.

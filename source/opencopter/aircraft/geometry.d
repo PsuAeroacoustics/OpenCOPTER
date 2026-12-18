@@ -841,24 +841,13 @@ extern (C++) struct BladeGeometryT(ArrayContainer AC) {
 
 	/++
 	 +	Set near_wake, checking the settings. model is "near_wake" or
-	 +	"legacy"; the other parameters are the NearWakeSettings fields.
+	 +	"legacy"; the other parameters are the NearWakeSettings fields, the
+	 +	smoothing ones off by default.
 	 +/
-	extern(D) void set_near_wake(string model = "near_wake", double angle = 40.0*PI/180.0, size_t num_trailers = 0, double inboard_core_radius = 1.5, double tolerance = 1.0e-8, size_t max_iterations = 50) {
+	extern(D) void set_near_wake(string model = "near_wake", double angle = 40.0*PI/180.0, size_t num_trailers = 0, double inboard_core_radius = 1.5, double tolerance = 1.0e-8, size_t max_iterations = 50, double release_smoothing = 0.0, double coherence_angle = 0.0) {
 		enforce(model == "near_wake" || model == "legacy", "set_near_wake: model must be \"near_wake\" or \"legacy\", not \""~model~"\"");
-		immutable settings = NearWakeSettings(model.to!BoundCirculationModel, angle, num_trailers, inboard_core_radius, tolerance, max_iterations);
+		immutable settings = NearWakeSettings(model.to!BoundCirculationModel, angle, num_trailers, inboard_core_radius, tolerance, max_iterations, release_smoothing, coherence_angle);
 		enforce(settings.valid(), "set_near_wake: invalid settings");
-		near_wake = settings;
-	}
-
-	/++
-	 +	Set NearWakeSettings.release_smoothing and coherence_angle (radians of
-	 +	rotation), keeping the other near-wake settings; 0 turns either off.
-	 +/
-	extern(D) void set_trailed_wake_smoothing(double release_smoothing, double coherence_angle) {
-		auto settings = near_wake;
-		settings.release_smoothing = release_smoothing;
-		settings.coherence_angle = coherence_angle;
-		enforce(settings.valid(), "set_trailed_wake_smoothing: the angles must be finite and not negative");
 		near_wake = settings;
 	}
 
@@ -1414,15 +1403,15 @@ unittest {
 	BladeGeometry g;
 	assertThrown(g.set_near_wake("near_wake", double.infinity));
 	assertThrown(g.set_near_wake("near_wake", double.nan));
-	// The smoothing angles keep the other settings and must be finite, >= 0.
-	g.set_near_wake("near_wake", 0.5, 3);
-	g.set_trailed_wake_smoothing(0.05, 0.25);
+	// The smoothing angles must be finite and not negative; a refused
+	// setting leaves the earlier ones.
+	g.set_near_wake("near_wake", 0.5, 3, 1.5, 1.0e-8, 50, 0.05, 0.25);
 	assert(g.near_wake.release_smoothing == 0.05 && g.near_wake.coherence_angle == 0.25);
 	assert(g.near_wake.angle == 0.5 && g.near_wake.num_trailers == 3);
-	assertThrown(g.set_trailed_wake_smoothing(-0.1, 0));
-	assertThrown(g.set_trailed_wake_smoothing(0, double.nan));
+	assertThrown(g.set_near_wake("near_wake", 0.5, 3, 1.5, 1.0e-8, 50, -0.1, 0));
+	assertThrown(g.set_near_wake("near_wake", 0.5, 3, 1.5, 1.0e-8, 50, 0, double.nan));
 	assert(g.near_wake.release_smoothing == 0.05);
-	// set_near_wake starts from the defaults, smoothing off.
+	// Left out, both are off.
 	g.set_near_wake("near_wake");
 	assert(g.near_wake.release_smoothing == 0 && g.near_wake.coherence_angle == 0);
 	assertNotThrown(g.set_near_wake("near_wake", 0.5));

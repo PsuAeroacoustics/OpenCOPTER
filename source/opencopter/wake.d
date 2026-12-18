@@ -1226,6 +1226,16 @@ unittest {
 }
 
 /++
+ +	Raised-cosine weight of a point offset points from the centre of a
+ +	window of half_width points on either side: 1 at the centre, falling
+ +	to (but not reaching) 0 just outside the window.
+ +/
+double raised_cosine_weight(double offset, size_t half_width) {
+	import std.math : cos, PI;
+	return 0.5 + 0.5*cos(PI*offset/(half_width + 1.0));
+}
+
+/++
  +	Radial moves, this step, of the trailed-vortex points released age
  +	steps ago, for age = half_width..2*half_width, with the release radii
  +	history (newest first, at least 3*half_width + 1 long). Each point's
@@ -1240,11 +1250,12 @@ void release_smoothing_moves(const double[] history, size_t half_width, double[]
 	import std.math : cos, PI;
 	immutable size_t h = half_width;
 	assert(history.length >= 3*h + 1 && moves.length == h + 1);
+	// Ramp k of h + 1: the cumulative share of the move applied by then.
 	double ramp(long k) { return k <= 0 ? 0.0 : k > h ? 1.0 : 0.5 - 0.5*cos(PI*k/(h + 1.0)); }
 	foreach(a; h..2*h + 1) {
 		double sum = 0, weight = 0;
 		foreach(j; a - h..a + h + 1) {
-			immutable double w = 0.5 + 0.5*cos(PI*(cast(long)j - cast(long)a)/(h + 1.0));
+			immutable double w = raised_cosine_weight(cast(long)j - cast(long)a, h);
 			sum += w*history[j];
 			weight += w;
 		}
@@ -1262,26 +1273,25 @@ unittest {
 	foreach(i, ref v; linear) v = 0.9 - 0.001*i;
 	release_smoothing_moves(linear, h, moves);
 	foreach(m; moves) assert(abs(m) < 1e-14);
-	// A point stepped out from its neighbours ends at their average, the
-	// moves over its ages adding up to the whole move.
+	// A point stepped out from its neighbours ends at their centred average
+	// (filament_average's), the moves over its ages adding up to the whole
+	// move.
 	double total = 0;
+	auto shifted = new double[3*h + 1];
 	foreach(step; 0..h + 1) {
 		// the point is aged h + step after h + step more releases
-		auto shifted = new double[3*h + 1];
 		shifted[] = 0.9;
 		shifted[h + step] = 0.8;
 		release_smoothing_moves(shifted, h, moves);
 		total += moves[step];
 		assert(moves[step] > 0);
 	}
-	double sum = 0, weight = 0;
-	foreach(j; 0..2*h + 1) {
-		import std.math : cos, PI;
-		immutable double w = 0.5 + 0.5*cos(PI*(cast(long)j - cast(long)h)/(h + 1.0));
-		sum += w*(j == h ? 0.8 : 0.9);
-		weight += w;
-	}
-	assert(isClose(total, sum/weight - 0.8));
+	auto centred = new double[2*h + 1];
+	auto averaged = new double[2*h + 1];
+	centred[] = 0.9;
+	centred[h] = 0.8;
+	filament_average(centred, averaged, h);
+	assert(isClose(total, averaged[h] - 0.8));
 }
 
 /++
@@ -1293,23 +1303,28 @@ unittest {
  +	stay NaN.
  +/
 void filament_average(const double[] values, double[] averaged, size_t half_width) {
-	import std.math : cos, isNaN, PI;
+	import std.math : isNaN;
 	import std.algorithm : min;
 	assert(values.length == averaged.length);
 	immutable size_t n = values.length;
+	// weights[h][h + offset]: the windows of every width the ends narrow to.
+	auto weights = new double[][half_width + 1];
+	foreach(h, ref w; weights) {
+		w = new double[2*h + 1];
+		foreach(o; 0..2*h + 1) w[o] = raised_cosine_weight(cast(double)o - cast(double)h, h);
+	}
 	foreach(i; 0..n) {
 		if(isNaN(values[i])) {
 			averaged[i] = values[i];
 			continue;
 		}
 		immutable size_t h = min(half_width, i, n - 1 - i);
+		const double[] w = weights[h];
 		double sum = 0, weight = 0;
 		foreach(j; i - h..i + h + 1) {
 			if(isNaN(values[j])) continue;
-			immutable double offset = cast(double)j - cast(double)i;
-			immutable double w = 0.5 + 0.5*cos(PI*offset/(h + 1.0));
-			sum += w*values[j];
-			weight += w;
+			sum += w[j + h - i]*values[j];
+			weight += w[j + h - i];
 		}
 		averaged[i] = sum/weight;
 	}
@@ -1609,12 +1624,24 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 			// their centred average (after the convection below).
 			immutable size_t smoothing_points = centroid_release && blade_geo.near_wake.release_smoothing > 0
 				? cast(size_t)(blade_geo.near_wake.release_smoothing/abs(omega*dt) + 0.5) : 0;
+			// Half-length, in points, of the convection-velocity average below.
+			immutable size_t coherence_points = blade_geo.near_wake.coherence_angle > 0
+				? cast(size_t)(blade_geo.near_wake.coherence_angle/abs(omega*dt) + 0.5) : 0;
+			immutable bool coherent = coherence_points > 0;
 			if(smoothing_points > 0) {
 				auto stored = &wake_history.history[0].rotor_wakes[rotor_idx].release_history[blade_idx];
 				if((*stored).length != 1 + num_inboard) *stored = new double[][1 + num_inboard];
 				foreach(k; 0..1 + num_inboard) {
 					immutable double raw = k == 0 ? release.tip_r : release.inboard[k - 1].r;
-					(*stored)[k] = raw ~ (*stored)[k][0..min($, 3*smoothing_points)];
+					auto radii = &(*stored)[k];
+					if((*radii).length < 3*smoothing_points + 1) {
+						*radii = raw ~ *radii;
+					} else {
+						// Full: drop the oldest, in place.
+						*radii = (*radii)[0..3*smoothing_points + 1];
+						foreach_reverse(i; 1..(*radii).length) (*radii)[i] = (*radii)[i - 1];
+						(*radii)[0] = raw;
+					}
 				}
 			}
 
@@ -1699,12 +1726,13 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 					: &wake_history.history[1].rotor_wakes[rotor_idx].inboard_trailers[blade_idx].trailing_filaments[trailer_idx - 1].chunks;
 				// With a coherence angle the velocities of the whole filament are
 				// found first (pass 0) and averaged along it before any point moves
-				// (pass 1); without one there is a single pass, as before.
-				immutable size_t coherence_points = blade_geo.near_wake.coherence_angle > 0
-					? cast(size_t)(blade_geo.near_wake.coherence_angle/abs(omega*dt) + 0.5) : 0;
-				immutable bool coherent = coherence_points > 0;
-				double[][3] filament_velocity;
-				if(coherent) foreach(k; 0..3) filament_velocity[k] = new double[(*previous_chunks).length*chunk_size];
+				// (pass 1); without one there is a single pass, as before. The
+				// buffers are kept from step to step.
+				static double[][3] raw_velocity, filament_velocity;
+				if(coherent) foreach(k; 0..3) {
+					raw_velocity[k].length = (*previous_chunks).length*chunk_size;
+					filament_velocity[k].length = (*previous_chunks).length*chunk_size;
+				}
 				foreach(pass; 0..(coherent ? 2 : 1))
 				foreach(c_idx, ref chunk; (*previous_chunks)) {
 
@@ -1712,10 +1740,6 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 
 					if(coherent && pass == 1) {
 						foreach(k; 0..3) global_infow[k][] = filament_velocity[k][c_idx*chunk_size..(c_idx + 1)*chunk_size];
-						// The fuselage's velocity is steady and smooth: added point by
-						// point, not averaged, so the filament keeps its path around the
-						// body.
-						if(ac_state.fuselage !is null) global_infow += ac_state.fuselage.velocity_at(chunk.x, chunk.y, chunk.z);
 					} else {
 					foreach(i_rotor_idx, ref interacting_rotor; ac_state.rotor_states) {
 						if((i_rotor_idx == 0) && (rotor_idx == 1) && wake_history.hybrid) {
@@ -1775,21 +1799,21 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 						global_infow += wing_state.inflow_model.frame.global_matrix * local_wing_inflow; //back corrected!!
 					}
 
-					if(ac_state.fuselage !is null && !coherent) {
-						global_infow += ac_state.fuselage.velocity_at(chunk.x, chunk.y, chunk.z);
-					}
-
 					if(coherent) {
 						// Pass 0: keep the velocities; average them once all are in.
-						foreach(k; 0..3) filament_velocity[k][c_idx*chunk_size..(c_idx + 1)*chunk_size] = global_infow[k][];
+						foreach(k; 0..3) raw_velocity[k][c_idx*chunk_size..(c_idx + 1)*chunk_size] = global_infow[k][];
 						if(c_idx + 1 == (*previous_chunks).length) {
-							foreach(k; 0..3) {
-								auto raw = filament_velocity[k].dup;
-								filament_average(raw, filament_velocity[k], coherence_points);
-							}
+							foreach(k; 0..3) filament_average(raw_velocity[k], filament_velocity[k], coherence_points);
 						}
 						continue;
 					}
+					}
+
+					// The fuselage's velocity is steady and smooth: added point by
+					// point, never averaged, so the filament keeps its path around
+					// the body.
+					if(ac_state.fuselage !is null) {
+						global_infow += ac_state.fuselage.velocity_at(chunk.x, chunk.y, chunk.z);
 					}
 
 					immutable Chunk v_x = freestream[0] + global_infow[0][];
@@ -1871,28 +1895,31 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 
 				// Release smoothing: move the points aged smoothing_points to
 				// twice that radially, in the rotor plane, a share of the way to
-				// the centred average of the release radii about their own.
-				if(smoothing_points > 0 && 2*smoothing_points < (*current_chunks).length*chunk_size) {
-					const double[] history = wake_history.history[0].rotor_wakes[rotor_idx].release_history[blade_idx][trailer_idx];
-					if(history.length == 3*smoothing_points + 1) {
-						auto moves = new double[smoothing_points + 1];
-						release_smoothing_moves(history, smoothing_points, moves);
-						foreach(a; smoothing_points..2*smoothing_points + 1) {
-							static if(AC == ArrayContainer.none) auto pc = &(*current_chunks)[a/chunk_size];
-							else auto pc = (*current_chunks)[a/chunk_size];
-							immutable size_t lane = a%chunk_size;
-							immutable double ex = pc.release_x[lane], ey = pc.release_y[lane];
-							immutable double en = sqrt(ex*ex + ey*ey);
-							if(!(en > 1.0e-3)) continue;
-							immutable double dr = moves[a - smoothing_points]*ac.rotors[rotor_idx].radius;
-							auto dir = Vector!(4, Chunk)(0);
-							dir[0][] = ex/en;
-							dir[1][] = ey/en;
-							immutable g = rotor.inflow_model.frame.global_matrix*dir;
-							pc.x[lane] += dr*g[0][0];
-							pc.y[lane] += dr*g[1][0];
-							pc.z[lane] += dr*g[2][0];
-						}
+				// the centred average of the release radii about their own; their
+				// release points move with them.
+				const double[] radii_history = smoothing_points > 0
+					? wake_history.history[0].rotor_wakes[rotor_idx].release_history[blade_idx][trailer_idx] : null;
+				if(smoothing_points > 0 && 2*smoothing_points < (*current_chunks).length*chunk_size
+					&& radii_history.length == 3*smoothing_points + 1) {
+					static double[] moves;
+					moves.length = smoothing_points + 1;
+					release_smoothing_moves(radii_history, smoothing_points, moves);
+					immutable Mat4 to_global = rotor.inflow_model.frame.global_matrix;
+					foreach(a; smoothing_points..2*smoothing_points + 1) {
+						static if(AC == ArrayContainer.none) auto pc = &(*current_chunks)[a/chunk_size];
+						else auto pc = (*current_chunks)[a/chunk_size];
+						immutable size_t lane = a%chunk_size;
+						immutable double ex = pc.release_x[lane], ey = pc.release_y[lane];
+						immutable double en = sqrt(ex*ex + ey*ey);
+						if(!(en > 1.0e-3)) continue;
+						immutable double move = moves[a - smoothing_points];
+						immutable double dr = move*ac.rotors[rotor_idx].radius;
+						immutable Vec4 g = to_global*Vec4(ex/en, ey/en, 0, 0);
+						pc.x[lane] += dr*g[0];
+						pc.y[lane] += dr*g[1];
+						pc.z[lane] += dr*g[2];
+						pc.release_x[lane] = ex*(en + move)/en;
+						pc.release_y[lane] = ey*(en + move)/en;
 					}
 				}
 			}

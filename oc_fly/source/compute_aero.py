@@ -199,12 +199,10 @@ def apply_near_wake(blade, settings):
 		int(settings.get('num_trailers', 0)),
 		float(settings.get('inboard_core_radius', 1.5)),
 		float(settings.get('tolerance', 1.0e-8)),
-		int(settings.get('max_iterations', 50))
+		int(settings.get('max_iterations', 50)),
+		float(settings.get('release_smoothing_deg', 0.0))*math.pi/180.0,
+		float(settings.get('coherence_deg', 0.0))*math.pi/180.0
 	)
-	release_smoothing = float(settings.get('release_smoothing_deg', 0.0))*math.pi/180.0
-	coherence = float(settings.get('coherence_deg', 0.0))*math.pi/180.0
-	if release_smoothing != 0.0 or coherence != 0.0:
-		blade.set_trailed_wake_smoothing(release_smoothing, coherence)
 
 def build_blade_airfoil(blade_object, elements, r_c, geom_directory):
 	"""Build a blade's BladeAirfoil from its 'airfoils' list and apply its airfoil settings.

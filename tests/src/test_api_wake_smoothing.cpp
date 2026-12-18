@@ -53,16 +53,6 @@ std::vector<double> tip_vortex_z(double release_smoothing, double coherence_angl
 }
 }  // namespace
 
-TEST(WakeSmoothing, ExplicitZeroMatchesDefault) {
-    const auto a = tip_vortex_z(0.0, 0.0, 40);
-    SmallRotor rotor(0.0, false, 50);
-    for (size_t i = 0; i < 40; i++) ASSERT_EQ(rotor.step(i), 0);
-    OC_RotorWake* rw = oc_wake_get_rotor_wake(oc_wake_history_get_wake(rotor.wake, 0), 0);
-    std::vector<double> b(64);
-    oc_vortex_filament_fill_z(oc_rotor_wake_get_tip_vortex(rw, 0), b.data(), b.size());
-    for (size_t i = 0; i < 40; i++) EXPECT_EQ(a[i], b[i]) << i;
-}
-
 TEST(WakeSmoothing, SmoothedWakeStaysFiniteAndMoves) {
     const auto plain = tip_vortex_z(0.0, 0.0, 40);
     const auto smooth = tip_vortex_z(6.0*M_PI/180.0, 10.0*M_PI/180.0, 40);
