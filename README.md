@@ -790,6 +790,33 @@ Current results (C81, `near_wake`, Huang&ndash;Peters (2,1), `r_0` 0.85):
 
 The in-plane thickness pulses line up in shape and time. The BVI pulses below the rotor have the measured sign and timing to within a few degrees, but about half the measured amplitude, and at mics 4 and 10 they arrive early, so their correlation is low. Thrust needs 0.24&deg; more collective than measured and &theta;<sub>1s</sub> is 0.56&deg; off (1.6&deg; before oc_fly passed the flapping velocity in the right units). The leading-edge pressure has the measured shape and BVI events (correlation 0.77) but half the level, at a station within half a chord of the tip.
 
+### Harrington Rotor 1 in Hover
+
+`oc_fly/example/harrington` holds Harrington's rotor 1 (NACA TN 2318, 1951) in hover, both alone and as a coaxial pair: two blades, R = 3.81 m, tapered and untwisted, thickness from 30% at the root to 13% at the tip, tip speed 152 m/s, rotors 0.19R apart. The report gives the polar of thrust against torque, not pitch, so `harrington.py` trims each point to its C<sub>T</sub> and compares the torque and the figure of merit with the polar digitized in `harrington_rotor1.csv`. Each coaxial rotor is trimmed to half the thrust; the test balanced their torques.
+
+```
+	python3 oc_fly/example/harrington/harrington.py run OUT [--config single coaxial] [--xtr 0.05] [--thrust-scaled]
+	python3 oc_fly/example/harrington/harrington.py compare OUT --plot harrington.png
+```
+
+C<sub>Q</sub> error against the measured polar (coefficients on one disk, 24 revolutions):
+
+| C<sub>T</sub> | single, free transition | single, tripped at 5% | coaxial, free transition | coaxial, tripped at 5% |
+|---|---|---|---|---|
+| 0.0005 / 0.001 | &minus;27% | +2% | &minus;33% | &minus;8% |
+| 0.002 | &minus;19% | &minus;7% | &minus;33% | &minus;15% |
+| 0.003 | &minus;20% | &minus;14% | &minus;34% | &minus;22% |
+| 0.0035 / 0.0055 | &minus;22% | &minus;17% | &minus;41% | &minus;35% |
+
+(The first and last rows are at the lowest and highest thrusts of each sweep: 0.0005 and 0.0035 single, 0.001 and 0.0055 coaxial.)
+
+Two things are missing, and they add:
+
+- **Profile power.** At low thrust the torque is nearly all profile drag. With the default free transition at n<sub>crit</sub> = 4 the thick inboard sections keep laminar flow over much of the chord, and the torque is a quarter low; tripped at 5% chord it is within 2%. At these Reynolds numbers, about 1.1 million at the tip, `xtr` is the better choice for this blade (see the transition note under [libNeuralFoil](#libneuralfoil)).
+- **Induced power, which is too low and grows too slowly with thrust.** Even tripped, the single rotor's error grows to &minus;17% at C<sub>T</sub> = 0.0035, and the figure of merit to 0.73 against 0.61 measured. In the coaxial rotor the two rotors do not interact: at C<sub>T</sub> = 0.004 the pair's torque is within 1% of two isolated rotors at 0.002 each (the upper rotor 9% below, the lower 5% above), where the measured pair needs about 1.4 times their induced torque, close to momentum theory's &radic;2 for coincident rotors. With the free-transition sections the coaxial figure of merit exceeds 1 above C<sub>T</sub> = 0.005. The wake is kept for 8 to 9 revolutions, well past the lower rotor, so this is the Huang&ndash;Peters field the wake is advected in (see [Inflow Order](#inflow-order)), not a short wake. `--thrust-scaled` (`inflow_thrust_scaled_loads`) makes it worse, &minus;36% single at C<sub>T</sub> = 0.002 and &minus;54% coaxial at 0.0055: the stronger field convects the wake away faster, and the blade-induced loads fall.
+
+This case is therefore a check on hover induced power, and is failing now; the Caradonna&ndash;Tung case, with its thrust 30% high at a given pitch, shows the same deficit from the other side.
+
 ### ROBIN Fuselage Pressures
 
 `oc_fly/example/robin` holds the ROBIN (Rotor Body Interaction) fuselage of the NASA Langley tests with a four-bladed rotor in forward flight, at &mu; = 0.151 and 0.231, C<sub>T</sub>/&sigma; = 0.066, shaft 3&deg; forward (Mineck and Gorton, NASA/TM-2000-210286). The data are the time-averaged pressures along the body's top centreline, from the report's tables (`robin_top_centreline.csv`), as C<sub>p,mod</sub> = (p &minus; p<sub>&infin;</sub>)/(&rho;V<sub>tip</sub><sup>2</sup>) &times; 100, the report's form; at &mu; = 0.151 the file also has the range over a revolution.
