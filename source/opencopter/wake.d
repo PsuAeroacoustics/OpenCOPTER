@@ -1409,6 +1409,25 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 						global_infow += interacting_rotor.inflow_model.frame.global_matrix * local_inflow;  //back corrected!!
 					}
 
+					// The wings' induced velocity, as for the trailed filaments.
+					foreach(wing_idx, ref wing_state; ac_state.wing_states) {
+						auto xyz_chunk = Vector!(4, Chunk)(1.0);
+
+						xyz_chunk.mData[0][] = chunk.x[];
+						xyz_chunk.mData[1][] = chunk.y[];
+						xyz_chunk.mData[2][] = chunk.z[];
+
+						auto xyz_wing = wing_state.inflow_model.frame.inverse_global_matrix * xyz_chunk;
+						auto wing_ind_vel = wing_state.inflow_model.compute_wing_induced_vel_on_blade(xyz_wing[0], xyz_wing[1], xyz_wing[2]);
+
+						auto local_wing_inflow = Vector!(4, Chunk)(0);
+						local_wing_inflow[0][] = wing_ind_vel.v_x[];
+						local_wing_inflow[1][] = wing_ind_vel.v_y[];
+						local_wing_inflow[2][] = wing_ind_vel.v_z[];
+
+						global_infow += wing_state.inflow_model.frame.global_matrix * local_wing_inflow;
+					}
+
 					if(ac_state.fuselage !is null) {
 						global_infow += ac_state.fuselage.velocity_at(chunk.x, chunk.y, chunk.z);
 					}
