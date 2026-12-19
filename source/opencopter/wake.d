@@ -1353,6 +1353,18 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 					chunk.y[] = blade_state.chunks[c_idx].y[];
 					chunk.z[] = blade_state.chunks[c_idx].z[];
 
+					// Where the points leave the blade, for an own-rotor inflow
+					// model that convects the wake by it.
+					{
+						auto position = Vector!(4, Chunk)(1);
+						position[0][] = chunk.x[];
+						position[1][] = chunk.y[];
+						position[2][] = chunk.z[];
+						immutable local = rotor.inflow_model.frame.inverse_global_matrix * position;
+						chunk.release_x[] = local[0][]/ac.rotors[rotor_idx].radius;
+						chunk.release_y[] = local[1][]/ac.rotors[rotor_idx].radius;
+					}
+
 					chunk.gamma[] = wake_history.history[0].rotor_wakes[rotor_idx].last_gammas[blade_idx][c_idx][] - blade_state.chunks[c_idx].gamma[];
 					//writeln("wake_last_gamma = ", wake_history.history[0].rotor_wakes[rotor_idx].last_gammas[blade_idx][c_idx][]);
 					//writeln("current blade gamma = ", blade_state.chunks[c_idx].gamma[]);
@@ -1398,7 +1410,14 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 
 				foreach(c_idx, ref chunk; source_filament.chunks) {
 
-					immutable VelocityQuery query = { receiver: Receiver.shed, rotor_idx: rotor_idx, blade_idx: blade_idx };
+					// The own rotor's inflow model may convect the points by where
+					// they left the blade, as it does the trailed vortices.
+					immutable size_t rate = wake_history.history[0].rotor_wakes[rotor_idx].shed_update_rate;
+					immutable size_t filament_idx = released ? shed_idx + 1 : shed_idx;
+					TrailedPoints points = { x: chunk.release_x, y: chunk.release_y, tip_vortex: false };
+					points.age[] = (filament_idx*rate + time_step % rate)*dt*omega;
+					VelocityQuery query = { receiver: Receiver.shed, rotor_idx: rotor_idx, blade_idx: blade_idx };
+					query.release = &points;
 					immutable velocity = field.velocity_at(query, chunk.x, chunk.y, chunk.z);
 					immutable Chunk v_x = velocity[0][];
 					immutable Chunk v_y = velocity[1][];
@@ -1410,6 +1429,8 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 						shed_filament.chunks[c_idx].phi[] = chunk.phi[];
 						shed_filament.chunks[c_idx].r_0[] = chunk.r_0[];
 						shed_filament.chunks[c_idx].r_c[] = chunk.r_c[];
+						shed_filament.chunks[c_idx].release_x[] = chunk.release_x[];
+						shed_filament.chunks[c_idx].release_y[] = chunk.release_y[];
 					}
 					shed_filament.chunks[c_idx].x[] = chunk.x[] + dt*v_x[];
 					shed_filament.chunks[c_idx].y[] = chunk.y[] + dt*v_y[];
