@@ -188,30 +188,13 @@ extern(C++) struct WingLiftSurfT(ArrayContainer AC){
 	}
 }
 
-void print_wing_vortex_nodes(WLS)(auto ref WLS wing_lifting_surf, size_t _spanwise_chunks){
-    foreach(wp_idx, ref wp_lift_surf; wing_lifting_surf.wing_part_lift_surf){
-        foreach(sf_idx, ref spanwise_filament; wp_lift_surf.spanwise_filaments){
-            foreach(c_idx;0.._spanwise_chunks){
-                writeln("sf_idx =", sf_idx);
-                writeln("filament x = ", spanwise_filament.chunks[c_idx].x);
-                writeln("filament y = ", spanwise_filament.chunks[c_idx].y);
-                writeln("filament z = ", spanwise_filament.chunks[c_idx].z);
-            }
-        }
-    }
-}
-
 void set_wing_vortex_geometry(WLS,WG)(auto ref WLS wing_lifting_surf, auto ref WG wing_geometry, size_t _spanwise_chunks, size_t _chordwise_nodes){
     
     import std.math : cos,tan, PI;
     auto span_vr_nodes = generate_spanwise_vortex_nodes(_spanwise_chunks*chunk_size);
-    writeln("span_vr_nodes = ", span_vr_nodes);
     //auto span_vr_nodes_left = generate_spanwise_vortex_nodes(_spanwise_chunks*chunk_size);
     auto chord_vr_nodes = generate_chordwise_votex_nodes(_chordwise_nodes);
 
-    writeln("chord_vr_nodes = ", chord_vr_nodes);
-    writeln("chord = ", wing_geometry.wing_parts[0].chunks[0].chord[]);
-    writeln("Le_sweep = ", wing_geometry.wing_parts[0].le_sweep_angle);
 
     foreach(wp_idx, ref wp_lift_surf; wing_lifting_surf.wing_part_lift_surf){
         immutable side = wing_part_side(wing_geometry, wp_idx);
@@ -248,7 +231,6 @@ void set_wing_vortex_geometry(WLS,WG)(auto ref WLS wing_lifting_surf, auto ref W
             }
         }
     }
-    print_wing_vortex_nodes(wing_lifting_surf, _spanwise_chunks);
 }
 
 
@@ -526,13 +508,9 @@ struct VortexLatticeT(ArrayContainer AC) {
         chord_elements = _chord_elements;
 
         immutable wing_AR = (2*2*wing.wing_span)/(wing.wing_root_chord + wing.wing_tip_chord);
-        writeln("wing_AR = ", wing_AR);
         immutable lamda = wing.wing_tip_chord/wing.wing_root_chord;
-        writeln("lamda : ", lamda);
         immutable delta_m = 4*(lamda - 1)/(wing_AR * (lamda +1));
-        writeln("delta_m : ", delta_m);
         immutable m_LE = tan(wing.le_sweep_angle*PI/180.0);
-        writeln("m_LE : ", m_LE);
 
         immutable chunks = span_elements*chord_elements/chunk_size;
 
@@ -688,7 +666,6 @@ struct VortexLatticeT(ArrayContainer AC) {
 				influence_inv[r][ch][] = _influence_inv[r][ch*chunk_size..ch*chunk_size+chunk_size];
 			}
 		}
-        writeln("inf_inv= ", influence_inv);
     }
 
     void compute_d_gamma_coefficients(WLS,WS)(auto ref WLS wing_lift_surface, auto ref WS wing_part_state, size_t wp_idx, size_t span_chunk_idx, size_t chord_node_idx){ 
