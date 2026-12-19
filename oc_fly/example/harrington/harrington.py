@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""Harrington's rotor 1 in hover, single and coaxial, against NACA TN 2318.
+
+Runs oc_fly over a sweep of thrust coefficients, each point trimmed to its C_T
+(the report gives no collective pitches, so the comparison is torque against
+thrust), and compares the torque and the figure of merit with the measured
+polar in harrington_rotor1.csv. The coaxial rotors are each trimmed to half the
+total thrust; Harrington balanced their torques instead, which moves the split
+by a few percent.
+
+	python3 harrington.py run OUT [--config single coaxial] [--revs 24] [--jobs 4] [--thrust-scaled]
+	python3 harrington.py compare OUT [--plot harrington_rotor1.png]
+
+With --thrust-scaled the Huang-Peters field takes the strength its thrust calls
+for (inflow_thrust_scaled_loads; see the README's Huang-Peters notes). By
+default the field off the disk is 2/pi of that, and in the coaxial rotor the
+lower rotor feels the upper rotor's field directly.
+
+Run with the OpenCOPTER python module importable (PYTHONPATH at the repository
+root, as for oc_fly).
+"""
+import argparse
+import csv
+import glob
+import json
+import math
+import os
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.abspath(os.path.join(HERE, '..', '..', '..'))
+OC_FLY = os.path.join(REPO, 'oc_fly', 'oc_fly')
+
+RADIUS = 3.81	# m, 12.5 ft
+TIP_SPEED = 152.4	# m/s, 500 ft/s
+OMEGA = TIP_SPEED/RADIUS
+RHO = 1.225	# not in the report; no coefficient here depends on it
+SOS = 340.3	# not in the report either (tip Mach 0.45)
+# Total C_T of each run.
+TARGETS = {
+	'single': [0.0005, 0.0010, 0.0015, 0.0020, 0.0025, 0.0030, 0.0035],
+	'coaxial': [0.0010, 0.0020, 0.0030, 0.0040, 0.0050, 0.0055],
+}
+ROTORS = {'single': [('Rotor', OMEGA)], 'coaxial': [('Upper Rotor', -OMEGA), ('Lower Rotor', OMEGA)]}
+
+
+def params(config, c_t, revs, thrust_scaled = False):
+	rotors = ROTORS[config]
+	return {
+		'computational_parameters': {
+			'd_psi': 1.0, 'spanwise_elements': 48, 'shed_history_angle': [45]*len(rotors),
+			# With no freestream, 4 gives 8 revolutions of wake.
+			'wake_trail_distance': [4]*len(rotors), 'shed_release_angle': 1.0,
+			'convergence_criteria': 5e-05, 'convergence_type': 'run_for',
+			'r_0': [0.85]*len(rotors), 'a1': 1e-05, 'post_conv_revolutions': 2,
+		},
+		'flight_conditions': [{
+			'name': f'ct{c_t:.4f}', 'aoa': 0.0, 'density': RHO, 'sos': SOS, 'V_inf': 0.0,
+			'c_t': [c_t/len(rotors)]*len(rotors),
+			'trim_frame': 'pitch hinge',
+			'motion': [{'frame': name, 'blade_element_func': 'rotation', 'omega': omega} for name, omega in rotors],
+			# Hover as for the Caradonna-Tung case: order (6, 4), and the
+			# in-plane inflow, which contracts the wake.
+			'inflow_model': 'huang_peters', 'inflow_in_plane': True,
+			'inflow_order': [6, 4], 'run_for': revs,
+			'inflow_thrust_scaled_loads': thrust_scaled,
+		}],
+	}
+
+
+def run_one(out, config, c_t, revs, thrust_scaled = False):
+	d = os.path.join(out, config, f'ct{c_t:.4f}')
+	os.makedirs(d, exist_ok = True)
+	pf = os.path.join(d, 'params.json')
+	with open(pf, 'w') as f:
+		json.dump(params(config, c_t, revs, thrust_scaled), f, indent = 1)
+	env = dict(os.environ, PYTHONPATH = os.pathsep.join(filter(None, [REPO, os.environ.get('PYTHONPATH')])))
+	with open(os.path.join(d, 'stdout.log'), 'w') as log:
+		subprocess.run([sys.executable, OC_FLY, '--aero', '-input_geom', os.path.join(HERE, f'harrington_{config}.json5'), '-input_param', pf],
+			cwd = d, stdout = log, stderr = subprocess.STDOUT, env = env)
+	ok = bool(glob.glob(os.path.join(d, '**', 'results.mat'), recursive = True))
+	return f'{config} C_T {c_t:.4f}: {"done" if ok else "FAILED, see " + os.path.join(d, "stdout.log")}'
+
+
+def measured():
+	with open(os.path.join(HERE, 'harrington_rotor1.csv')) as f:
+		rows = list(csv.DictReader(line for line in f if not line.startswith('#')))
+	data = {}
+	for r in rows:
+		data.setdefault(r['configuration'], []).append((float(r['C_T']), float(r['C_Q'])))
+	return {k: np.array(sorted(v)) for k, v in data.items()}
+
+
+def computed(out, config):
+	"""(C_T, C_Q) of each finished run, totals on one disk."""
+	import scipy.io
+	points = []
+	for mat in sorted(glob.glob(os.path.join(out, config, 'ct*', '**', 'results.mat'), recursive = True)):
+		m = scipy.io.loadmat(mat)
+		c_t = float(np.sum(np.ravel(m['rotor_c_t'])))
+		torque = float(np.sum(np.abs(np.ravel(m['average_torques']))))
+		points.append((c_t, torque/(RHO*math.pi*RADIUS**3*TIP_SPEED**2)))
+	return np.array(sorted(points))
+
+
+def figure_of_merit(c_t, c_q):
+	return np.where(c_q > 0, np.clip(c_t, 0, None)**1.5/(math.sqrt(2)*c_q), np.nan)
+
+
+def compare(out, plot):
+	data = measured()
+	curves = {}
+	for config in ('single', 'coaxial'):
+		model = computed(out, config)
+		if not len(model):
+			continue
+		curves[config] = model
+		meas = data[config]
+		# The measured torque at the model's thrusts, from a quadratic fit of the
+		# measured polar (C_Q against C_T), which smooths the reading scatter.
+		fit = np.polyfit(meas[:, 0], meas[:, 1], 2)
+		print(f'\n{config}: rotor 1, 500 ft/s (coefficients on one disk)')
+		print(f'{"C_T":>8} {"C_Q oc_fly":>11} {"C_Q meas":>10} {"error":>7} {"FM oc_fly":>10} {"FM meas":>8}')
+		for c_t, c_q in model:
+			c_q_meas = np.polyval(fit, c_t)
+			print(f'{c_t:8.5f} {c_q:11.3e} {c_q_meas:10.3e} {100*(c_q/c_q_meas - 1):+6.1f}% '
+				f'{figure_of_merit(c_t, c_q):10.3f} {figure_of_merit(c_t, c_q_meas):8.3f}')
+	if plot and curves:
+		import matplotlib
+		matplotlib.use('Agg')
+		import matplotlib.pyplot as plt
+		fig, axes = plt.subplots(1, 2, figsize = (10, 4))
+		for config, colour in (('single', 'C0'), ('coaxial', 'C1')):
+			meas = data[config]
+			axes[0].plot(meas[:, 1]*1e4, meas[:, 0]*1e3, 'o', color = colour, mfc = 'none', label = f'{config}, measured')
+			axes[1].plot(meas[:, 0]*1e3, figure_of_merit(meas[:, 0], meas[:, 1]), 'o', color = colour, mfc = 'none')
+			if config in curves:
+				model = curves[config]
+				axes[0].plot(model[:, 1]*1e4, model[:, 0]*1e3, '-', color = colour, label = f'{config}, oc_fly')
+				axes[1].plot(model[:, 0]*1e3, figure_of_merit(model[:, 0], model[:, 1]), '-', color = colour)
+		axes[0].set_xlabel(r'$C_Q \times 10^4$')
+		axes[0].set_ylabel(r'$C_T \times 10^3$')
+		axes[1].set_xlabel(r'$C_T \times 10^3$')
+		axes[1].set_ylabel('figure of merit')
+		axes[1].set_ylim(0, 0.8)
+		for ax in axes:
+			ax.grid(alpha = 0.3)
+		axes[0].legend(fontsize = 8)
+		fig.suptitle('Harrington rotor 1, hover, 500 ft/s (NACA TN 2318)')
+		fig.tight_layout()
+		fig.savefig(plot, dpi = 120)
+
+
+def main():
+	ap = argparse.ArgumentParser(description = __doc__, formatter_class = argparse.RawDescriptionHelpFormatter)
+	sub = ap.add_subparsers(dest = 'cmd', required = True)
+	p = sub.add_parser('run')
+	p.add_argument('out')
+	p.add_argument('--config', nargs = '+', choices = sorted(TARGETS), default = sorted(TARGETS))
+	p.add_argument('--revs', type = int, default = 24)
+	p.add_argument('--jobs', type = int, default = 4)
+	p.add_argument('--thrust-scaled', action = 'store_true', help = 'scale the inflow model to the thrust (inflow_thrust_scaled_loads)')
+	p = sub.add_parser('compare')
+	p.add_argument('out')
+	p.add_argument('--plot')
+	a = ap.parse_args()
+	out = os.path.abspath(a.out)
+	if a.cmd == 'run':
+		runs = [(config, c_t) for config in a.config for c_t in TARGETS[config]]
+		with ThreadPoolExecutor(a.jobs) as pool:
+			for line in pool.map(lambda r: run_one(out, r[0], r[1], a.revs, a.thrust_scaled), runs):
+				print(line, flush = True)
+	else:
+		compare(out, a.plot)
+
+
+if __name__ == '__main__':
+	main()

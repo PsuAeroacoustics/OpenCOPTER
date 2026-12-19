@@ -1,0 +1,72 @@
+{
+	computational_parameters: {
+		d_psi: 1.0,
+		spanwise_elements: 48,
+		shed_history_angle: [45],
+		wake_trail_distance: [4],
+		shed_release_angle: 1.0,
+		convergence_criteria: 5.0e-5,
+		// A fixed number of revolutions, as for HART-II with its fuselage.
+		convergence_type: "run_for",
+		// The HART-II example's effective core (see hart_ii_params.json5).
+		r_0: [0.85],
+		a1: 1.0e-5,
+		post_conv_revolutions: 2
+	},
+	results: {
+		// Keep the panels' pressures for robin_compare.py.
+		fuselage_pressure_history: true
+	},
+	// Table 4 of NASA/TM-2000-210286: C_T/sigma 0.0656 at mu 0.151, the case
+	// most comparisons use, and 0.0657 at mu 0.231. 2000 rpm (Omega R
+	// 180.3 m/s), the shaft tilted 3 deg forward and the body level.
+	// Thrust and zero hub moments are trimmed with the collective and cyclic.
+	flight_conditions: [
+		{
+			name: "mu0.151",
+			aoa: -3.0,
+			density: 1.225,
+			sos: 340.3,
+			c_t: [0.006429],
+			c_mx: [0.0],
+			c_my: [0.0],
+			moment_trim_const: [3],
+			lock_number: [8],
+			V_inf: 27.23,
+			run_for: 24,
+			trim_frame: "pitch hinge",
+			// The panels are pitched 3 deg nose up from the shaft normal, so the
+			// body is level in the tunnel (robin_body.py --pitch 3).
+			fuselage: {surface: "robin_body.obj"},
+			motion: [
+				{
+					frame: "Main Rotor",
+					blade_element_func: "rotation",
+					omega: 209.44
+				}
+			]
+		},
+		{
+			name: "mu0.231",
+			aoa: -3.0,
+			density: 1.225,
+			sos: 340.3,
+			c_t: [0.006439],
+			c_mx: [0.0],
+			c_my: [0.0],
+			moment_trim_const: [3],
+			lock_number: [8],
+			V_inf: 41.65,
+			run_for: 24,
+			trim_frame: "pitch hinge",
+			fuselage: {surface: "robin_body.obj"},
+			motion: [
+				{
+					frame: "Main Rotor",
+					blade_element_func: "rotation",
+					omega: 209.44
+				}
+			]
+		}
+	]
+}

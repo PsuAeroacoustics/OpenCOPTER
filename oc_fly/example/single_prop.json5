@@ -1,0 +1,33 @@
+[
+	{
+		// Top level always to be of type 'Aircraft'
+		// Convention will have x pointing towards the rear of the vehicle,
+		// y points out the starboard side,
+		// z points up (we aren't control nerds here)
+		name: "single_prop",
+		vsp: "single_prop_vsp.vsp3",
+		parameter_file: "single_prop_params.json5",
+		// Sections and blade settings for the rotors of the .vsp3 model, by
+		// rotor name: current practice (see hart_ii.json5), tip relief and the
+		// smoothed trailed wake.
+		airfoil_definition: [
+			{
+				rotor: "Rotor",
+				tip_relief: true,
+				near_wake: {release_smoothing_deg: 12, coherence_deg: 15},
+				airfoils: [
+					// OpenVSP's default propeller section, the NACA 16-series,
+					// runs from 14.4% thick with a design C_l of 0.7 at the root
+					// to 3% and 0.2 at the tip. OpenCOPTER reads the planform
+					// from the .vsp3 file but not the sections, so they are given
+					// here as NACA 4-digit sections of the same thickness and
+					// camber (16-series a = 1.0: 0.055 C_l at half chord) over
+					// three bands, for NeuralFoil.
+					{type: "neuralfoil", extent: [0.201, 0.45], naca: "3513", n_crit: 4.0, compressibility: "prandtl_glauert_drag_divergence", thickness: 0.13},
+					{type: "neuralfoil", extent: [0.45, 0.75], naca: "2509", n_crit: 4.0, compressibility: "prandtl_glauert_drag_divergence", thickness: 0.09},
+					{type: "neuralfoil", extent: [0.75, 1.0], naca: "1505", n_crit: 4.0, compressibility: "prandtl_glauert_drag_divergence", thickness: 0.05}
+				]
+			}
+		]
+	}
+]

@@ -9,11 +9,7 @@
 
 		convergence_criteria: 1.0e-3,
 		post_conv_revolutions: 2,
-		//wake_trail_distance: [4, 4, 4, 4],
-		wake_trail_distance: [0],
-		// convergence_criteria: 1.0e-1,
-		// post_conv_revolutions: 1,
-		// wake_trail_distance: [1, 1],
+		wake_trail_distance: [4],
 
 		trim_algo: "lympany",
 		convergence_type: "wake",
@@ -73,11 +69,6 @@
 					frame: "Rotor_0",
 					blade_element_func: "rotation",
 					omega: -200.0
-				},
-				{
-					frame: "WingGeom",
-					blade_element_func: "static",
-					angle: 0.0
 				}
 			],
 			hybrid: false,

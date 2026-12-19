@@ -220,7 +220,7 @@
 			psi_3: 300,
 			theta_3: 0.0,
 			V_inf: 32.9,
-			observer_file: "helinovi_observers.json5",
+			observer_file: "../helinovi_observers.json5",
 			acoustics_file: "acoustics_total_noise.json",
 			// Indicates that this frame is used to trim the rotor.
 			// Will use the provided axis as the trim axis.
@@ -278,7 +278,7 @@
 			psi_3: 300,
 			theta_3: 0.0,
 			V_inf: 60,
-			observer_file: "helinovi_observers.json5",
+			observer_file: "../helinovi_observers.json5",
 			//observer_file: "test_observer.json5",
 			acoustics_file: "acoustics_total_noise.json",
 			// Indicates that this frame is used to trim the rotor.
@@ -337,7 +337,7 @@
 			psi_3: 300,
 			theta_3: 0.0,
 			V_inf: 60,
-			observer_file: "helinovi_observers.json5",
+			observer_file: "../helinovi_observers.json5",
 			//observer_file: "test_observer.json5",
 			acoustics_file: "acoustics_total_noise.json",
 			// Indicates that this frame is used to trim the rotor.
@@ -394,7 +394,7 @@
 			psi_3: 300,
 			theta_3: 0.0,
 			V_inf: 60,
-			observer_file: "helinovi_observers.json5",
+			observer_file: "../helinovi_observers.json5",
 			//observer_file: "test_observer.json5",
 			acoustics_file: "acoustics_total_noise.json",
 			// Indicates that this frame is used to trim the rotor.

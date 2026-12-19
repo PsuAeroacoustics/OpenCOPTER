@@ -60,6 +60,7 @@
 				theta_tw: -8.18,
 				r_c: 0.182,
 				tip_relief: true,
+				near_wake: {release_smoothing_deg: 12, coherence_deg: 15},
 				airfoils: [
 					{
 						// The OLS/TAAT section (a modified BHT 540, 9.71%

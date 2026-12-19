@@ -2,15 +2,16 @@
 	computational_parameters: {
 		d_psi: 1.0,
 		spanwise_elements: 48,
-		span_elements: 8,
+		span_elements: 32,
 		chord_elements: 4,
 		shed_history_angle: [45],
 		shed_release_angle: 2,
 
-		convergence_criteria: 1.0e-1,
+		convergence_criteria: 1.0e-4,
 		post_conv_revolutions: 2,
+		trackBWIevents: true,
 		//wake_trail_distance: [4, 4, 4, 4],
-		wake_trail_distance: [0],
+		wake_trail_distance: [8],
 		// convergence_criteria: 1.0e-1,
 		// post_conv_revolutions: 1,
 		// wake_trail_distance: [1, 1],
@@ -43,13 +44,14 @@
 	},
 	flight_conditions: [
 		{
-			name: "FF_95_ftps_3000_RPM_2",
-			aoa: 0,
+			name: "FF_95_ftps_aoa_0_fine_grid_wing",
+			aoa: 0.0,
 			density: 1.2055,
 			sos: 341.7,
 			c_t: [
-				0.01
+				0.0191
 			],
+			//collective: [-14.13],
             // Mx: [
             //     -63.3,
             //     0
@@ -58,7 +60,8 @@
             //     268.8,
             //     0
             // ],
-			V_inf: 2.413,
+			//V_inf: 28.956,
+			V_inf: 28.956,
 			observer_file: "helinovi_observers_climb.json5",
 			acoustics_file: "acoustics_total_noise.json",
 			run_for: 10.0,
@@ -71,17 +74,12 @@
 				{
 					frame: "Rotor",
 					blade_element_func: "rotation",
-					omega: -103.74
-				},
-				{
-					frame: "HingeGeom",
-					axis_angle_function: "static",
-					angle: 0.0
+					omega: -314.16
 				},
 				{
 					frame: "WingGeom",
 					axis_angle_function: "static",
-					angle: 0
+					angle: 0.0
 				}
 			],
 			hybrid: false,

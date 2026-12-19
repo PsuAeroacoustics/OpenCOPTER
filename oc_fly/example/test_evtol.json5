@@ -10,13 +10,13 @@
 		airfoil_definition: [
 			{
 				rotor: "LiftRotor",
+				tip_relief: true,
+				near_wake: {release_smoothing_deg: 12, coherence_deg: 15},
 				airfoils: [
 					{
 						type: "C81",
-						extent: [
-							0.2,
-							1.0
-						],
+						// From the blade root to the tip.
+						extent: [0.0, 1.0],
 						filename: "polars/NACA23012.C81",
 						thickness: 0.12
 					}
@@ -24,13 +24,13 @@
 			},
 			{
 				rotor: "CruiseProp",
+				tip_relief: true,
+				near_wake: {release_smoothing_deg: 12, coherence_deg: 15},
 				airfoils: [
 					{
 						type: "C81",
-						extent: [
-							0.2,
-							1.0
-						],
+						// From the blade root to the tip.
+						extent: [0.0, 1.0],
 						filename: "polars/NACA23012.C81",
 						thickness: 0.12
 					}

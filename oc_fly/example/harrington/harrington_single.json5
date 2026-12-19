@@ -1,0 +1,54 @@
+// Harrington's rotor 1 (NACA TN 2318, 1951), single and coaxial, in hover.
+// One rotor. harrington_coaxial.json5 has the coaxial pair; harrington.py runs
+// either.
+//
+// The blade (Fig. 1a): 12.5 ft radius, untwisted, the airfoil from r = 20 in
+// (0.133 R) to the tip, the chord linear from 11.3 in there to 4.3 in at the
+// tip (12.4 - 0.054 r in, read from the figure; solidity 0.027 per rotor), and
+// symmetric NACA four-digit sections thinning from 31% at the root to 12% at
+// the tip, given here in six bands. The hub teetered; the blades here are rigid
+// and level, which is the same in hover.
+[
+	{
+		name: "harrington_single",
+		type: "aircraft",
+		children: [
+			{
+				type: "rotor",
+				name: "Rotor",
+				radius: 3.81,
+				origin: [0, 0, 0],
+				axis: [0, 0, 1],
+				axis_angle_function: "constant",
+				children: [
+					{type: "connection", name: "blade attach 0", axis: [0, 0, 1], axis_angle: 0, children: [{ref: "pitch hinge"}]},
+					{type: "connection", name: "blade attach 1", axis: [0, 0, 1], axis_angle: 180, children: [{ref: "pitch hinge"}]}
+				]
+			}
+		],
+		components: [
+			// The blade frame starts at the root cutout (20 in = r_c R): sections sit at (r - r_c) R along it.
+			{type: "connection", name: "pitch hinge", origin: [0.508, 0, 0], axis: [-1, 0, 0], children: [{ref: "harrington_blade"}]}
+		],
+		blades: [
+			{
+				type: "blade",
+				name: "harrington_blade",
+				origin: [0, 0, 0],
+				r_c: 0.1333,
+				// Chord over R at eight even stations from r_c to the tip (linear).
+				c: [0.0755, 0.0688, 0.0621, 0.0554, 0.0487, 0.0420, 0.0354, 0.0287],
+				theta_tw: 0.0,
+				tip_relief: true,
+				airfoils: [
+					{type: "neuralfoil", extent: [0.1333, 0.307], naca: "0030", n_crit: 4.0, compressibility: "prandtl_glauert_drag_divergence", thickness: 0.30},
+					{type: "neuralfoil", extent: [0.307, 0.447], naca: "0024", n_crit: 4.0, compressibility: "prandtl_glauert_drag_divergence", thickness: 0.24},
+					{type: "neuralfoil", extent: [0.447, 0.70], naca: "0022", n_crit: 4.0, compressibility: "prandtl_glauert_drag_divergence", thickness: 0.22},
+					{type: "neuralfoil", extent: [0.70, 0.867], naca: "0019", n_crit: 4.0, compressibility: "prandtl_glauert_drag_divergence", thickness: 0.19},
+					{type: "neuralfoil", extent: [0.867, 0.947], naca: "0016", n_crit: 4.0, compressibility: "prandtl_glauert_drag_divergence", thickness: 0.16},
+					{type: "neuralfoil", extent: [0.947, 1.0], naca: "0013", n_crit: 4.0, compressibility: "prandtl_glauert_drag_divergence", thickness: 0.13}
+				]
+			}
+		]
+	}
+]

@@ -543,10 +543,28 @@ class NeuralFoil : AirfoilModel {
 	}
 
 	/// A NACA 4-digit section, e.g. "0012" or "NACA 2412".
+	///
+	/// libNeuralFoil's CST fit returns NaN for a third to two thirds of the
+	/// numbers of points, in no pattern (NACA 0019 fits at 182, 185 and 191
+	/// points per side and not at the counts between), so a section whose fit
+	/// fails is tried again with up to 20 nearby numbers of points.
 	static NeuralFoil naca4(string code, NeuralFoilOptions options = NeuralFoilOptions(), int points_per_side = 200) {
-		double[] x, y;
-		naca4_coordinates(code, x, y, points_per_side);
-		return new NeuralFoil(x, y, options);
+		import std.algorithm : startsWith;
+		Exception failure;
+		foreach(k; 0..21) {
+			// points_per_side, then one more, one fewer, two more, ...
+			immutable points = points_per_side + (k % 2 == 1 ? (k + 1)/2 : -(k/2));
+			if(points < 2) continue;
+			double[] x, y;
+			naca4_coordinates(code, x, y, points);
+			try {
+				return new NeuralFoil(x, y, options);
+			} catch(Exception e) {
+				if(!e.msg.startsWith("libNeuralFoil's CST fit of these coordinates returned NaN")) throw e;
+				failure = e;
+			}
+		}
+		throw failure;
 	}
 
 	/// A section read from a Selig-format coordinate file.
@@ -937,6 +955,17 @@ unittest {
 	// A second model of the same section reuses the table.
 	auto again = NeuralFoil.naca4("0012", quick_test_options());
 	assert(again.table is af.table);
+}
+
+unittest {
+	if(!neuralfoil_available()) return;
+
+	// Sections whose CST fit fails at the default number of points are fitted
+	// with another.
+	foreach(code; ["0019", "0022", "0024"]) {
+		auto af = NeuralFoil.naca4(code, quick_test_options());
+		assert(abs(af.zero_lift_aoa()) < 0.2*PI/180.0);
+	}
 }
 
 unittest {

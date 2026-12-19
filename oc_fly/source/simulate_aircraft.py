@@ -168,6 +168,8 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 		trackBWIevents = computational_parameters["trackBWIevents"]
 
 	log_file.write(f"post_conv_revolutions: {post_conv_revolutions}\n")
+	# A case run for its loads alone may have no acoustics settings.
+	thickness_noise = bool(acoustics is not None and acoustics.get("thickness_noise_flag", False))
 	if do_compute:
 
 		bpm_file_header = BPMFileHeader(
@@ -189,7 +191,7 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 				_includes_section_freestream = False
 			)
 
-		loading_files = [[wopwop_input_files_generator.build_wopwop_loading(rotor, blade, int(round(post_conv_revolutions*iter_per_rev)), naca0012_xsection, wopwop_data_path, acoustics["thickness_noise_flag"]) for blade in rotor.blades] for rotor in vehicle.aircraft.rotors]
+		loading_files = [[wopwop_input_files_generator.build_wopwop_loading(rotor, blade, int(round(post_conv_revolutions*iter_per_rev)), naca0012_xsection, wopwop_data_path, thickness_noise) for blade in rotor.blades] for rotor in vehicle.aircraft.rotors]
 		bpm_files = []
 		bwi_files = []
 		for rotor_idx, rotor in enumerate(vehicle.aircraft.rotors):
@@ -213,7 +215,7 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 	
 	for rotor_idx, rotor in enumerate(vehicle.aircraft.rotors):
 		for blade in rotor.blades:
-			wopwop_input_files_generator.write_wopwop_geometry(naca0012_xsection, wopwop_data_path, rotor, blade, acoustics["thickness_noise_flag"], omegas[rotor_idx])
+			wopwop_input_files_generator.write_wopwop_geometry(naca0012_xsection, wopwop_data_path, rotor, blade, thickness_noise, omegas[rotor_idx])
 
 	log_file.write("Performing simulation\n")
 

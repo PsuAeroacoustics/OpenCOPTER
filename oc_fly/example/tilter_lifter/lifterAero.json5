@@ -3,10 +3,11 @@
     "components": [
         {
             "type": "connection",
-            // Hinge used for blade pitch trim
+            // Hinge used for blade pitch trim. The blade frame starts at the
+            // root cutout, r_c R = 0.2 x 1.0 m: sections sit at (r - r_c) R along it.
             "name": "lifter_pitch_hinge",
             "origin": [
-                0.1,
+                0.2,
                 0,
                 0
             ],
@@ -115,6 +116,10 @@
             ],
             // Root cut-out, rotor radius non-dimensionalized
             "r_c": 0.20,
+            // Current practice (see hart_ii.json5): transonic tip relief and
+            // the smoothed trailed wake.
+            "tip_relief": true,
+            "near_wake": {"release_smoothing_deg": 12, "coherence_deg": 15},
             // chord distribution, rotor radius non-dimensionalized
             "c": [
                 0.17,

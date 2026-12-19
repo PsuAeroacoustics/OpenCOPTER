@@ -107,20 +107,7 @@ If building the library with vtk support, we currently explicitly link with libv
 
 ### Example/Validation Project Dependencies
 
-
-The example project and boxwell validation project have a few more dependencies that need to be put in place if the user is interested in running them. The example `example/python/example.py` expects the following python packages to be installed:
-
-- matplotlib
-- numpy
-
-The boxwell validation project expects two more dependencies to be installed. The first is our acoustics wopwop coupling library, wopwopd (https://github.com/PsuAeroacoustics/wopwopd.git). This can be placed anywhere but must be registered to the local dub repository. This can be done by navigating to the repository on the command line and running the following command:
-
-```
-	dub add-local ./
-```
-The second dependency is our fork of the D language binding for matplotlib, matplotlib-d (https://github.com/Rob-Rau/matplotlib-d). The validation project expects this to be installed in the same directory as the OpenCOPTER directory. This package requires that the python package matplotlib be installed.
-
-No other action needs to be taken with these dependencies as their build process is taken care of when building the validation project.
+The examples and validation cases run through [OC Fly](#oc-fly) and need its dependencies. Their comparison scripts also use matplotlib, and the noise cases PSU-WOPWOP, with our coupling library wopwopd (https://github.com/PsuAeroacoustics/wopwopd.git, the submodule `oc_fly/dependencies/wopwopd`).
 
 ## Building
 
@@ -161,18 +148,40 @@ OpenCOPTER has been designed so that the compilers auto-vectorizer can be judici
 The configurations that have a `-novtk` suffix disable linking to the libvtk libraries and turns OpenCOPTER vtu* functions into no-ops. This ensures that no source code changes are required when building without libvtk support.
 ## Running the Examples
 
+The library comes with three small API examples, each of which builds a rotor and runs it for a few revolutions: `examples/python/example.py` (Python, after a `library-python<version>` build), `examples/c` and `examples/cpp` (`make` in their folders; C++20 or later).
 
-All that needs to be done to run the example after libopencopter has been built with python support is running the following command in the examples/python directory:
-
-```
-	python3 example.py
-```
-
-The HART-II validation can also be referenced as an example project. It has a number of command line arguments that can be set to control the collective pitch of the rotor, the lateral and longitudinal cyclic, and more. To get a full list of command line options, on the command line run:
+The examples of complete aircraft and the validation cases are inputs to [OC Fly](#oc-fly), in `oc_fly/example`. An aircraft whose geometry file names its `parameter_file` runs with
 
 ```
-	./hart_val -h
+	python3 oc_fly/oc_fly --aero -input_geom oc_fly/example/helinovi.json5
 ```
+
+and `-input_param FILE` gives the parameters for one that does not, or replaces them. Add `--acoustics` to run PSU-WOPWOP (`wopwop3` on the PATH) on the deck each run writes, or run `wopwop3` in the run directory yourself.
+
+**Aircraft examples.** These show the inputs and have no data to compare with.
+
+| Geometry | What it shows |
+|---|---|
+| `helinovi.json5` | HELINOVI main and tail rotor, wind-tunnel model, with noise |
+| `helinovi_hybrid/helinovi.json5` | the same, with the free vortex wake hybrid |
+| `tilter_lifter/tilter_lifter.json5` | tilting propeller and lift rotor; see its `README.md` |
+| `notional_evtol.json5` | notional lift-plus-cruise eVTOL, three flight conditions |
+| `test_evtol.json5` | eVTOL read from an OpenVSP model (`test_evtol.vsp3`) |
+| `Tandem_system.json5`, `Tandem_system_rotors_only.json5` | tandem wings with lift rotors and cruise propellers, from OpenVSP, with and without the wings |
+| `prop_wing.json5` | propeller in front of a wing, from OpenVSP |
+| `single_prop.json5` | one propeller, from OpenVSP |
+| `single_rotor.json5` | one rotor, written by hand |
+
+**Validation cases.** Each has a script that runs oc_fly and compares with the measurements; the sections below give the current results.
+
+| Case | Folder | Measured | Script |
+|---|---|---|---|
+| [HART-II](#hart-ii-airloads-and-noise) (BL, MN, MV descent) | `hart_ii.json5`, `hart_ii/` | airloads, BVI noise, wake, trim (DLR's data, not in the repository) | `compare_airloads.py`, `compare_acoustics.py` |
+| [Caradonna&ndash;Tung](#caradonnatung-rotor-in-hover) (hover) | `caradonna_tung/` | section lift, thrust, tip-vortex path | `caradonna_tung.py` |
+| [Harrington rotor 1](#harrington-rotor-1-in-hover) (hover, single and coaxial) | `harrington/` | thrust and torque | `harrington.py` |
+| [H-34](#h-34-at-high-advance-ratio) (&mu; 0.46&ndash;1.05) | `h34/` | thrust, torque, H-force, cyclic | `h34_trim.py` |
+| [AH-1/OLS](#ah-1ols-blade-vortex-interaction-noise) (BVI descent) | `ols/` | microphones, blade pressures | `ols_trim.py` |
+| [ROBIN](#robin-fuselage-pressures) (&mu; 0.15, 0.23) | `robin/` | fuselage pressures | `robin_compare.py` |
 
 ## Airfoil Models
 
@@ -359,62 +368,79 @@ These can be installed through your package manager, pip, or an anaconda distrib
 
 ### Geometry File
 
-The geometry JSON file has the following layout:
-```JSON
+The geometry file is a JSON5 array of aircraft, so one file can hold several vehicles. Each aircraft is a tree of frames. A `rotor` frame turns with the rotor, `connection` frames place and rotate what is under them (hubs, hinges, tilt mounts), and `blade` frames carry the blades. Parts used more than once are defined once, in the aircraft's `components` and `blades` lists, and placed with `{ref: "name"}`. The four-bladed ROBIN rotor of `oc_fly/example/robin`:
+```JSON5
 [
 	{
-		"name": "vehicle name",
-		"rotors": [
+		name: "robin",
+		type: "aircraft",
+		parameter_file: "robin_params.json5",
+		children: [
 			{
-				"radius": 1.5,
-				"origin": [0, 0, 0],
-				"number_of_blades": 3,
-				"blade": {
-					"AR": 7.5,
-					"theta_tw": -8.0
-				}
-			},
+				type: "rotor", name: "Main Rotor", radius: 0.8606,
+				origin: [0, 0, 0], axis: [0, 0, 1], axis_angle_function: "constant",
+				children: [
+					{type: "connection", name: "blade attach 0", axis: [0, 0, 1], axis_angle: 0, children: [{ref: "pitch hinge"}]},
+					{type: "connection", name: "blade attach 1", axis: [0, 0, 1], axis_angle: 90, children: [{ref: "pitch hinge"}]},
+					{type: "connection", name: "blade attach 2", axis: [0, 0, 1], axis_angle: 180, children: [{ref: "pitch hinge"}]},
+					{type: "connection", name: "blade attach 3", axis: [0, 0, 1], axis_angle: 270, children: [{ref: "pitch hinge"}]}
+				]
+			}
+		],
+		components: [
+			// The blade frame starts at the root cutout: 0.24 x 0.8606 m.
+			{type: "connection", name: "pitch hinge", origin: [0.2065, 0, 0], axis: [-1, 0, 0], children: [{ref: "robin_blade"}]}
+		],
+		blades: [
 			{
-				"radius": 1.5,
-				"origin": [-3, 0, 0.25],
-				"number_of_blades": 3,
-				"blade": {
-					"AR": 7.5,
-					"theta_tw": -8.0
-				}
+				type: "blade", name: "robin_blade", r_c: 0.24, AR: 12.98, theta_tw: -6.08,
+				airfoils: [{type: "neuralfoil", extent: [0.24, 1.0], naca: "0012", thickness: 0.12}]
 			}
 		]
 	}
 ]
 ```
 
-At the top level is an array of ```Aircraft``` objects so multiple vehicles can be defined in a single file. The fields expected in an ```Aircraft``` objects is as follows:
+Fields of an aircraft:
 | Field | Description |
 |-------|-------------|
-| ```name```   | Name of the vehicle. A directory will be created with this name that stores all output files  |
-| ```rotors``` | An array of ```Rotor``` objects defining the geometry of each rotor on the aircraft |
+| ```name``` | Name of the vehicle. A directory with this name holds its output |
+| ```type``` | ```"aircraft"``` |
+| ```children``` | The frames attached to the aircraft |
+| ```components```, ```blades```, ```rotors```, ```wings``` | Optional. Named parts, placed with ```{ref: "name"}``` |
+| ```include``` | Optional. Files whose ```components```, ```rotors```, ```blades``` and ```wings``` are added to these, as in `tilter_lifter` |
+| ```parameter_file``` | Optional. The parameters file, used when oc_fly is given no ```-input_param``` |
+| ```cases``` | Optional. Names of the flight conditions to run this aircraft at; by default all of them |
+| ```vsp``` | Optional, instead of ```children```. An OpenVSP model to build the aircraft from, with ```airfoil_definition``` (below) |
 
-Each ```Rotor``` object has the following fields:
+Fields of every frame:
 | Field | Description |
 |-------|-------------|
-| ```radius``` | Radius of the rotor. Units don't matter as long as all input units are consistent|
-| ```origin``` | Origin of the rotor center specified in non-dimensionally |
-| ```number_of_blades``` | Optional. Number of blades on the rotor |
-| ```blade``` | Optional. ```Blade``` object to be used for all ```number_of_blades``` blades  |
-| ```blades``` | Optional. Array of ```Blade``` objects. If this is specified, ```number_of_blades``` and the ```blade``` field are ignored |
+| ```type``` | ```"rotor"```, ```"connection"```, ```"blade"``` or ```"wing"``` |
+| ```name``` | Name, used by ```ref```, by the ```motion``` and ```trim_frame``` of the parameters, and in the output |
+| ```origin``` | Optional, default ```[0, 0, 0]```. Position in the parent frame, m (x aft, y starboard, z up in the aircraft's frame) |
+| ```axis```, ```axis_angle``` | Optional. A fixed rotation of the frame about ```axis``` (in the parent frame), degrees |
+| ```axis_angle_function``` | Needed by a frame that a ```motion``` drives: ```"constant"``` (steady rotation), ```"fourier"``` (prescribed harmonics) |
+| ```children``` | Optional. Frames under this one |
 
-Each ```Blade``` object has the following fields:
+A `rotor` also has a ```radius``` (m). Rotation is set by the ```omega``` of its ```motion``` in the parameters file; a negative ```omega``` turns it clockwise seen from above.
+
+**Where the blade starts.** A blade's sections lie at (r &minus; r<sub>c</sub>)R along its frame's x axis, so the chain of frames from the rotor to the blade must put the blade frame at r<sub>c</sub>R from the shaft: through hinge offsets, as in the example, or the blade's own ```origin```. A blade frame at the hub puts every section inboard of the radius its r says, and the rotor then needs far more pitch for its thrust (ROBIN in hover needed 23&deg; instead of 10&deg;). oc_fly prints a warning when a blade frame is more than 0.02R away from r<sub>c</sub>R.
+
+Fields of a blade:
 | Field | Description |
 |-------|-------------|
-| ```AR``` | aspect ratio of the blade |
-| ```theta_tw``` | Linear twist slope of the blade |
+| ```r_c``` | Root cutout over R, where the blade frame starts and the sections begin |
+| ```AR``` | R over the chord, for a constant chord. Or ```c```: the chord over R at even stations from r<sub>c</sub> to the tip, linearly interpolated (at least seven) |
+| ```theta_tw``` | Linear twist, degrees from r<sub>c</sub> to the tip, zero at 0.75R. Or ```twist```: degrees at even stations from r<sub>c</sub> to the tip |
+| ```x``` | Optional. Quarter-chord offset over R at even stations, for sweep; with ```r```, the stations of ```x```, ```c``` and ```twist``` |
 | ```airfoils``` | Array of ```Airfoil``` objects, each covering a spanwise extent of the blade |
 | ```tip_relief``` | Optional. Transonic tip relief for drag, used by the drag-divergence correction and by C81 drag lookups: ```true``` for the standard relief (a Mach decrement of 0.08 at the tip, over one chord), or ```{"dmach": 0.08, "chords": 1.0}``` |
 | ```yawed_flow``` | Optional, default ```"off"```. How the spanwise flow acts on the sections (see [Yawed Flow](#yawed-flow)): ```"friction"``` (or ```true```), skin friction along the whole in-plane velocity; ```"full"```, the whole section drag along it |
 | ```root_drag``` | Optional. Non-lifting root end from ```r_start``` (over R) to the first section (see [Root End Drag](#root-end-drag)): ```{"r_start": 0.08, "c_d": 0.04}```, with an optional ```chord``` over R (default the first section's) |
 | ```near_wake``` | Optional. Bound-circulation model (see [Bound Circulation and Near Wake](#bound-circulation-and-near-wake)): ```{"model": "near_wake", "angle_deg": 40, "num_trailers": 2, "inboard_core_radius": 1.5, "release_smoothing_deg": 0, "coherence_deg": 0}```, every key optional; see [Trailed-Wake Smoothing](#trailed-wake-smoothing) |
 
-Each ```Airfoil``` object has an ```extent``` (```[r_start, r_end]```, non-dimensional radius), a ```thickness```, a ```type``` and the fields that type needs:
+Each ```Airfoil``` object has an ```extent``` (```[r_start, r_end]```, non-dimensional radius; the first starts at the root, and a start inboard of r<sub>c</sub> is taken as r<sub>c</sub>), a ```thickness```, a ```type``` and the fields that type needs:
 | Type | Fields |
 |------|--------|
 | ```"C81"``` | ```filename```: the C81 deck |
@@ -618,7 +644,13 @@ The measured controls are from Smith et al., CEAS Aeronautical Journal 4 (2013),
 
 ### HART-II Airloads and Noise
 
-Two scripts in `oc_fly/example/hart_ii` compare oc_fly runs with DLR's HART-II measurements: M<sup>2</sup>c<sub>n</sub> at 87% radius (`CnM2_<case>_ca.tec`) and the BVI noise on the microphone traverse (`<case>-contour-meas.tec`) for the BL, MN and MV cases. DLR's data may not be redistributed, so they are not in the repository: request them from DLR, install them with `hart_data.py install PATH_TO_DLR_DATA` (see `oc_fly/example/hart_ii/data/README.md`), and the scripts read them from that directory, `$HART2_DATA` or `--data DIR`. Each script takes any number of `LABEL=RUN_DIR` pairs:
+Two scripts in `oc_fly/example/hart_ii` compare oc_fly runs with DLR's HART-II measurements: M<sup>2</sup>c<sub>n</sub> at 87% radius (`CnM2_<case>_ca.tec`) and the BVI noise on the microphone traverse (`<case>-contour-meas.tec`) for the BL, MN and MV cases. DLR's data may not be redistributed, so they are not in the repository: request them from DLR, install them with `hart_data.py install PATH_TO_DLR_DATA` (see `oc_fly/example/hart_ii/data/README.md`), and the scripts read them from that directory, `$HART2_DATA` or `--data DIR`. The runs to compare are oc_fly runs of `hart_ii.json5` with `hart_ii_params.json5` (all three cases), each in its own directory:
+
+```
+	python3 oc_fly/oc_fly --aero -input_geom oc_fly/example/hart_ii.json5 -input_param oc_fly/example/hart_ii_params.json5
+```
+
+Each script takes any number of `LABEL=RUN_DIR` pairs:
 
 ```
 	python3 oc_fly/example/hart_ii/compare_airloads.py baseline=runs/baseline smoothed=runs/smoothed --out cmp

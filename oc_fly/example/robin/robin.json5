@@ -1,0 +1,71 @@
+[
+	{
+		// The NASA Langley ROBIN fuselage with the 2-m rotor test system's
+		// four-bladed rotor (Mineck and Gorton, NASA/TM-2000-210286; Phelps
+		// and Berry, NASA TM-87762). Axes: x aft, y to starboard (the advancing
+		// side), z up, from the rotor hub. The body's panels are in
+		// robin_body.obj, made by robin_body.py, and are given in the
+		// parameters' flight conditions.
+		name: "robin",
+		type: "aircraft",
+		children: [
+			{
+				type: "rotor",
+				name: "Main Rotor",
+				// 33.88 in.
+				radius: 0.8606,
+				origin: [0, 0, 0],
+				axis: [0, 0, 1],
+				axis_angle_function: "constant",
+				children: [
+					{type: "connection", name: "blade attach 0", axis: [0, 0, 1], axis_angle: 0, children: [{ref: "pitch hinge"}]},
+					{type: "connection", name: "blade attach 1", axis: [0, 0, 1], axis_angle: 90, children: [{ref: "pitch hinge"}]},
+					{type: "connection", name: "blade attach 2", axis: [0, 0, 1], axis_angle: 180, children: [{ref: "pitch hinge"}]},
+					{type: "connection", name: "blade attach 3", axis: [0, 0, 1], axis_angle: 270, children: [{ref: "pitch hinge"}]}
+				]
+			}
+		],
+		components: [
+			{
+				// The hub was articulated (flap and lag hinges at 2.00 in) and
+				// trimmed to zero first-harmonic flapping. The blades here are
+				// rigid and trimmed to zero hub moment instead, which is the same
+				// condition for a rotor with offset hinges. Coning is left out.
+				type: "connection",
+				name: "pitch hinge",
+				// The blade frame starts at the root cutout: sections sit at
+				// (r - r_c) R along it. r_c R = 0.24 x 0.8606 m.
+				origin: [0.2065, 0, 0],
+				axis: [-1, 0, 0],
+				children: [{ref: "robin_blade"}]
+			}
+		],
+		blades: [
+			{
+				type: "blade",
+				name: "robin_blade",
+				origin: [0, 0, 0],
+				// R/c, with c = 2.61 in (solidity 0.098).
+				AR: 12.98,
+				// -8 deg from the centre of rotation to the tip, over the blade from r_c:
+				theta_tw: -6.08,
+				r_c: 0.24,
+				// Current practice (see hart_ii.json5): tip relief, the smoothed
+				// trailed wake and NeuralFoil with compressibility corrections.
+				tip_relief: true,
+				near_wake: {release_smoothing_deg: 12, coherence_deg: 15},
+				airfoils: [
+					{
+						type: "neuralfoil",
+						extent: [0.24, 1.0],
+						naca: "0012",
+						n_crit: 4.0,
+						compressibility: "prandtl_glauert_drag_divergence",
+						thickness: 0.12
+					}
+				]
+			}
+		],
+		parameter_file: "robin_params.json5"
+	}
+]

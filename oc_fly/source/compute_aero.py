@@ -213,6 +213,11 @@ def build_blade_airfoil(blade_object, elements, r_c, geom_directory):
 	"""
 	non_dim_length = 1.0 - r_c
 
+	def element(r):
+		# The element at radius r on the cosine-spaced blade; a radius
+		# inboard of the root is the root, as the blade starts there.
+		return int(round((1.0 - (1.0/math.pi)*math.acos(2.0*(min(max(r, r_c), 1.0) - r_c)/non_dim_length - 1.0))*elements))
+
 	airfoils = []
 	extents = []
 	af_thickness = []
@@ -222,8 +227,11 @@ def build_blade_airfoil(blade_object, elements, r_c, geom_directory):
 		af_extent = airfoil_desc['extent']
 		airfoil = create_airfoil(airfoil_desc, geom_directory)
 
-		extent[0] = int(round((1.0 - (1.0/math.pi)*math.acos((2.0*(af_extent[0] - r_c)/non_dim_length) - 1.0))*elements))
-		extent[1] = int(round((1.0 - (1.0/math.pi)*math.acos((2.0*(af_extent[1] - r_c)/non_dim_length) - 1.0))*elements)) - 1
+		extent[0] = element(af_extent[0])
+		extent[1] = element(af_extent[1]) - 1
+		if not extents and extent[0] != 0:
+			raise ValueError(f"The first airfoil starts at r/R = {af_extent[0]}, outboard of the blade's root at {r_c:.4f}: "
+				"start it at the root or inboard of it.")
 
 		extents.append(extent)
 		airfoils.append(airfoil)
@@ -589,6 +597,58 @@ def count_wings(component, wing_ref_dict):
 
 	return num_wings
 
+def _rotation_matrix(axis, angle):
+	"""Rotation by angle (rad) about axis, as a 3x3 array."""
+	k = np.asarray(axis, dtype=float)
+	norm = np.linalg.norm(k)
+	if norm == 0.0 or angle == 0.0:
+		return np.eye(3)
+	k = k/norm
+	K = np.array([[0.0, -k[2], k[1]], [k[2], 0.0, -k[0]], [-k[1], k[0], 0.0]])
+	return np.eye(3) + math.sin(angle)*K + (1.0 - math.cos(angle))*(K @ K)
+
+def blade_root_mismatches(geometry, components_ref_dict, tolerance=0.02):
+	"""Blades whose frame does not start at their root cutout.
+
+	A blade's sections sit at (r - r_c) R along its frame's span axis, so the
+	frame chain from the rotor to the blade must place the blade frame at r_c R
+	from the shaft: through the hinge offsets, or the blade's own origin. Where
+	it does not, every section is at a different radius than its r says. Returns
+	(blade name, rotor name, distance of the blade frame from the shaft over R,
+	r_c) for each blade off by more than tolerance R, with the frames at their
+	static angles.
+	"""
+	mismatches = []
+
+	def walk(component, transform, rotor):
+		if "ref" in component:
+			entry = components_ref_dict.get(component["ref"])
+			if entry is None:
+				return
+			component = entry["obj"]
+		local = np.eye(4)
+		local[:3, :3] = _rotation_matrix(component.get("axis", [1.0, 0.0, 0.0]), component.get("axis_angle", 0.0)*math.pi/180.0)
+		local[:3, 3] = component.get("origin", [0.0, 0.0, 0.0])
+		if component.get("type") == "rotor":
+			# Distances are measured in the rotor's own frame, from its shaft.
+			transform = np.eye(4)
+			rotor = component
+		else:
+			transform = transform @ local
+		if component.get("type") == "blade" and rotor is not None:
+			radius = float(rotor["radius"])
+			r_c = float(component.get("r_c", 0.0))
+			root = math.hypot(transform[0, 3], transform[1, 3])/radius
+			if abs(root - r_c) > tolerance:
+				mismatches.append((component["name"], rotor.get("name", ""), root, r_c))
+			return
+		for child in component.get("children", []):
+			walk(child, transform, rotor)
+
+	for child in geometry.get("children", []):
+		walk(child, np.eye(4), None)
+	return mismatches
+
 def build_aircraft(geometry, requested_elements, geom_directory, motion, trim_frame_name):
 	print("building aircraft")
 
@@ -615,6 +675,11 @@ def build_aircraft(geometry, requested_elements, geom_directory, motion, trim_fr
 		for wing_obj in geometry["wings"]:
 			#wing_ref_dict[wing_obj["name"]] = {"obj": wing_obj, "ref_count": 0}
 			components_ref_dict[wing_obj["name"]] = {"obj": wing_obj, "ref_count": 0}
+
+	for blade_name, rotor_name, root, r_c in blade_root_mismatches(geometry, components_ref_dict):
+		print(f"WARNING: blade {blade_name} of rotor {rotor_name} starts {root:.4f} R from the shaft, but its r_c is {r_c:.4f}. "
+			"Sections sit at (r - r_c) R along the blade frame, so place that frame at r_c R (hinge offsets or the blade's origin).",
+			file=sys.stderr)
 
 	num_rotors = 0
 	for child in geometry["children"]:
