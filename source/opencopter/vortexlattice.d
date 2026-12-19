@@ -231,14 +231,20 @@ void set_wing_vortex_geometry(WLS,WG)(auto ref WLS wing_lifting_surf, auto ref W
         immutable double tip_chord = wing_geometry.wing_parts[wp_idx].wing_tip_chord;
         immutable tan_le_sweep = tan(wing_geometry.wing_parts[wp_idx].le_sweep_angle*PI/180.0);
 
+        // Point by point: LDC 1.43 at -O3 compiled the equivalent chunk-wide
+        // array operations so that only the first point of each chunk was
+        // set, leaving the rest NaN.
         foreach(c_idx; 0.._spanwise_chunks){
-            immutable Chunk abs_y = span_vr_nodes[c_idx*chunk_size..c_idx*chunk_size + chunk_size]*span;
-            immutable Chunk node_chord = root_chord + (tip_chord - root_chord)*abs_y[]/half_span;
             foreach(sf_idx, ref spanwise_filament; wp_lift_surf.spanwise_filaments){
-                spanwise_filament.chunks[c_idx].y[] = side*abs_y[];
-                spanwise_filament.chunks[c_idx].x[] = chord_vr_nodes[sf_idx]*node_chord[] + abs_y[]*tan_le_sweep;
-                spanwise_filament.chunks[c_idx].trail_end[] = spanwise_filament.chunks[c_idx].x[] + span + span;
-                spanwise_filament.chunks[c_idx].z[] = 0.0;
+                foreach(p; 0..chunk_size){
+                    immutable double abs_y = span_vr_nodes[c_idx*chunk_size + p]*span;
+                    immutable double node_chord = root_chord + (tip_chord - root_chord)*abs_y/half_span;
+                    immutable double x = chord_vr_nodes[sf_idx]*node_chord + abs_y*tan_le_sweep;
+                    spanwise_filament.chunks[c_idx].y[p] = side*abs_y;
+                    spanwise_filament.chunks[c_idx].x[p] = x;
+                    spanwise_filament.chunks[c_idx].trail_end[p] = x + 2*span;
+                    spanwise_filament.chunks[c_idx].z[p] = 0.0;
+                }
             }
         }
     }
