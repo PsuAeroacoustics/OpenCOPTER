@@ -7,6 +7,7 @@ import opencopter.inflow;
 import opencopter.liftmodels;
 import opencopter.math;
 import opencopter.memory;
+import opencopter.velocityfield;
 import opencopter.wake : WakeHistoryT, WakeT, is_wake, update_wake, compute_wake_induced_velocities, InducedVelocities, near_wake_skip_chunks;
 import opencopter.weissingerl : NearWakeSolveStatus;
 import opencopter.bwi;
@@ -725,73 +726,27 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 	// loads, the inflow) read it from here.
 	*blade_state.load_frame = BladeLoadFrame(aero_frame, rotation_sign);
 
+	// Every velocity source acts on the blade through this field.
+	auto field = velocity_field(ac_state, wake);
+
 	foreach(chunk_idx; 0..blade.chunks.length) {
 		immutable Chunk cos_sweep = cos(blade.chunks[chunk_idx].sweep);
 		//writeln("\t Chunk idx = ", chunk_idx);
-		auto wake_velocities = wake.compute_wake_induced_velocities(blade_state.chunks[chunk_idx].x, blade_state.chunks[chunk_idx].y, blade_state.chunks[chunk_idx].z, ac_state, rotor_idx, blade_idx, chunk_idx, false, false, true, trackBWIevents, own_trailer_skip);
-		//writeln("wake_velocities calculated");
-		auto shed_wake_velocities = wake.compute_wake_induced_velocities(blade_state.chunks[chunk_idx].x, blade_state.chunks[chunk_idx].y, blade_state.chunks[chunk_idx].z, ac_state, rotor_idx, blade_idx, 0, false, true, false, false);
-		//writeln("shed wake velocities calculated");
-		//writeln("\n");
-		auto wing_global_infow = Vector!(4, Chunk)(0);
+		// The rotors' filaments (the blade's own trailers beyond its near
+		// wake), then the wings and the fuselage, then the freestream; the
+		// shed wake and the other blades' bound vortices are kept apart for
+		// shed_u_p.
+		VelocityQuery query = { receiver: Receiver.blade, rotor_idx: rotor_idx, blade_idx: blade_idx, chunk_idx: chunk_idx, own_trailer_skip: own_trailer_skip, track_bwi: trackBWIevents };
+		immutable Chunk x = blade_state.chunks[chunk_idx].x[];
+		immutable Chunk y = blade_state.chunks[chunk_idx].y[];
+		immutable Chunk z = blade_state.chunks[chunk_idx].z[];
+		auto wake_global_vel = field.velocity_at(query, x, y, z, Sources.rotor_trailed);
+		immutable body_vel = field.velocity_at(query, x, y, z, cast(Sources)(Sources.wings | Sources.fuselage));
+		foreach(k; 0..3) wake_global_vel[k][] += body_vel[k][];
+		auto shed_wake_global_vel = field.velocity_at(query, x, y, z, Sources.rotor_shed);
+		field.add(query, Sources.freestream, x, y, z, wake_global_vel);
 
-		debug writeln("blade ", blade_idx, " x: ", blade_state.chunks[chunk_idx].x);
-		
-		foreach(ref wing_state ; ac_state.wing_states) {
-
-			auto xyz_chunk = Vector!(4, Chunk)(1);
-			xyz_chunk.mData[0][] = blade_state.chunks[chunk_idx].x[];
-			xyz_chunk.mData[1][] = blade_state.chunks[chunk_idx].y[];
-			xyz_chunk.mData[2][] = blade_state.chunks[chunk_idx].z[];
-			debug writeln("/n assigned xyz_chunk: x = ",blade_state.chunks[chunk_idx].x[]);
-
-			debug writeln("wing state inflow frame name: ", wing_state.inflow_model.frame);
-			
-			auto xyz_tpp = wing_state.inflow_model.frame.inverse_global_matrix * xyz_chunk; // back corrected!!
-			debug writeln("converted xyz to wing coordinates:", xyz_tpp);
-
-			auto wing_ind_vel = wing_state.inflow_model.compute_wing_induced_vel_on_blade(xyz_tpp[0], xyz_tpp[1], xyz_tpp[2]);
-			debug writeln("wing induced velocity calculated, V = ", wing_ind_vel);
-
-			auto local_wing_inflow = Vector!(4, Chunk)(0);
-			local_wing_inflow[0][] = wing_ind_vel.v_x[];
-			local_wing_inflow[1][] = wing_ind_vel.v_y[];
-			local_wing_inflow[2][] = wing_ind_vel.v_z[];
-
-			wing_global_infow += wing_state.inflow_model.frame.global_matrix * local_wing_inflow; //back corrected!!
-			debug writeln("wing inflow in the global coordinates is calculated to be,", wing_global_infow);
-		}
-
-		if(ac_state.fuselage !is null) {
-			wing_global_infow += ac_state.fuselage.velocity_at(blade_state.chunks[chunk_idx].x, blade_state.chunks[chunk_idx].y, blade_state.chunks[chunk_idx].z);
-		}
-
-		auto wake_global_vel = Vector!(4, Chunk)(0);
-		auto shed_wake_global_vel = Vector!(4, Chunk)(0);
-
-		wake_global_vel[0][] = wake_velocities.v_x[] + wing_global_infow[0][];
-		wake_global_vel[1][] = wake_velocities.v_y[] + wing_global_infow[1][];
-		wake_global_vel[2][] = wake_velocities.v_z[] + wing_global_infow[2][];
-
-		/*writeln("wake_velocities: ");
-		writeln("\tv_x = ", wake_velocities.v_x[]);
-		writeln("\tv_y = ", wake_velocities.v_y[]);
-		writeln("\tv_z = ", wake_velocities.v_z[]);
-		writeln("wing global inflow: ");
-		writeln("\tv_x = ", wing_global_infow[0][]);
-		writeln("\tv_y = ", wing_global_infow[1][]);
-		writeln("\tv_z = ", wing_global_infow[2][]);*/
-
-		shed_wake_global_vel[0][] = shed_wake_velocities.v_x[];
-		shed_wake_global_vel[1][] = shed_wake_velocities.v_y[];
-		shed_wake_global_vel[2][] = shed_wake_velocities.v_z[];
-
-		/*writeln("shed wake velocities: ");
-		writeln("\tv_x = ", shed_wake_velocities.v_x[]);
-		writeln("\tv_y = ", shed_wake_velocities.v_x[]);
-		writeln("\tv_z = ", shed_wake_velocities.v_x[]);*/
-
-		immutable total_vel_vec = aero_frame.to_local * (wake_global_vel + ac_state.freestream);  // back corrected!!
+		immutable total_vel_vec = aero_frame.to_local * wake_global_vel;  // back corrected!!
 		immutable shed_vel_vec = aero_frame.to_local * shed_wake_global_vel; // back corrected!!
 
 		blade_state.chunks[chunk_idx].blade_local_vel = total_vel_vec;
@@ -1140,13 +1095,16 @@ void update_global_aircraft_state(ArrayContainer AC = ArrayContainer.None)(ref A
  +	are now. The blades and the wake see it from the next step on.
  +/
 void update_fuselage(ArrayContainer AC)(ref AircraftStateT!AC ac_state, ref AircraftT!AC aircraft, ref AircraftInputStateT!AC ac_input_state, ref WakeHistoryT!AC wake_history) {
-	import opencopter.wake : compute_wake_induced_velocities_on_wing;
-
+	// The onset flow of the panels: every source but the fuselage itself
+	// through the field (the rotors' filaments and the wings), and the
+	// freestream, which the solve adds in the fuselage's axes.
+	auto field = velocity_field(ac_state, wake_history.history[0]);
 	void rotor_velocity(const ref Chunk x, const ref Chunk y, const ref Chunk z, ref Chunk v_x, ref Chunk v_y, ref Chunk v_z) {
-		immutable v = wake_history.history[0].compute_wake_induced_velocities_on_wing(ac_state, x, y, z);
-		v_x[] = v.v_x[];
-		v_y[] = v.v_y[];
-		v_z[] = v.v_z[];
+		immutable VelocityQuery query = { receiver: Receiver.fuselage };
+		immutable v = field.velocity_at(query, x, y, z, Sources.unsteady);
+		v_x[] = v[0][];
+		v_y[] = v[1][];
+		v_z[] = v[2][];
 	}
 
 	// The forces of the blade elements on the air, over density and 4 pi.

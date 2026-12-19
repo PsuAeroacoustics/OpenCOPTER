@@ -1590,7 +1590,7 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 						points.age[p_idx] = (c_idx*chunk_size + p_idx)*dt*omega;
 					}
 					query.release = &points;
-					field.add_unsteady(query, chunk.x, chunk.y, chunk.z, global_infow);
+					field.add(query, Sources.unsteady, chunk.x, chunk.y, chunk.z, global_infow);
 					query.release = null;
 
 					if(coherent) {
@@ -1606,7 +1606,7 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 					// The fuselage's velocity is steady and smooth, and the
 					// freestream uniform: added point by point, never averaged, so
 					// the filament keeps its path around the body.
-					field.add_steady(query, chunk.x, chunk.y, chunk.z, global_infow);
+					field.add(query, Sources.steady, chunk.x, chunk.y, chunk.z, global_infow);
 
 					immutable Chunk v_x = global_infow[0][];
 					immutable Chunk v_y = global_infow[1][];

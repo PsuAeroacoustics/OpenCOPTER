@@ -1,6 +1,6 @@
 /// The velocity at points in the flow, summed from every source in one place.
 ///
-/// Each source (the freestream, each rotor, each wing, the fuselage) is a
+/// Each source (the freestream, the rotors, each wing, the fuselage) is a
 /// struct with one method, add, that adds its velocity at global points to a
 /// global sum. VelocityField composes them, so every receiver, whatever it is,
 /// sees every source: a new source is added to the field once, not at each
@@ -9,7 +9,9 @@
 /// A rotor's vorticity can be represented two ways: by its inflow model's
 /// field or by the Biot-Savart velocity of its vortex filaments. A receiver
 /// takes exactly one of them for each rotor, so no vorticity is counted twice;
-/// representation() is the policy that chooses.
+/// representation() is the policy that chooses. The wake is convected by the
+/// inflow models (no free-wake self-induction yet); loads (blades, wings, the
+/// fuselage) take the filaments.
 module opencopter.velocityfield;
 
 import opencopter.aircraft;
@@ -24,23 +26,60 @@ import numd.linearalgebra.matrix;
 enum Receiver {
 	trailed, /// a point of a rotor's tip vortex or inboard trailer
 	shed, /// a point of a rotor's shed filament
+	blade, /// a blade section
+	wing, /// a wing control point
+	fuselage, /// a fuselage panel
+}
+
+/// Whether a receiver takes loads (and so sees the rotors' filaments) rather
+/// than being convected.
+bool takes_loads(Receiver r) {
+	return r == Receiver.blade || r == Receiver.wing || r == Receiver.fuselage;
 }
 
 /// How one rotor's vorticity acts on a receiver.
 enum RotorRepresentation {
 	inflow_model, /// the rotor's inflow model's field
-	vortex_wake, /// Biot-Savart of the rotor's trailed vortex filaments
+	vortex_wake, /// Biot-Savart of the rotor's vortex filaments
 }
 
-/// The receiver asking for a velocity, and the rotor and blade that own it.
+/// Which sources to sum, in the order they are added.
+enum Sources : uint {
+	/// The rotors' trailed vortices; where a rotor is represented by its
+	/// inflow model, its whole field.
+	rotor_trailed = 1,
+	/// The rotors' shed filaments and the other blades' bound vortices, where
+	/// a rotor is represented by its filaments (an inflow model has no
+	/// separate part for them).
+	rotor_shed = 2,
+	wings = 4,
+	fuselage = 8,
+	freestream = 16,
+	rotors = rotor_trailed | rotor_shed,
+	/// The sources a receiver may average along a filament.
+	unsteady = rotors | wings,
+	/// Smooth and steady, added point by point.
+	steady = fuselage | freestream,
+	all = unsteady | steady,
+}
+
+/// The receiver asking for a velocity, and the rotor, blade and chunk that
+/// own it.
 struct VelocityQuery {
 	Receiver receiver;
 	size_t rotor_idx = size_t.max; /// Owner, or size_t.max for none.
 	size_t blade_idx = size_t.max; /// ditto
+	size_t wing_idx = size_t.max; /// ditto, for a wing control point
+	size_t chunk_idx = 0; /// Blade chunk, for blade-vortex interaction tracking.
 	/// For points of the owner's own trailed vortices, where they left the
 	/// blade: the owner's inflow model may convect them by it
 	/// (InflowT.trailed_velocity_at). Null otherwise.
 	const(TrailedPoints)* release;
+	/// For a blade: chunks of its own trailers left out, those its near-wake
+	/// solve represents.
+	size_t own_trailer_skip = 0;
+	/// For a blade: record blade-vortex interactions with the tip vortices.
+	bool track_bwi = false;
 }
 
 /// A position chunk in global axes as a homogeneous vector.
@@ -70,15 +109,46 @@ struct RotorInflowSource(RS) {
 	}
 }
 
-/// Biot-Savart of one rotor's tip vortices and inboard trailers, as the
-/// hybrid wake uses it.
+/// Biot-Savart of the rotors' vortex filaments: of one rotor's trailed
+/// vortices for the hybrid wake, of every rotor's for the loads receivers.
 struct RotorVortexSource(W, AS) {
 	W* wake;
 	AS* ac_state;
-	size_t rotor_idx;
 
-	void add(ref const VelocityQuery q, immutable Chunk x, immutable Chunk y, immutable Chunk z, ref Vector!(4, Chunk) v) {
-		auto induced = (*wake).compute_wake_induced_velocities(x, y, z, *ac_state, rotor_idx, q.blade_idx, 0, true, false, false, false);
+	/// The trailed vortices of rotor source_rotor, for a convected receiver.
+	void add_rotor(ref const VelocityQuery q, size_t source_rotor, immutable Chunk x, immutable Chunk y, immutable Chunk z, ref Vector!(4, Chunk) v) {
+		auto induced = (*wake).compute_wake_induced_velocities(x, y, z, *ac_state, source_rotor, q.blade_idx, 0, true, false, false, false);
+		add_induced(induced, v);
+	}
+
+	/// Every rotor's filaments, for a loads receiver: parts says which.
+	void add_all(ref const VelocityQuery q, Sources parts, immutable Chunk x, immutable Chunk y, immutable Chunk z, ref Vector!(4, Chunk) v) {
+		final switch(q.receiver) {
+			case Receiver.blade:
+				// The blade's own bound vortex is its lifting line and is left
+				// out, as are its own trailers within the near wake.
+				if(parts & Sources.rotor_trailed) {
+					auto induced = (*wake).compute_wake_induced_velocities(x, y, z, *ac_state, q.rotor_idx, q.blade_idx, q.chunk_idx, false, false, true, q.track_bwi, q.own_trailer_skip);
+					add_induced(induced, v);
+				}
+				if(parts & Sources.rotor_shed) {
+					auto induced = (*wake).compute_wake_induced_velocities(x, y, z, *ac_state, q.rotor_idx, q.blade_idx, 0, false, true, false, false);
+					add_induced(induced, v);
+				}
+				break;
+			case Receiver.wing:
+			case Receiver.fuselage:
+				assert((parts & Sources.rotors) == Sources.rotors, "the wing and the fuselage see the rotors' filaments whole");
+				auto induced = (*wake).compute_wake_induced_velocities_on_wing(*ac_state, x, y, z);
+				add_induced(induced, v);
+				break;
+			case Receiver.trailed:
+			case Receiver.shed:
+				assert(0, "a convected receiver takes the rotors one at a time");
+		}
+	}
+
+	private static void add_induced(I)(ref const I induced, ref Vector!(4, Chunk) v) {
 		v[0][] += induced.v_x[];
 		v[1][] += induced.v_y[];
 		v[2][] += induced.v_z[];
@@ -101,22 +171,22 @@ struct WingSource(WS) {
 	}
 }
 
-/// Every velocity source of an aircraft, for the receivers named in Receiver.
+/// Every velocity source of an aircraft.
 ///
-/// The sum is split in two, in this order: add_unsteady (the rotors, then the
-/// wings), whose velocities a receiver may average along a filament, and
-/// add_steady (the fuselage, then the freestream), smooth and steady, added
-/// point by point afterwards. velocity_at adds both.
+/// add sums the sources a mask names into a global velocity, always in the
+/// order of Sources: the rotors, the wings, the fuselage, the freestream. A
+/// receiver that averages part of the sum along a filament adds
+/// Sources.unsteady, averages, and then adds Sources.steady.
 struct VelocityField(AS, W) {
 	AS* ac_state;
-	/// The wake whose filaments act where a rotor is represented by its
-	/// vortex wake.
+	/// The wake whose filaments act where a rotor is represented by them.
 	W* vortex_wake;
 	/// Rotor 0's vortex filaments convect rotor 1's wake (see representation).
 	bool hybrid;
 
 	/// How rotor source_rotor's vorticity acts on receiver q.
 	RotorRepresentation representation(ref const VelocityQuery q, size_t source_rotor) const {
+		if(q.receiver.takes_loads) return RotorRepresentation.vortex_wake;
 		// The wake is convected by the rotors' inflow models (no free-wake
 		// self-induction yet), except that the hybrid wake convects rotor 1's
 		// trailed wake by rotor 0's filaments.
@@ -126,54 +196,62 @@ struct VelocityField(AS, W) {
 		return RotorRepresentation.inflow_model;
 	}
 
-	/// Adds the rotors' and wings' velocities at global points x, y, z to v.
-	void add_unsteady(ref const VelocityQuery q, immutable Chunk x, immutable Chunk y, immutable Chunk z, ref Vector!(4, Chunk) v) {
-		foreach(r_idx, ref rotor_state; ac_state.rotor_states) {
-			final switch(representation(q, r_idx)) {
-				case RotorRepresentation.inflow_model:
-					auto xyz = global_points(x, y, z);
-					auto source = RotorInflowSource!(typeof(rotor_state))(&rotor_state, r_idx);
-					source.add(q, xyz, v);
-					break;
-				case RotorRepresentation.vortex_wake:
-					auto source = RotorVortexSource!(W, AS)(vortex_wake, ac_state, r_idx);
-					source.add(q, x, y, z, v);
-					break;
+	/// Adds the velocities of the sources in mask at global points x, y, z to v.
+	void add(ref const VelocityQuery q, Sources mask, immutable Chunk x, immutable Chunk y, immutable Chunk z, ref Vector!(4, Chunk) v) {
+		auto vortices = RotorVortexSource!(W, AS)(vortex_wake, ac_state);
+
+		if(mask & Sources.rotors) {
+			if(q.receiver.takes_loads) {
+				vortices.add_all(q, cast(Sources)(mask & Sources.rotors), x, y, z, v);
+			} else if(mask & Sources.rotor_trailed) {
+				foreach(r_idx, ref rotor_state; ac_state.rotor_states) {
+					final switch(representation(q, r_idx)) {
+						case RotorRepresentation.inflow_model:
+							auto source = RotorInflowSource!(typeof(rotor_state))(&rotor_state, r_idx);
+							source.add(q, global_points(x, y, z), v);
+							break;
+						case RotorRepresentation.vortex_wake:
+							vortices.add_rotor(q, r_idx, x, y, z, v);
+							break;
+					}
+				}
 			}
 		}
 
-		foreach(ref wing_state; ac_state.wing_states) {
-			auto xyz = global_points(x, y, z);
-			auto source = WingSource!(typeof(wing_state))(&wing_state);
-			source.add(q, xyz, v);
+		if(mask & Sources.wings) {
+			foreach(w_idx, ref wing_state; ac_state.wing_states) {
+				// A wing's own lattice is in its influence matrix.
+				if(q.receiver == Receiver.wing && q.wing_idx == w_idx) continue;
+				auto source = WingSource!(typeof(wing_state))(&wing_state);
+				source.add(q, global_points(x, y, z), v);
+			}
 		}
-	}
 
-	/// Adds the fuselage's velocity and the freestream at global points x, y,
-	/// z to v.
-	void add_steady(ref const VelocityQuery q, immutable Chunk x, immutable Chunk y, immutable Chunk z, ref Vector!(4, Chunk) v) {
-		if(ac_state.fuselage !is null) {
+		if((mask & Sources.fuselage) && ac_state.fuselage !is null && q.receiver != Receiver.fuselage) {
 			v += ac_state.fuselage.velocity_at(x, y, z);
 		}
-		foreach(k; 0..3) v[k][] += ac_state.freestream[k];
+
+		if(mask & Sources.freestream) {
+			foreach(k; 0..3) v[k][] += ac_state.freestream[k];
+		}
 	}
 
-	/// The velocity at global points x, y, z, in global axes.
-	Vector!(4, Chunk) velocity_at(ref const VelocityQuery q, immutable Chunk x, immutable Chunk y, immutable Chunk z) {
+	/// The velocity of the sources in mask at global points x, y, z, in
+	/// global axes.
+	Vector!(4, Chunk) velocity_at(ref const VelocityQuery q, immutable Chunk x, immutable Chunk y, immutable Chunk z, Sources mask = Sources.all) {
 		auto v = Vector!(4, Chunk)(0);
-		add_unsteady(q, x, y, z, v);
-		add_steady(q, x, y, z, v);
+		add(q, mask, x, y, z, v);
 		return v;
 	}
 }
 
 /// A field over an aircraft state, with the filaments of wake acting where a
-/// rotor is represented by its vortex wake.
-auto velocity_field(AS, W)(ref AS ac_state, ref W wake, bool hybrid) {
+/// rotor is represented by them.
+auto velocity_field(AS, W)(ref AS ac_state, ref W wake, bool hybrid = false) {
 	return VelocityField!(AS, W)(&ac_state, &wake, hybrid);
 }
 
 /// ditto, for a wake held by pointer.
-auto velocity_field(AS, W)(ref AS ac_state, W* wake, bool hybrid) {
+auto velocity_field(AS, W)(ref AS ac_state, W* wake, bool hybrid = false) {
 	return VelocityField!(AS, W)(&ac_state, wake, hybrid);
 }
