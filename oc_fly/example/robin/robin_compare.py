@@ -87,6 +87,11 @@ def main():
 			print(f'{x:7.3f} {m:9.3f} {o:8.3f}')
 		error = at - data[column]
 		print(f'{"rms":>7} {"":>9} {math.sqrt(np.mean(error**2)):8.3f}   (mean {np.mean(error):+.3f})')
+		# x/l 1.001 is at the pylon's aft end, where it meets the body in a
+		# concave corner: the attached, inviscid panel flow stagnates there,
+		# while the real flow leaves the pylon and keeps a suction.
+		away = np.abs(data['x_over_l'] - 1.001) > 0.01
+		print(f'{"rms":>7} {"":>9} {math.sqrt(np.mean(error[away]**2)):8.3f}   without x/l 1.001, the pylon\'s aft junction')
 	if a.plot and curves:
 		import matplotlib
 		matplotlib.use('Agg')

@@ -8,13 +8,17 @@ polar in harrington_rotor1.csv. The coaxial rotors are each trimmed to half the
 total thrust; Harrington balanced their torques instead, which moves the split
 by a few percent.
 
-	python3 harrington.py run OUT [--config single coaxial] [--revs 24] [--jobs 4] [--thrust-scaled]
+	python3 harrington.py run OUT [--config single coaxial] [--revs 24] [--jobs 4] [--thrust-scaled] [--xtr 0.05]
 	python3 harrington.py compare OUT [--plot harrington_rotor1.png]
 
 With --thrust-scaled the Huang-Peters field takes the strength its thrust calls
 for (inflow_thrust_scaled_loads; see the README's Huang-Peters notes). By
 default the field off the disk is 2/pi of that, and in the coaxial rotor the
 lower rotor feels the upper rotor's field directly.
+
+With --xtr X the sections are tripped at X chord on both surfaces (NeuralFoil's
+xtr) in place of free transition at n_crit 4; the geometry is written into
+each run directory with that change.
 
 Run with the OpenCOPTER python module importable (PYTHONPATH at the repository
 root, as for oc_fly).
@@ -72,15 +76,27 @@ def params(config, c_t, revs, thrust_scaled = False):
 	}
 
 
-def run_one(out, config, c_t, revs, thrust_scaled = False):
+def run_one(out, config, c_t, revs, thrust_scaled = False, xtr = None):
 	d = os.path.join(out, config, f'ct{c_t:.4f}')
 	os.makedirs(d, exist_ok = True)
 	pf = os.path.join(d, 'params.json')
 	with open(pf, 'w') as f:
 		json.dump(params(config, c_t, revs, thrust_scaled), f, indent = 1)
+	geometry = os.path.join(HERE, f'harrington_{config}.json5')
+	if xtr is not None:
+		import json5
+		with open(geometry) as f:
+			aircraft = json5.load(f)
+		for ac in aircraft:
+			for blade in ac['blades']:
+				for airfoil in blade['airfoils']:
+					airfoil['xtr'] = xtr
+		geometry = os.path.join(d, f'harrington_{config}.json')
+		with open(geometry, 'w') as f:
+			json.dump(aircraft, f, indent = 1)
 	env = dict(os.environ, PYTHONPATH = os.pathsep.join(filter(None, [REPO, os.environ.get('PYTHONPATH')])))
 	with open(os.path.join(d, 'stdout.log'), 'w') as log:
-		subprocess.run([sys.executable, OC_FLY, '--aero', '-input_geom', os.path.join(HERE, f'harrington_{config}.json5'), '-input_param', pf],
+		subprocess.run([sys.executable, OC_FLY, '--aero', '-input_geom', geometry, '-input_param', pf],
 			cwd = d, stdout = log, stderr = subprocess.STDOUT, env = env)
 	ok = bool(glob.glob(os.path.join(d, '**', 'results.mat'), recursive = True))
 	return f'{config} C_T {c_t:.4f}: {"done" if ok else "FAILED, see " + os.path.join(d, "stdout.log")}'
@@ -164,6 +180,7 @@ def main():
 	p.add_argument('--revs', type = int, default = 24)
 	p.add_argument('--jobs', type = int, default = 4)
 	p.add_argument('--thrust-scaled', action = 'store_true', help = 'scale the inflow model to the thrust (inflow_thrust_scaled_loads)')
+	p.add_argument('--xtr', type = float, help = 'trip both surfaces at this chord fraction')
 	p = sub.add_parser('compare')
 	p.add_argument('out')
 	p.add_argument('--plot')
@@ -172,7 +189,7 @@ def main():
 	if a.cmd == 'run':
 		runs = [(config, c_t) for config in a.config for c_t in TARGETS[config]]
 		with ThreadPoolExecutor(a.jobs) as pool:
-			for line in pool.map(lambda r: run_one(out, r[0], r[1], a.revs, a.thrust_scaled), runs):
+			for line in pool.map(lambda r: run_one(out, r[0], r[1], a.revs, a.thrust_scaled, a.xtr), runs):
 				print(line, flush = True)
 	else:
 		compare(out, a.plot)

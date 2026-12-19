@@ -789,3 +789,28 @@ Current results (C81, `near_wake`, Huang&ndash;Peters (2,1), `r_0` 0.85):
 | 10 | retreating side, 45&deg; down | 48.1 / 23.8 Pa | 105.7 / 101.4 dB | 0.31 |
 
 The in-plane thickness pulses line up in shape and time. The BVI pulses below the rotor have the measured sign and timing to within a few degrees, but about half the measured amplitude, and at mics 4 and 10 they arrive early, so their correlation is low. Thrust needs 0.24&deg; more collective than measured and &theta;<sub>1s</sub> is 0.56&deg; off (1.6&deg; before oc_fly passed the flapping velocity in the right units). The leading-edge pressure has the measured shape and BVI events (correlation 0.77) but half the level, at a station within half a chord of the tip.
+
+### ROBIN Fuselage Pressures
+
+`oc_fly/example/robin` holds the ROBIN (Rotor Body Interaction) fuselage of the NASA Langley tests with a four-bladed rotor in forward flight, at &mu; = 0.151 and 0.231, C<sub>T</sub>/&sigma; = 0.066, shaft 3&deg; forward (Mineck and Gorton, NASA/TM-2000-210286). The data are the time-averaged pressures along the body's top centreline, from the report's tables (`robin_top_centreline.csv`), as C<sub>p,mod</sub> = (p &minus; p<sub>&infin;</sub>)/(&rho;V<sub>tip</sub><sup>2</sup>) &times; 100, the report's form; at &mu; = 0.151 the file also has the range over a revolution.
+
+`robin_body.py` writes the body and its pylon as panels (`robin_body.obj`) from the analytic super-ellipse definition, with the corrected coefficients of Hillier, Stock and Gharakhani (AIAA J. 59(10), 2021) and the report's pylon, the body yawed 1.2&deg; and set at the hub position of the test. The rotor has rigid blades (NACA 0012, &minus;8&deg; twist, root cutout 0.24R, NeuralFoil) trimmed to the thrust and zero hub moments; the test trimmed its articulated rotor to zero first-harmonic flapping.
+
+```
+	python3 oc_fly/oc_fly --aero -input_geom oc_fly/example/robin/robin.json5
+	python3 oc_fly/example/robin/robin_compare.py RUN_DIR --plot robin.png
+```
+
+Current results (`robin_params.json5`, 24 revolutions):
+
+| | &mu; = 0.151, measured / oc_fly | &mu; = 0.231, measured / oc_fly |
+|---|---|---|
+| &theta;<sub>75</sub> | 10.3 / 6.9&deg; | 10.4 / 6.9&deg; |
+| &theta;<sub>1c</sub> | &minus;1.8 / &minus;1.9&deg; | &minus;0.4 / &minus;1.5&deg; |
+| &theta;<sub>1s</sub> | 2.4 / 2.3&deg; | 3.8 / 3.6&deg; |
+| Top centreline, RMS error in C<sub>p,mod</sub> &times; 100 | 0.22 | 0.48 |
+| the same without x/l = 1.001 | 0.12 | 0.31 |
+
+The cyclic agrees with the test; the collective is 3.4&deg; low at both speeds, against 0.4&deg; on HART-II, and is not explained yet. At &mu; = 0.151 the pressures fall within the range measured over a revolution along most of the body: the nose, the pylon and the tail boom. Two places differ, both at the ends of the pylon, where the inviscid, attached panel flow (see [Fuselage](#fuselage)) meets corners the real flow does not follow. The pylon starts bluntly at x/l = 0.4, and the flow stagnates there and then overshoots in suction over its shoulder: at x/l = 0.467 oc_fly gives &minus;0.72 against &minus;0.04 at &mu; = 0.231. At the pylon's aft end, x/l &asymp; 1.0, its closure meets the body in a concave corner, which the panel flow turns into a stagnation point (+0.41 and +0.65 against a measured suction of &minus;0.18 and &minus;0.61); the real flow leaves the pylon there. The nose stagnation pressure is also about 1.5 times the measured value at both speeds.
+
+When you write a geometry by hand, place each blade's frame at its root cutout (see *Where the blade starts* under [Geometry File](#geometry-file)): this case first had its pitch hinge at the hub, needed 23&deg; of collective in hover instead of 10&deg;, and its moment trim diverged.
