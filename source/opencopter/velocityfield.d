@@ -29,12 +29,18 @@ enum Receiver {
 	blade, /// a blade section
 	wing, /// a wing control point
 	fuselage, /// a fuselage panel
+	/// A point in the flow that sees the rotors as the wake does, by their
+	/// inflow models: the field that convects the wake.
+	probe_convection,
+	/// A point in the flow that sees the rotors as the loads do, by their
+	/// filaments.
+	probe_loads,
 }
 
-/// Whether a receiver takes loads (and so sees the rotors' filaments) rather
-/// than being convected.
-bool takes_loads(Receiver r) {
-	return r == Receiver.blade || r == Receiver.wing || r == Receiver.fuselage;
+/// Whether a receiver sees the rotors by their filaments, as the loads do,
+/// rather than by their inflow models, as the wake is convected.
+bool sees_rotor_filaments(Receiver r) {
+	return r == Receiver.blade || r == Receiver.wing || r == Receiver.fuselage || r == Receiver.probe_loads;
 }
 
 /// How one rotor's vorticity acts on a receiver.
@@ -61,6 +67,8 @@ enum Sources : uint {
 	/// Smooth and steady, added point by point.
 	steady = fuselage | freestream,
 	all = unsteady | steady,
+	/// Everything but the freestream: the disturbance of the aircraft.
+	induced = rotors | wings | fuselage,
 }
 
 /// The receiver asking for a velocity, and the rotor, blade and chunk that
@@ -138,13 +146,15 @@ struct RotorVortexSource(W, AS) {
 				break;
 			case Receiver.wing:
 			case Receiver.fuselage:
-				assert((parts & Sources.rotors) == Sources.rotors, "the wing and the fuselage see the rotors' filaments whole");
+			case Receiver.probe_loads:
+				assert((parts & Sources.rotors) == Sources.rotors, "away from the blades the rotors' filaments act whole");
 				auto induced = (*wake).compute_wake_induced_velocities_on_wing(*ac_state, x, y, z);
 				add_induced(induced, v);
 				break;
 			case Receiver.trailed:
 			case Receiver.shed:
-				assert(0, "a convected receiver takes the rotors one at a time");
+			case Receiver.probe_convection:
+				assert(0, "a receiver that sees the inflow models takes the rotors one at a time");
 		}
 	}
 
@@ -186,7 +196,7 @@ struct VelocityField(AS, W) {
 
 	/// How rotor source_rotor's vorticity acts on receiver q.
 	RotorRepresentation representation(ref const VelocityQuery q, size_t source_rotor) const {
-		if(q.receiver.takes_loads) return RotorRepresentation.vortex_wake;
+		if(q.receiver.sees_rotor_filaments) return RotorRepresentation.vortex_wake;
 		// The wake is convected by the rotors' inflow models (no free-wake
 		// self-induction yet), except that the hybrid wake convects rotor 1's
 		// trailed wake by rotor 0's filaments.
@@ -201,7 +211,7 @@ struct VelocityField(AS, W) {
 		auto vortices = RotorVortexSource!(W, AS)(vortex_wake, ac_state);
 
 		if(mask & Sources.rotors) {
-			if(q.receiver.takes_loads) {
+			if(q.receiver.sees_rotor_filaments) {
 				vortices.add_all(q, cast(Sources)(mask & Sources.rotors), x, y, z, v);
 			} else if(mask & Sources.rotor_trailed) {
 				foreach(r_idx, ref rotor_state; ac_state.rotor_states) {

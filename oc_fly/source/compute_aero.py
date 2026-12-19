@@ -1093,9 +1093,8 @@ def compute_aero(log_file, args, output_base, do_compute, case, result_queue):
 							deltas = Vec3([inflow_slice["slice_size"][0]/res_x, inflow_slice["slice_size"][1]/res_y, inflow_slice["slice_size"][2]/res_z])
 							start = Vec3(inflow_slice["slice_start"])
 
-							#aoa =  vehicle.input_state.rotor_inputs[0].angle_of_attack
-							#write_inflow_vtu(f"{vtu_output_path}/../inflow_model_slice_    .vtu", vehicle.inflows, deltas, start, res_x, res_y, res_z, 0, omegas[0], vehicle.aircraft.rotors)
-							write_inflow_vtu(f"{output_base}/inflow_model_slice_{slice_idx}.vtu", rotorcraft_inflows, deltas, start, res_x, res_y, res_z, 0, omegas, rotorcraft_system.rotors)
+							# The induced velocity that convects the wake.
+							write_inflow_vtu(f"{output_base}/inflow_model_slice_{slice_idx}.vtu", rotorcraft_state, rotor_wake_history.history[0], deltas, start, res_x, res_y, res_z)
 
 					if 'wake_slices' in results:
 						for slice_idx, inflow_slice in enumerate(results["wake_slices"]):
@@ -1106,6 +1105,7 @@ def compute_aero(log_file, args, output_base, do_compute, case, result_queue):
 							deltas = Vec3([inflow_slice["slice_size"][0]/res_x, inflow_slice["slice_size"][1]/res_y, inflow_slice["slice_size"][2]/res_z])
 							start = Vec3(inflow_slice["slice_start"])
 
+							# The induced velocity the loads see.
 							write_wake_field_vtu(f"{output_base}/wake_field_slice_{slice_idx}.vtu", rotorcraft_state, rotor_wake_history.history[0], deltas, start, res_x, res_y, res_z)
 
 		cases = []

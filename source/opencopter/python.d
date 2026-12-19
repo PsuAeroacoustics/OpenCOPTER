@@ -1000,7 +1000,9 @@ void write_wake_field_vtu(string filename, PyAircraftState ac_state, PyWake wake
 	opencopter.vtk.write_wake_field_vtu(filename, ac_state, wake, delta, starts, num_x, num_y, num_z);
 }
 
-alias write_inflow_vtu = opencopter.vtk.write_inflow_vtu!(Inflow, Array!PyRotorGeometry);
+void write_inflow_vtu(string filename, PyAircraftState ac_state, PyWake wake, Vec3 delta, Vec3 starts, size_t num_x, size_t num_y, size_t num_z) {
+	opencopter.vtk.write_inflow_vtu(filename, ac_state, wake, delta, starts, num_x, num_y, num_z);
+}
 
 void wrap_array(T)() {
 	static if(isBasicType!T) {
@@ -1304,7 +1306,9 @@ extern(C) void PydMain() {
 	});
 
 	def!(write_wake_field_vtu, Docstring!q{
-		Takes the :class:`Wake` data and writes the induced velocity field to a vtu file.
+		Writes the induced velocity the loads see to a vtu file, on a grid of
+		points: every source but the freestream, the rotors by Biot-Savart of
+		their filaments.
 
 		.. caution::
 			
@@ -2271,7 +2275,15 @@ extern(C) void PydMain() {
 	def!(airfoil_get_Cl_at);
 	def!(airfoil_get_Cd_at);
 
-	def!(write_inflow_vtu);
+	def!(write_inflow_vtu, Docstring!q{
+		Writes the induced velocity that convects the wake to a vtu file, on a
+		grid of points: every source but the freestream, the rotors by their
+		inflow models.
+
+		:param filename: The filename to save the data to
+		:param ac_state: The aircraft state
+		:param wake: The :class:`Wake`, for sources represented by its filaments
+	});
 
 	def!(location_right_wing);
 
