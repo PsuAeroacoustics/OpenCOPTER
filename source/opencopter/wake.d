@@ -7,6 +7,7 @@ import opencopter.inflow;
 import opencopter.math;
 import opencopter.memory;
 import opencopter.bwi;
+import opencopter.velocityfield;
 
 import numd.linearalgebra.matrix;
 
@@ -1311,11 +1312,15 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 	
 	wake_history.push_back_wake;
 
+	// Every velocity source acts on the wake through this field. Where a
+	// rotor's filaments convect the wake (the hybrid wake), they are those of
+	// the previous step.
+	auto field = velocity_field(ac_state, wake_history.history[1], wake_history.hybrid);
+
 	foreach(rotor_idx, ref rotor; ac_state.rotor_states) {
 
 		immutable double r_c = ac.rotors[rotor_idx].blades[0].r_c;
 
-		immutable Vec4 freestream = ac_state.freestream;
 		
 		foreach(blade_idx, ref blade; rotor.blade_states) {
 
@@ -1393,48 +1398,11 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 
 				foreach(c_idx, ref chunk; source_filament.chunks) {
 
-					auto global_infow = Vector!(4, Chunk)(0);
-
-					foreach(i_rotor_idx, ref interacting_rotor; ac_state.rotor_states) {
-						auto xyz_chunk = Vector!(4, Chunk)(1);
-
-						xyz_chunk.mData[0][] = chunk.x[];
-						xyz_chunk.mData[1][] = chunk.y[];
-						xyz_chunk.mData[2][] = chunk.z[];
-
-						auto xyz_tpp = interacting_rotor.inflow_model.frame.inverse_global_matrix * xyz_chunk;  //back corrected!!
-
-						immutable local_inflow = interacting_rotor.inflow_model.induced_velocity_at(xyz_tpp);
-
-						global_infow += interacting_rotor.inflow_model.frame.global_matrix * local_inflow;  //back corrected!!
-					}
-
-					// The wings' induced velocity, as for the trailed filaments.
-					foreach(wing_idx, ref wing_state; ac_state.wing_states) {
-						auto xyz_chunk = Vector!(4, Chunk)(1.0);
-
-						xyz_chunk.mData[0][] = chunk.x[];
-						xyz_chunk.mData[1][] = chunk.y[];
-						xyz_chunk.mData[2][] = chunk.z[];
-
-						auto xyz_wing = wing_state.inflow_model.frame.inverse_global_matrix * xyz_chunk;
-						auto wing_ind_vel = wing_state.inflow_model.compute_wing_induced_vel_on_blade(xyz_wing[0], xyz_wing[1], xyz_wing[2]);
-
-						auto local_wing_inflow = Vector!(4, Chunk)(0);
-						local_wing_inflow[0][] = wing_ind_vel.v_x[];
-						local_wing_inflow[1][] = wing_ind_vel.v_y[];
-						local_wing_inflow[2][] = wing_ind_vel.v_z[];
-
-						global_infow += wing_state.inflow_model.frame.global_matrix * local_wing_inflow;
-					}
-
-					if(ac_state.fuselage !is null) {
-						global_infow += ac_state.fuselage.velocity_at(chunk.x, chunk.y, chunk.z);
-					}
-
-					immutable Chunk v_x = freestream[0] + global_infow[0][];
-					immutable Chunk v_y = freestream[1] + global_infow[1][];
-					immutable Chunk v_z = freestream[2] + global_infow[2][];
+					immutable VelocityQuery query = { receiver: Receiver.shed, rotor_idx: rotor_idx, blade_idx: blade_idx };
+					immutable velocity = field.velocity_at(query, chunk.x, chunk.y, chunk.z);
+					immutable Chunk v_x = velocity[0][];
+					immutable Chunk v_y = velocity[1][];
+					immutable Chunk v_z = velocity[2][];
 
 					if(released) {
 						shed_filament.chunks[c_idx].gamma[] = chunk.gamma[];
@@ -1610,67 +1578,20 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 				foreach(c_idx, ref chunk; (*previous_chunks)) {
 
 					auto global_infow = Vector!(4, Chunk)(0);
+					VelocityQuery query = { receiver: Receiver.trailed, rotor_idx: rotor_idx, blade_idx: blade_idx };
 
 					if(coherent && pass == 1) {
 						foreach(k; 0..3) global_infow[k][] = filament_velocity[k][c_idx*chunk_size..(c_idx + 1)*chunk_size];
 					} else {
-					foreach(i_rotor_idx, ref interacting_rotor; ac_state.rotor_states) {
-						if((i_rotor_idx == 0) && (rotor_idx == 1) && wake_history.hybrid) {
-						 	auto wake_velocities = wake_history.history[1].compute_wake_induced_velocities(chunk.x, chunk.y, chunk.z, ac_state, i_rotor_idx, blade_idx, 0, true, false, false, false);
-							global_infow[0][] += wake_velocities.v_x[];
-							global_infow[1][] += wake_velocities.v_y[];
-							global_infow[2][] += wake_velocities.v_z[];
-						} else {
-							auto xyz_chunk = Vector!(4, Chunk)(1);
-
-							xyz_chunk.mData[0][] = chunk.x[];
-							xyz_chunk.mData[1][] = chunk.y[];
-							xyz_chunk.mData[2][] = chunk.z[];
-
-							auto xyz_tpp = interacting_rotor.inflow_model.frame.inverse_global_matrix * xyz_chunk; //back corrected!!
-
-							Vector!(4, Chunk) local_inflow;
-							if(i_rotor_idx == rotor_idx) {
-								TrailedPoints points = { x: chunk.release_x, y: chunk.release_y, tip_vortex: trailer_idx == 0 };
-								foreach(p_idx; 0..chunk_size) {
-									points.age[p_idx] = (c_idx*chunk_size + p_idx)*dt*omega;
-								}
-								local_inflow = interacting_rotor.inflow_model.trailed_velocity_at(xyz_tpp, points);
-							} else {
-								local_inflow = interacting_rotor.inflow_model.induced_velocity_at(xyz_tpp);
-							}
-
-							global_infow += interacting_rotor.inflow_model.frame.global_matrix * local_inflow; //back corrected!!
-						}
+					// The own rotor's inflow model may convect the points by where
+					// they left the blade.
+					TrailedPoints points = { x: chunk.release_x, y: chunk.release_y, tip_vortex: trailer_idx == 0 };
+					foreach(p_idx; 0..chunk_size) {
+						points.age[p_idx] = (c_idx*chunk_size + p_idx)*dt*omega;
 					}
-
-					foreach(wing_idx, ref wing_state; ac_state.wing_states) {
-						auto xyz_chunk = Vector!(4, Chunk)(1.0);
-
-						xyz_chunk.mData[0][] = chunk.x[];
-						xyz_chunk.mData[1][] = chunk.y[];
-						xyz_chunk.mData[2][] = chunk.z[];
-
-						//writeln("chunk.x = ", chunk.x[]);
-						//writeln("chunk.y = ", chunk.y[]);
-						//writeln("chunk.z = ", chunk.z[]);
-
-						auto xyz_tpp = wing_state.inflow_model.frame.inverse_global_matrix * xyz_chunk; //back corrected!!
-
-						auto wing_ind_vel = wing_state.inflow_model.compute_wing_induced_vel_on_blade(xyz_tpp[0], xyz_tpp[1], xyz_tpp[2]);
-
-						auto local_wing_inflow = Vector!(4, Chunk)(0);
-
-						local_wing_inflow[0][] = wing_ind_vel.v_x[];
-						local_wing_inflow[1][] = wing_ind_vel.v_y[];
-						local_wing_inflow[2][] = wing_ind_vel.v_z[];
-
-						//writeln("\nwing inflow on wake x = ", local_wing_inflow[0][]);
-						//writeln("wing inflow on wake y = ", local_wing_inflow[1][]);
-						//writeln("wing inflow on wake z = ", local_wing_inflow[2][]);
-
-						global_infow += wing_state.inflow_model.frame.global_matrix * local_wing_inflow; //back corrected!!
-					}
+					query.release = &points;
+					field.add_unsteady(query, chunk.x, chunk.y, chunk.z, global_infow);
+					query.release = null;
 
 					if(coherent) {
 						// Pass 0: keep the velocities; average them once all are in.
@@ -1682,16 +1603,14 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 					}
 					}
 
-					// The fuselage's velocity is steady and smooth: added point by
-					// point, never averaged, so the filament keeps its path around
-					// the body.
-					if(ac_state.fuselage !is null) {
-						global_infow += ac_state.fuselage.velocity_at(chunk.x, chunk.y, chunk.z);
-					}
+					// The fuselage's velocity is steady and smooth, and the
+					// freestream uniform: added point by point, never averaged, so
+					// the filament keeps its path around the body.
+					field.add_steady(query, chunk.x, chunk.y, chunk.z, global_infow);
 
-					immutable Chunk v_x = freestream[0] + global_infow[0][];
-					immutable Chunk v_y = freestream[1] + global_infow[1][];
-					immutable Chunk v_z = freestream[2] + global_infow[2][];
+					immutable Chunk v_x = global_infow[0][];
+					immutable Chunk v_y = global_infow[1][];
+					immutable Chunk v_z = global_infow[2][];
 
 					immutable Chunk tmp_x = chunk.x[] + dt*v_x[];
 					immutable Chunk tmp_y = chunk.y[] + dt*v_y[];
