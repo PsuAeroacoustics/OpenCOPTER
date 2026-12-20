@@ -255,6 +255,22 @@ class HuangPeters : Inflow {
 		return huang_peters.thrust_scaled_loads;
 	}
 
+	void set_streamtube_mapping(bool enabled) {
+		huang_peters.streamtube_mapping = enabled;
+	}
+
+	bool get_streamtube_mapping() {
+		return huang_peters.streamtube_mapping;
+	}
+
+	void set_through_flow_coupling(bool enabled) {
+		huang_peters.through_flow_coupling = enabled;
+	}
+
+	bool get_through_flow_coupling() {
+		return huang_peters.through_flow_coupling;
+	}
+
 	double[] in_plane_inflow_at(double x, double y, double z) {
 		auto xyz = Vector!(4, Chunk)(0);
 		xyz[0][] = x;
@@ -3052,6 +3068,26 @@ extern(C) void PydMain() {
 		}),
 		Def!(HuangPeters.get_thrust_scaled_loads, bool function(), Docstring!q{
 			:return: Whether the loads of the model are scaled to the thrust of the rotor.
+		}),
+		Def!(HuangPeters.set_streamtube_mapping, void function(bool), Docstring!q{
+			Map the induced velocity below the disk into the streamtube that the own tip
+			vortices of the rotor bound, keeping the flux through the disk. For hover, climb and slow
+			descent: it fades out between 5 and 15 deg of wake skew. Off by default.
+
+			:param enabled: Whether to map the field into the streamtube.
+		}),
+		Def!(HuangPeters.get_streamtube_mapping, bool function(), Docstring!q{
+			:return: Whether the field below the disk is mapped into the streamtube of the rotor.
+		}),
+		Def!(HuangPeters.set_through_flow_coupling, void function(bool), Docstring!q{
+			Add the induced flow of the other rotors through this disk to the through-flow of
+			the model, as in climb: it sets the mass flow and wake skew of the model, not its loads.
+			Off by default.
+
+			:param enabled: Whether to couple the through-flow to the other rotors.
+		}),
+		Def!(HuangPeters.get_through_flow_coupling, bool function(), Docstring!q{
+			:return: Whether the through-flow of the model includes the induced flow of the other rotors.
 		}),
 		Def!(HuangPeters.in_plane_inflow_at, double[] function(double, double, double), Docstring!q{
 			The in-plane components of the induced velocity at one point.

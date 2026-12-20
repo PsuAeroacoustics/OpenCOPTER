@@ -8,13 +8,20 @@ polar in harrington_rotor1.csv. The coaxial rotors are each trimmed to half the
 total thrust; Harrington balanced their torques instead, which moves the split
 by a few percent.
 
-	python3 harrington.py run OUT [--config single coaxial] [--revs 24] [--jobs 4] [--thrust-scaled] [--xtr X]
+	python3 harrington.py run OUT [--config single coaxial] [--ct C_T ...] [--revs 24] [--jobs 4]
+		[--inflow plain|thrust_scaled|streamtube] [--wake-trail 4] [--xtr X]
 	python3 harrington.py compare OUT [--plot harrington_rotor1.png]
 
-With --thrust-scaled the Huang-Peters field takes the strength its thrust calls
-for (inflow_thrust_scaled_loads; see the README's Huang-Peters notes). By
-default the field off the disk is 2/pi of that, and in the coaxial rotor the
-lower rotor feels the upper rotor's field directly.
+--inflow picks the Huang-Peters options (see the README's Huang-Peters notes):
+plain, the old scale, with the field off the disk 2/pi of what the thrust calls
+for; thrust_scaled, the field at that strength (inflow_thrust_scaled_loads);
+streamtube, that and the field below each disk mapped into the streamtube of
+the rotor's own tip vortices (inflow_streamtube), and for the coaxial rotor each
+rotor's through-flow coupled to the other's induced flow (inflow_coupling).
+
+--wake-trail sets wake_trail_distance: 4 keeps about 8 revolutions of wake, only
+about a radius deep on this lightly loaded rotor; 12 keeps about 21. --ct runs
+only the thrust coefficients given (total C_T, as in TARGETS).
 
 With --xtr X the sections are tripped at X chord on both surfaces (NeuralFoil's
 xtr) in place of the geometry's 0.226, the skin seam; the geometry is written into
@@ -52,13 +59,16 @@ TARGETS = {
 ROTORS = {'single': [('Rotor', OMEGA)], 'coaxial': [('Upper Rotor', -OMEGA), ('Lower Rotor', OMEGA)]}
 
 
-def params(config, c_t, revs, thrust_scaled = False):
+INFLOWS = ('plain', 'thrust_scaled', 'streamtube')
+
+
+def params(config, c_t, revs, inflow = 'plain', wake_trail = 4):
 	rotors = ROTORS[config]
 	return {
 		'computational_parameters': {
 			'd_psi': 1.0, 'spanwise_elements': 48, 'shed_history_angle': [45]*len(rotors),
 			# With no freestream, 4 gives 8 revolutions of wake.
-			'wake_trail_distance': [4]*len(rotors), 'shed_release_angle': 1.0,
+			'wake_trail_distance': [wake_trail]*len(rotors), 'shed_release_angle': 1.0,
 			'convergence_criteria': 5e-05, 'convergence_type': 'run_for',
 			'r_0': [0.85]*len(rotors), 'a1': 1e-05, 'post_conv_revolutions': 2,
 		},
@@ -71,17 +81,19 @@ def params(config, c_t, revs, thrust_scaled = False):
 			# in-plane inflow, which contracts the wake.
 			'inflow_model': 'huang_peters', 'inflow_in_plane': True,
 			'inflow_order': [6, 4], 'run_for': revs,
-			'inflow_thrust_scaled_loads': thrust_scaled,
+			'inflow_thrust_scaled_loads': inflow != 'plain',
+			'inflow_streamtube': inflow == 'streamtube',
+			'inflow_coupling': inflow == 'streamtube' and len(rotors) > 1,
 		}],
 	}
 
 
-def run_one(out, config, c_t, revs, thrust_scaled = False, xtr = None):
+def run_one(out, config, c_t, revs, inflow = 'plain', wake_trail = 4, xtr = None):
 	d = os.path.join(out, config, f'ct{c_t:.4f}')
 	os.makedirs(d, exist_ok = True)
 	pf = os.path.join(d, 'params.json')
 	with open(pf, 'w') as f:
-		json.dump(params(config, c_t, revs, thrust_scaled), f, indent = 1)
+		json.dump(params(config, c_t, revs, inflow, wake_trail), f, indent = 1)
 	geometry = os.path.join(HERE, f'harrington_{config}.json5')
 	if xtr is not None:
 		import json5
@@ -179,7 +191,9 @@ def main():
 	p.add_argument('--config', nargs = '+', choices = sorted(TARGETS), default = sorted(TARGETS))
 	p.add_argument('--revs', type = int, default = 24)
 	p.add_argument('--jobs', type = int, default = 4)
-	p.add_argument('--thrust-scaled', action = 'store_true', help = 'scale the inflow model to the thrust (inflow_thrust_scaled_loads)')
+	p.add_argument('--ct', type = float, nargs = '+', help = 'only these total thrust coefficients')
+	p.add_argument('--inflow', choices = INFLOWS, default = 'plain', help = 'the Huang-Peters options; see above')
+	p.add_argument('--wake-trail', type = float, default = 4, help = 'wake_trail_distance')
 	p.add_argument('--xtr', type = float, help = 'trip both surfaces at this chord fraction in place of the geometry\'s')
 	p = sub.add_parser('compare')
 	p.add_argument('out')
@@ -187,9 +201,10 @@ def main():
 	a = ap.parse_args()
 	out = os.path.abspath(a.out)
 	if a.cmd == 'run':
-		runs = [(config, c_t) for config in a.config for c_t in TARGETS[config]]
+		runs = [(config, c_t) for config in a.config for c_t in TARGETS[config]
+			if a.ct is None or any(abs(c_t - c) < 1e-9 for c in a.ct)]
 		with ThreadPoolExecutor(a.jobs) as pool:
-			for line in pool.map(lambda r: run_one(out, r[0], r[1], a.revs, a.thrust_scaled, a.xtr), runs):
+			for line in pool.map(lambda r: run_one(out, r[0], r[1], a.revs, a.inflow, a.wake_trail, a.xtr), runs):
 				print(line, flush = True)
 	else:
 		compare(out, a.plot)

@@ -529,6 +529,8 @@ The ```flight_conditions``` field is an array of ```flight_condition``` objects 
 | ```inflow_in_plane``` | Optional, default ```false```. One value, or an array with one per rotor. When ```true``` the wake is convected with the in-plane (radial and azimuthal) components of the ```huang_peters``` induced velocity as well as the axial one. See [In-Plane Inflow](#in-plane-inflow) |
 | ```inflow_release_point``` | Optional, default ```false```. One value, or an array with one per rotor. When ```true``` each rotor's ```huang_peters``` inflow convects its trailed vortices by where they left the blade. See [Release-Point Advection](#release-point-advection) |
 | ```inflow_thrust_scaled_loads``` | Optional, a bool, or an array with one per rotor. When ```true``` each rotor's ```huang_peters``` field is scaled to the rotor's thrust, which makes it stronger than with the default scale. When absent it takes the value of that rotor's ```inflow_release_point```. See [Release-Point Advection](#release-point-advection) |
+| ```inflow_streamtube``` | Optional, default ```false```. One value, or an array with one per rotor. When ```true``` the ```huang_peters``` field below each disk is mapped into the streamtube that the rotor's own tip vortices bound. For hover, climb and slow descent; it fades out between 5&deg; and 15&deg; of wake skew. Not with ```inflow_release_point```. See [Streamtube Map](#streamtube-map) |
+| ```inflow_coupling``` | Optional, default ```false```. One value, or an array with one per rotor. When ```true``` the other rotors' induced flow through each disk is added to its ```huang_peters``` through-flow, as in climb. See [Streamtube Map](#streamtube-map) |
 | ```fuselage``` | Optional. A fuselage in the flow of the rotors, from its surface. See [Fuselage](#fuselage) |
 
 If multiple ```flight_condition```s are specified, oc_fly will simulate each one.
@@ -591,6 +593,25 @@ On the Caradonna&ndash;Tung rotor they take the excess thrust from 23&ndash;79% 
 | BVISPL mean error | +1.8 / &minus;2.1 / &minus;2.2 dB | +0.8 / &minus;3.5 / &minus;7.1 dB |
 
 The vortices are less low on average on the advancing side, but they do not come down fast enough over the rear of the disk, so the shape of their path is worse, and MV loses most of its BVI noise. They are off by default for that reason. Multi-rotor cases have not been compared.
+
+### Streamtube Map
+
+Below the disk the Huang&ndash;Peters wake is a cylinder of the disk's radius whose axial velocity doubles with no contraction, so a hovering rotor's wake descends too fast in too wide a tube. With `inflow_streamtube` each rotor reads its streamtube's radius R(z) from where its own tip vortices are, and the field below the disk becomes the model's azimuthal mean, carried into that tube: inside it, the profile inboard of its far-wake peak (the sheet outboard of the peak rolls up into the tip vortex) is stretched to fill the tube and scaled so the flux through the tube is that through the disk; outside it, the model's field the same distance outside the cylinder; across &plusmn;0.1 R of the edge the two blend, so a tip vortex moves at about the mean of the jet and the still air. Above the disk the mean blends back into the model's full field over 0.1 R. The in-plane components, with `inflow_in_plane`, are scaled with the axial one. Each rotor's flux stays inside its own tip helix, so in a coaxial rotor each rotor has its own tube.
+
+`inflow_coupling` adds the disk-area mean of the other rotors' axial induced velocity over a disk to that rotor's through-flow, which sets its mass-flow parameter and wake skew as climb would. The loads are not changed by it: the blades already see the other rotors' vortices directly. Without it, a lower rotor's wake is convected as if the upper rotor were not there, and two coincident rotors would not interfere at all.
+
+The map has no contraction rate of its own: the tube contracts only as fast as the in-plane field moves the tip vortices inward. That is right for the first blade passage, then too slow (Caradonna&ndash;Tung, 8&deg;: tip vortex 0.013 / 0.063 / 0.185 R below the disk at 60&deg; / 180&deg; / 360&deg;, measured 0.016 / 0.087 / 0.273 R), so a lightly loaded rotor's wake stays too wide and its induced power too high. A contraction closure (tip-vortex self-induction) is left for later.
+
+Results with `inflow_streamtube`, `inflow_thrust_scaled_loads` and `inflow_in_plane` on (and `inflow_coupling` for the coaxial rotor):
+
+| | measured | streamtube | default (`inflow_in_plane` only) |
+|---|---|---|---|
+| Caradonna&ndash;Tung C<sub>T</sub>, 5&deg; / 8&deg; / 12&deg;, M<sub>tip</sub> 0.44 | 0.00213 / 0.00459 / 0.00796 | 0.00241 / 0.00480 / 0.00842 | 0.00322 / 0.00594 / 0.00981 |
+| Caradonna&ndash;Tung C<sub>T</sub>, 5&deg; / 8&deg; / 12&deg;, M<sub>tip</sub> 0.79 | 0.00200 / 0.00462 / 0.00792 | 0.00261 / 0.00528 / 0.00898 | 0.00357 / 0.00656 / 0.01064 |
+| Harrington single, C<sub>Q</sub> error at C<sub>T</sub> 0.0005&ndash;0.0035 (21-rev wake) | | &minus;4% to +12% | &minus;12% at 0.002 |
+| Harrington coaxial, C<sub>Q</sub> error at C<sub>T</sub> 0.001&ndash;0.0055 (21-rev wake) | | &minus;8% to +22% | &minus;24% / &minus;33% at 0.002 / 0.004 |
+
+The coaxial pair's induced torque is about 1.6 times that of two isolated rotors at half the thrust each (measured 1.43, default model 1.0). Both are off by default; they leave every other result unchanged.
 
 ### Fuselage
 

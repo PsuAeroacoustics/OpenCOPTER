@@ -1031,10 +1031,16 @@ def compute_aero(log_file, args, output_base, do_compute, case, result_queue):
 	#    they left the blade.
 	#  inflow_thrust_scaled_loads: scale the loads of the model to the rotor's
 	#    thrust; by default as inflow_release_point is, as it has always been.
+	#  inflow_streamtube: map the field below the disk into the streamtube the
+	#    rotor's own tip vortices bound (hover, climb, slow descent).
+	#  inflow_coupling: add the other rotors' induced flow through the disk to
+	#    the model's through-flow, as in climb.
 	all_off = [False]*num_rotors
 	in_plane = per_rotor_bools(flight_condition, "inflow_in_plane", num_rotors, all_off)
 	release_point = per_rotor_bools(flight_condition, "inflow_release_point", num_rotors, all_off)
 	thrust_scaled_loads = per_rotor_bools(flight_condition, "inflow_thrust_scaled_loads", num_rotors, release_point)
+	streamtube = per_rotor_bools(flight_condition, "inflow_streamtube", num_rotors, all_off)
+	coupling = per_rotor_bools(flight_condition, "inflow_coupling", num_rotors, all_off)
 
 	def huang_peters_only(name, r_idx, rotor_inflow):
 		if not isinstance(rotor_inflow, HuangPeters):
@@ -1055,6 +1061,18 @@ def compute_aero(log_file, args, output_base, do_compute, case, result_queue):
 			huang_peters_only("inflow_thrust_scaled_loads", r_idx, rotor_inflow)
 			rotor_inflow.set_thrust_scaled_loads(True)
 			log_file.write(f"Rotor {r_idx}: loads of the inflow model scaled to the thrust\n")
+
+		if streamtube[r_idx]:
+			huang_peters_only("inflow_streamtube", r_idx, rotor_inflow)
+			if release_point[r_idx]:
+				raise ValueError(f"inflow_streamtube and inflow_release_point are two ways to convect the wake; choose one (rotor {r_idx})")
+			rotor_inflow.set_streamtube_mapping(True)
+			log_file.write(f"Rotor {r_idx}: field below the disk mapped into the streamtube of its tip vortices\n")
+
+		if coupling[r_idx]:
+			huang_peters_only("inflow_coupling", r_idx, rotor_inflow)
+			rotor_inflow.set_through_flow_coupling(True)
+			log_file.write(f"Rotor {r_idx}: through-flow coupled to the other rotors' induced flow\n")
 
 	wing_inflows = [WingInflow(rotorcraft_system.wings[w_idx], rotorcraft_input_state.wing_inputs[w_idx], wing_lift_surfaces[w_idx]) for w_idx in range(num_wings)]
 	#print(len(wing_inflows))

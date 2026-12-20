@@ -6,12 +6,15 @@ nothing is trimmed. The wake is convected with the axial and the in-plane
 Huang-Peters induced velocity (inflow_in_plane), so it contracts;
 --no-contraction leaves the in-plane part out, and --release-point convects
 the vortices by where they left the blades (inflow_release_point) with the
-in-plane part on. `compare` puts the thrust,
+in-plane part on, and --streamtube maps the field below the disk into the
+streamtube of the tip vortices (inflow_streamtube) with the field at the
+strength the thrust calls for (inflow_thrust_scaled_loads) and the in-plane
+part on. `compare` puts the thrust,
 the section lift at the five pressure stations and the tip-vortex geometry
 next to the measurements. The test did not measure torque.
 
     caradonna_tung.py list
-    caradonna_tung.py run OUT [CASE ...] [--no-contraction | --release-point] [--revs 40] [--jobs 1] [--dry-run]
+    caradonna_tung.py run OUT [CASE ...] [--no-contraction | --release-point | --streamtube] [--revs 40] [--jobs 1] [--dry-run]
     caradonna_tung.py compare OUT [--plots DIR]
 
 Cases are named by collective and rpm, as in `list`; `subset` (the default)
@@ -40,7 +43,7 @@ ORDER = (6, 4)                      # Huang-Peters inflow; oc_fly's (2, 1) for t
 D_PSI = 1.0                         # deg; also the spacing of the wake ages
 STATIONS = (0.50, 0.68, 0.80, 0.89, 0.96)
 SUBSET = ('c05_1250', 'c08_1250', 'c12_1250', 'c05_2268', 'c08_2250', 'c12_2280')
-VARIANTS = ('contraction', 'no_contraction', 'release_point')
+VARIANTS = ('contraction', 'no_contraction', 'release_point', 'streamtube')
 SETTINGS_FILE = 'run_settings.json'
 
 
@@ -82,6 +85,8 @@ def params(tag, case, variant, revs, order):
             ],
             "inflow_model": "huang_peters", "inflow_in_plane": variant != 'no_contraction',
             "inflow_release_point": variant == 'release_point',
+            "inflow_streamtube": variant == 'streamtube',
+            "inflow_thrust_scaled_loads": variant in ('release_point', 'streamtube'),
             "inflow_order": list(order), "run_for": revs,
             # Relative to the geometry file. oc_fly needs both, though nothing here uses them.
             "observer_file": "../observer_points.json",
@@ -219,7 +224,7 @@ def compare(out, plots):
         matplotlib.use('Agg')
         import matplotlib.pyplot as plt
         os.makedirs(plots, exist_ok=True)
-        colour = dict(contraction='C3', no_contraction='C0', release_point='C2')
+        colour = dict(contraction='C3', no_contraction='C0', release_point='C2', streamtube='C1')
         for tag, pred in done:
             c, m = cases[tag], measured_wake(cases[tag]['collective'])
             fig, axs = plt.subplots(1, 3, figsize=(14, 4.2))
@@ -261,6 +266,8 @@ def main():
                       help='convect the wake with the axial induced velocity only')
     kind.add_argument('--release-point', dest='variant', action='store_const', const='release_point',
                       help='convect the vortices by where they left the blades')
+    kind.add_argument('--streamtube', dest='variant', action='store_const', const='streamtube',
+                      help='map the field below the disk into the streamtube of the tip vortices')
     p.add_argument('--revs', type=int, default=40)
     p.add_argument('--order', type=int, nargs=2, default=ORDER, metavar=('MO', 'ME'), help='Huang-Peters inflow order (default 6 4)')
     p.add_argument('--jobs', type=int, default=1)
