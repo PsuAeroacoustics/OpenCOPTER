@@ -611,7 +611,7 @@ Results with `inflow_streamtube`, `inflow_thrust_scaled_loads` and `inflow_in_pl
 | Harrington single, C<sub>Q</sub> error at C<sub>T</sub> 0.0005&ndash;0.0035 (21-rev wake) | | &minus;4% to +12% | &minus;12% at 0.002 |
 | Harrington coaxial, C<sub>Q</sub> error at C<sub>T</sub> 0.001&ndash;0.0055 (21-rev wake) | | &minus;8% to +22% | &minus;24% / &minus;33% at 0.002 / 0.004 |
 
-The coaxial pair's induced torque is about 1.6 times that of two isolated rotors at half the thrust each (measured 1.43, default model 1.0). Both are off by default; they leave every other result unchanged.
+The coaxial pair's induced torque is about 1.6 times that of two isolated rotors at half the thrust each (measured 1.43, default model 1.0). The coupling itself checks out: at C<sub>T</sub> 0.004 the lower rotor's through-flow from the upper is 0.026 (the upper's whole flux crosses the lower disk; its own inflow is 0.021), and the upper's from the lower 0.014, against about 0.015 for an actuator disk 0.186 R below. The excess is the slow contraction of both wakes, as for the single rotor, compounded. An earlier prototype matched the interference (1.40) only because it gave the lower rotor's disk inflow everywhere above that disk, which put 0.022 through the upper rotor. Both are off by default; they leave every other result unchanged.
 
 ### Fuselage
 
