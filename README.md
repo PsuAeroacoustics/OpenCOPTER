@@ -795,25 +795,23 @@ The in-plane thickness pulses line up in shape and time. The BVI pulses below th
 `oc_fly/example/harrington` holds Harrington's rotor 1 (NACA TN 2318, 1951) in hover, both alone and as a coaxial pair: two blades, R = 3.81 m, tapered and untwisted, thickness from 30% at the root to 13% at the tip, tip speed 152 m/s, rotors 0.19R apart. The report gives the polar of thrust against torque, not pitch, so `harrington.py` trims each point to its C<sub>T</sub> and compares the torque and the figure of merit with the polar digitized in `harrington_rotor1.csv`. Each coaxial rotor is trimmed to half the thrust; the test balanced their torques.
 
 ```
-	python3 oc_fly/example/harrington/harrington.py run OUT [--config single coaxial] [--xtr 0.05] [--thrust-scaled]
+	python3 oc_fly/example/harrington/harrington.py run OUT [--config single coaxial] [--xtr X] [--thrust-scaled]
 	python3 oc_fly/example/harrington/harrington.py compare OUT --plot harrington.png
 ```
 
-C<sub>Q</sub> error against the measured polar (coefficients on one disk, 24 revolutions):
+The blades were wooden, with plywood skin over the spar aft of 22.6% chord, and the measured zero-thrust torque gives a mean profile drag coefficient of 0.0115, that of mostly turbulent sections. The sections are therefore tripped at the seam, `xtr: 0.226` (with n<sub>crit</sub> = 4 ahead of it). C<sub>Q</sub> error against the measured polar (coefficients on one disk, 24 revolutions):
 
-| C<sub>T</sub> | single, free transition | single, tripped at 5% | coaxial, free transition | coaxial, tripped at 5% |
-|---|---|---|---|---|
-| 0.0005 / 0.001 | &minus;27% | +2% | &minus;33% | &minus;8% |
-| 0.002 | &minus;19% | &minus;7% | &minus;33% | &minus;15% |
-| 0.003 | &minus;20% | &minus;14% | &minus;34% | &minus;22% |
-| 0.0035 / 0.0055 | &minus;22% | &minus;17% | &minus;41% | &minus;35% |
-
-(The first and last rows are at the lowest and highest thrusts of each sweep: 0.0005 and 0.0035 single, 0.001 and 0.0055 coaxial.)
+| single C<sub>T</sub> | C<sub>Q</sub> error | FM, oc_fly / measured | | coaxial C<sub>T</sub> | C<sub>Q</sub> error | FM, oc_fly / measured |
+|---|---|---|---|---|---|---|
+| 0.0005 | &minus;13% | 0.20 / 0.17 | | 0.001 | &minus;21% | 0.27 / 0.22 |
+| 0.0015 | &minus;13% | 0.55 / 0.48 | | 0.002 | &minus;25% | 0.57 / 0.43 |
+| 0.0025 | &minus;16% | 0.70 / 0.59 | | 0.004 | &minus;33% | 0.91 / 0.61 |
+| 0.0035 | &minus;20% | 0.75 / 0.61 | | 0.0055 | &minus;38% | 1.04 / 0.64 |
 
 Two things are missing, and they add:
 
-- **Profile power.** At low thrust the torque is nearly all profile drag. With the default free transition at n<sub>crit</sub> = 4 the thick inboard sections keep laminar flow over much of the chord, and the torque is a quarter low; tripped at 5% chord it is within 2%. At these Reynolds numbers, about 1.1 million at the tip, `xtr` is the better choice for this blade (see the transition note under [libNeuralFoil](#libneuralfoil)).
-- **Induced power, which is too low and grows too slowly with thrust.** Even tripped, the single rotor's error grows to &minus;17% at C<sub>T</sub> = 0.0035, and the figure of merit to 0.73 against 0.61 measured. In the coaxial rotor the two rotors do not interact: at C<sub>T</sub> = 0.004 the pair's torque is within 1% of two isolated rotors at 0.002 each (the upper rotor 9% below, the lower 5% above), where the measured pair needs about 1.4 times their induced torque, close to momentum theory's &radic;2 for coincident rotors. With the free-transition sections the coaxial figure of merit exceeds 1 above C<sub>T</sub> = 0.005. The wake is kept for 8 to 9 revolutions, well past the lower rotor, so this is the Huang&ndash;Peters field the wake is advected in (see [Inflow Order](#inflow-order)), not a short wake. `--thrust-scaled` (`inflow_thrust_scaled_loads`) makes it worse, &minus;36% single at C<sub>T</sub> = 0.002 and &minus;54% coaxial at 0.0055: the stronger field convects the wake away faster, and the blade-induced loads fall.
+- **Profile power, about 13% low.** At the lowest thrust the torque is nearly all profile drag. With free transition (n<sub>crit</sub> = 4, no trip) it is 27% low, as the thick inboard sections keep laminar flow over much of the chord; tripping at the seam recovers half of that. What remains is NeuralFoil's drag of these 13&ndash;30% sections, or a rougher surface than a trip at the seam represents.
+- **Induced power, which is too low and grows too slowly with thrust.** The single rotor's error grows from &minus;13% to &minus;20%. In the coaxial rotor the two rotors barely interact: at C<sub>T</sub> = 0.004 the pair's torque is within 1% of two isolated rotors at 0.002 each, where the measured pair needs about 1.4 times their induced torque, close to momentum theory's &radic;2 for coincident rotors, and the coaxial figure of merit exceeds 1 above C<sub>T</sub> = 0.005. The wake is kept for 8 to 9 revolutions, well past the lower rotor, so this is the Huang&ndash;Peters field the wake is advected in (see [Inflow Order](#inflow-order)), not a short wake: the field moves the wake down at about the full jet speed in a tube that does not contract, so the helix is too sparse and induces too little. `--thrust-scaled` (`inflow_thrust_scaled_loads`) makes it worse (free transition: &minus;36% single at C<sub>T</sub> = 0.002, &minus;54% coaxial at 0.0055), since the stronger field convects the wake away faster.
 
 This case is therefore a check on hover induced power, and is failing now; the Caradonna&ndash;Tung case, with its thrust 30% high at a given pitch, shows the same deficit from the other side.
 

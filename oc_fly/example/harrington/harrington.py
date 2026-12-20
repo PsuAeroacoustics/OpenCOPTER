@@ -8,7 +8,7 @@ polar in harrington_rotor1.csv. The coaxial rotors are each trimmed to half the
 total thrust; Harrington balanced their torques instead, which moves the split
 by a few percent.
 
-	python3 harrington.py run OUT [--config single coaxial] [--revs 24] [--jobs 4] [--thrust-scaled] [--xtr 0.05]
+	python3 harrington.py run OUT [--config single coaxial] [--revs 24] [--jobs 4] [--thrust-scaled] [--xtr X]
 	python3 harrington.py compare OUT [--plot harrington_rotor1.png]
 
 With --thrust-scaled the Huang-Peters field takes the strength its thrust calls
@@ -17,7 +17,7 @@ default the field off the disk is 2/pi of that, and in the coaxial rotor the
 lower rotor feels the upper rotor's field directly.
 
 With --xtr X the sections are tripped at X chord on both surfaces (NeuralFoil's
-xtr) in place of free transition at n_crit 4; the geometry is written into
+xtr) in place of the geometry's 0.226, the skin seam; the geometry is written into
 each run directory with that change.
 
 Run with the OpenCOPTER python module importable (PYTHONPATH at the repository
@@ -180,7 +180,7 @@ def main():
 	p.add_argument('--revs', type = int, default = 24)
 	p.add_argument('--jobs', type = int, default = 4)
 	p.add_argument('--thrust-scaled', action = 'store_true', help = 'scale the inflow model to the thrust (inflow_thrust_scaled_loads)')
-	p.add_argument('--xtr', type = float, help = 'trip both surfaces at this chord fraction')
+	p.add_argument('--xtr', type = float, help = 'trip both surfaces at this chord fraction in place of the geometry\'s')
 	p = sub.add_parser('compare')
 	p.add_argument('out')
 	p.add_argument('--plot')

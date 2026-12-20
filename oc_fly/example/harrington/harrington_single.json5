@@ -40,13 +40,18 @@
 				c: [0.0755, 0.0688, 0.0621, 0.0554, 0.0487, 0.0420, 0.0354, 0.0287],
 				theta_tw: 0.0,
 				tip_relief: true,
+				// Tripped on both surfaces at 22.6% chord, where the plywood skin
+				// meets the birch spar of these wooden blades (TN 2318): the
+				// measured zero-thrust torque (mean profile drag 0.0115) is that
+				// of mostly turbulent sections. Free transition gives a quarter
+				// less profile torque; this still gives about 13% less.
 				airfoils: [
-					{type: "neuralfoil", extent: [0.1333, 0.307], naca: "0030", n_crit: 4.0, compressibility: "prandtl_glauert_drag_divergence", thickness: 0.30},
-					{type: "neuralfoil", extent: [0.307, 0.447], naca: "0024", n_crit: 4.0, compressibility: "prandtl_glauert_drag_divergence", thickness: 0.24},
-					{type: "neuralfoil", extent: [0.447, 0.70], naca: "0022", n_crit: 4.0, compressibility: "prandtl_glauert_drag_divergence", thickness: 0.22},
-					{type: "neuralfoil", extent: [0.70, 0.867], naca: "0019", n_crit: 4.0, compressibility: "prandtl_glauert_drag_divergence", thickness: 0.19},
-					{type: "neuralfoil", extent: [0.867, 0.947], naca: "0016", n_crit: 4.0, compressibility: "prandtl_glauert_drag_divergence", thickness: 0.16},
-					{type: "neuralfoil", extent: [0.947, 1.0], naca: "0013", n_crit: 4.0, compressibility: "prandtl_glauert_drag_divergence", thickness: 0.13}
+					{type: "neuralfoil", extent: [0.1333, 0.307], naca: "0030", n_crit: 4.0, xtr: 0.226, compressibility: "prandtl_glauert_drag_divergence", thickness: 0.30},
+					{type: "neuralfoil", extent: [0.307, 0.447], naca: "0024", n_crit: 4.0, xtr: 0.226, compressibility: "prandtl_glauert_drag_divergence", thickness: 0.24},
+					{type: "neuralfoil", extent: [0.447, 0.70], naca: "0022", n_crit: 4.0, xtr: 0.226, compressibility: "prandtl_glauert_drag_divergence", thickness: 0.22},
+					{type: "neuralfoil", extent: [0.70, 0.867], naca: "0019", n_crit: 4.0, xtr: 0.226, compressibility: "prandtl_glauert_drag_divergence", thickness: 0.19},
+					{type: "neuralfoil", extent: [0.867, 0.947], naca: "0016", n_crit: 4.0, xtr: 0.226, compressibility: "prandtl_glauert_drag_divergence", thickness: 0.16},
+					{type: "neuralfoil", extent: [0.947, 1.0], naca: "0013", n_crit: 4.0, xtr: 0.226, compressibility: "prandtl_glauert_drag_divergence", thickness: 0.13}
 				]
 			}
 		]
