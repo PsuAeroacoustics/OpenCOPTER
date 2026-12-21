@@ -72,7 +72,13 @@ def params(tag, case, variant, revs, order):
             # With no freestream, 4 gives 8 revolutions of wake.
             "wake_trail_distance": [4], "shed_release_angle": 1.0,
             "convergence_criteria": 5e-05, "convergence_type": "run_for",
-            "r_0": [0.85], "a1": 1e-05, "post_conv_revolutions": 2, "trackBWIevents": False,
+            # Tip-vortex core in chords. The first returning vortex passes
+            # about 0.4 chord below the next blade, so a core much larger
+            # than that (HART-II's 0.85, an effective core for BVI on a
+            # lifting line) spreads its downwash and adds 9% to C_T at 8 deg;
+            # below 0.3 it changes C_T by under 2%. Model-rotor cores are
+            # measured at 0.05-0.12 chord.
+            "r_0": [0.3], "a1": 1e-05, "post_conv_revolutions": 2, "trackBWIevents": False,
         },
         "flight_conditions": [{
             "name": tag, "aoa": 0.0, "density": RHO, "sos": case['sos'], "V_inf": 0.0,

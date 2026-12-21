@@ -600,14 +600,14 @@ Below the disk the Huang&ndash;Peters wake is a cylinder of the disk's radius wh
 
 `inflow_coupling` adds the disk-area mean of the other rotors' axial induced velocity over a disk to that rotor's through-flow, which sets its mass-flow parameter and wake skew as climb would. The loads are not changed by it: the blades already see the other rotors' vortices directly. Without it, a lower rotor's wake is convected as if the upper rotor were not there, and two coincident rotors would not interfere at all.
 
-The map has no contraction rate of its own: the tube contracts only as fast as the in-plane field moves the tip vortices inward. That is right for the first blade passage, then too slow (Caradonna&ndash;Tung, 8&deg;: tip vortex 0.013 / 0.063 / 0.185 R below the disk at 60&deg; / 180&deg; / 360&deg;, measured 0.016 / 0.087 / 0.273 R), so a lightly loaded rotor's wake stays too wide and its induced power too high. A contraction closure (tip-vortex self-induction) is left for later.
+The map has no contraction rate of its own: the tube contracts only as fast as the in-plane field moves the tip vortices inward. That is right for the first blade passage, then too slow (Caradonna&ndash;Tung, 8&deg;: tip vortex 0.068 / 0.182 R below the disk at 180&deg; / 360&deg;, measured 0.087 / 0.273 R), so a lightly loaded rotor's wake stays too wide and its induced power too high. A contraction closure (tip-vortex self-induction) is left for later.
 
 Results with `inflow_streamtube`, `inflow_thrust_scaled_loads` and `inflow_in_plane` on (and `inflow_coupling` for the coaxial rotor):
 
 | | measured | streamtube | default (`inflow_in_plane` only) |
 |---|---|---|---|
-| Caradonna&ndash;Tung C<sub>T</sub>, 5&deg; / 8&deg; / 12&deg;, M<sub>tip</sub> 0.44 | 0.00213 / 0.00459 / 0.00796 | 0.00241 / 0.00480 / 0.00842 | 0.00322 / 0.00594 / 0.00981 |
-| Caradonna&ndash;Tung C<sub>T</sub>, 5&deg; / 8&deg; / 12&deg;, M<sub>tip</sub> 0.79 | 0.00200 / 0.00462 / 0.00792 | 0.00261 / 0.00528 / 0.00898 | 0.00357 / 0.00656 / 0.01064 |
+| Caradonna&ndash;Tung C<sub>T</sub>, 5&deg; / 8&deg; / 12&deg;, M<sub>tip</sub> 0.44 | 0.00213 / 0.00459 / 0.00796 | 0.00209 / 0.00437 / 0.00770 | 0.00295 / 0.00559 / 0.00946 |
+| Caradonna&ndash;Tung C<sub>T</sub>, 5&deg; / 8&deg; / 12&deg;, M<sub>tip</sub> 0.79 | 0.00200 / 0.00462 / 0.00792 | 0.00228 / 0.00475 / 0.00858 | 0.00325 / 0.00620 / 0.01030 |
 | Harrington single, C<sub>Q</sub> error at C<sub>T</sub> 0.0005&ndash;0.0035 (21-rev wake) | | &minus;4% to +12% | &minus;12% at 0.002 |
 | Harrington coaxial, C<sub>Q</sub> error at C<sub>T</sub> 0.001&ndash;0.0055 (21-rev wake) | | &minus;8% to +22% | &minus;24% / &minus;33% at 0.002 / 0.004 |
 
@@ -709,36 +709,30 @@ BL, MN and MV all took part in choosing `r_0`, so these are calibration cases ra
 	python3 oc_fly/example/caradonna_tung/caradonna_tung.py run runs/ct
 	python3 oc_fly/example/caradonna_tung/caradonna_tung.py run runs/ct --no-contraction
 	python3 oc_fly/example/caradonna_tung/caradonna_tung.py run runs/ct --release-point
+	python3 oc_fly/example/caradonna_tung/caradonna_tung.py run runs/ct --streamtube
 	python3 oc_fly/example/caradonna_tung/caradonna_tung.py compare runs/ct --plots cmp
 ```
 
-The wake contracts through `inflow_in_plane` (see [In-Plane Inflow](#in-plane-inflow)); `--no-contraction` turns it off, `--release-point` turns on `inflow_release_point` and, by default, `inflow_thrust_scaled_loads` (see [Release-Point Advection](#release-point-advection)), and `compare` shows those it finds. The default cases are 5&deg;, 8&deg; and 12&deg; at tip Mach numbers of about 0.44 and 0.79; `list` names the rest, and `--dry-run` writes the input files only. The inflow order is (6,4) (`--order`; see [Inflow Order](#inflow-order)).
+The wake contracts through `inflow_in_plane` (see [In-Plane Inflow](#in-plane-inflow)); `--no-contraction` turns it off, `--release-point` turns on `inflow_release_point` and, by default, `inflow_thrust_scaled_loads` (see [Release-Point Advection](#release-point-advection)), `--streamtube` turns on `inflow_streamtube` and `inflow_thrust_scaled_loads` (see [Streamtube Map](#streamtube-map)), and `compare` shows those it finds. The default cases are 5&deg;, 8&deg; and 12&deg; at tip Mach numbers of about 0.44 and 0.79; `list` names the rest, and `--dry-run` writes the input files only. The inflow order is (6,4) (`--order`; see [Inflow Order](#inflow-order)).
 
 The report prints most of its section lift rows in a different order from their column headings (0.96 R comes third). `section_lift.csv` has them at their true stations; its header gives the evidence and the digits that are unclear in the scan. The root cutout is not given, and 0.2 R is scaled from a sketch.
 
-Results, as C<sub>T</sub> and the tip vortex's r/R and descent z/R at wake ages of 180&deg; and 360&deg; (25 revolutions):
+The tip-vortex core `r_0` is 0.3 chord, not HART-II's 0.85. The first returning tip vortex passes about 0.4 chord below the next blade, and a core larger than that spreads its downwash: at 8&deg; and Mach 0.44, 0.85 gives 10% more thrust, with too much lift at 0.68&ndash;0.89 R and too little at 0.96 R. Below 0.3 the thrust changes by under 2% (0.1 chord: &minus;1.6%). Measured cores of model rotors are 0.05&ndash;0.12 chord (HART-II's, for one); HART-II's 0.85 is an effective core for blade&ndash;vortex interaction on a lifting line (see [HART-II Airloads and Noise](#hart-ii-airloads-and-noise)). Harrington's lightly loaded rotor is insensitive to it (0.3 changes its torque by under 0.3%).
 
-| Case | M<sub>tip</sub> | C<sub>T</sub>, measured | C<sub>T</sub>, oc_fly | C<sub>T</sub>, no contraction | r/R, measured | r/R, oc_fly | z/R, measured | z/R, oc_fly |
-|---|---|---|---|---|---|---|---|---|
-| 5&deg; | 0.433 | 0.00213 | 0.00322 | 0.00232 | 0.917 / 0.877 | 0.924 / 0.880 | 0.050 / 0.195 | 0.067 / 0.198 |
-| 8&deg; | 0.439 | 0.00459 | 0.00594 | 0.00423 | 0.903 / 0.874 | 0.902 / 0.854 | 0.087 / 0.273 | 0.099 / 0.296 |
-| 12&deg; | 0.433 | 0.00796 | 0.00981 | 0.00710 | 0.877 / 0.848 | 0.879 / 0.821 | 0.112 / 0.393 | 0.143 / 0.413 |
-| 5&deg; | 0.794 | 0.00200 | 0.00357 | 0.00250 | 0.917 / 0.877 | 0.920 / 0.876 | 0.050 / 0.195 | 0.074 / 0.216 |
-| 8&deg; | 0.794 | 0.00462 | 0.00656 | 0.00461 | 0.903 / 0.874 | 0.897 / 0.847 | 0.087 / 0.273 | 0.110 / 0.322 |
-| 12&deg; | 0.794 | 0.00792 | 0.01064 | 0.00773 | 0.877 / 0.848 | 0.875 / 0.812 | 0.112 / 0.393 | 0.155 / 0.437 |
+Results, as C<sub>T</sub> (40 revolutions, 8 revolutions of wake) for the four kinds of run, and the tip vortex's r/R and descent z/R at wake ages of 180&deg; and 360&deg; for the default and `--streamtube`:
 
-The first revolution of the wake is close to the measured one, but the thrust is too high in every case, by 23% at 12&deg; and Mach 0.43 up to 79% at 5&deg; and Mach 0.79. That 79% rests on the report's C<sub>T</sub> of 0.00200 for the case, which is 5% below the 0.00211 its own section lift integrates to over the five stations (the other five cases here agree with their printed values within 1%); against 0.00211 the excess is 69%. The excess is inboard: at 8&deg; and Mach 0.44 the section lift is 0.37 at 0.50 R, against 0.23 measured, and 0.26 at 0.96 R, against 0.27. Most of it comes from the wake older than one revolution, where the tip vortices descend at nearly the speed of the jet inside them and the inboard wake does not outrun them as it should: prescribing the measured tip path and Landgrebe's rates for the inboard sheet removes three quarters of the excess at 8&deg;. Without contraction C<sub>T</sub> is closer (&minus;11% to +25%), but for the wrong reason: the vortices stay at 0.98 R, and the figure of merit is 0.35&ndash;0.48.
+| Case | M<sub>tip</sub> | C<sub>T</sub>, measured | default | no contraction | `--release-point` | `--streamtube` | r/R, measured | r/R, default / streamtube | z/R, measured | z/R, default / streamtube |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 5&deg; | 0.433 | 0.00213 | 0.00295 | 0.00208 | 0.00260 | 0.00209 | 0.917 / 0.877 | 0.927 / 0.883; 0.943 / 0.912 | 0.050 / 0.195 | 0.067 / 0.192; 0.048 / 0.121 |
+| 8&deg; | 0.439 | 0.00459 | 0.00559 | 0.00387 | 0.00505 | 0.00437 | 0.903 / 0.874 | 0.905 / 0.856; 0.924 / 0.881 | 0.087 / 0.273 | 0.099 / 0.286; 0.068 / 0.182 |
+| 12&deg; | 0.433 | 0.00796 | 0.00946 | 0.00661 | 0.00870 | 0.00770 | 0.877 / 0.848 | 0.881 / 0.823; 0.906 / 0.850 | 0.112 / 0.393 | 0.143 / 0.404; 0.093 / 0.254 |
+| 5&deg; | 0.794 | 0.00200 | 0.00325 | 0.00223 | 0.00284 | 0.00228 | 0.917 / 0.877 | 0.923 / 0.879; 0.940 / 0.908 | 0.050 / 0.195 | 0.074 / 0.209; 0.053 / 0.133 |
+| 8&deg; | 0.794 | 0.00462 | 0.00620 | 0.00419 | 0.00554 | 0.00475 | 0.903 / 0.874 | 0.900 / 0.849; 0.920 / 0.876 | 0.087 / 0.273 | 0.110 / 0.312; 0.074 / 0.200 |
+| 12&deg; | 0.794 | 0.00792 | 0.01030 | 0.00717 | 0.00943 | 0.00858 | 0.877 / 0.848 | 0.877 / 0.813; 0.902 / 0.845 | 0.112 / 0.393 | 0.156 / 0.429; 0.103 / 0.274 |
 
-With `--release-point` the same cases give:
+With the streamtube map (`--streamtube`; see [Streamtube Map](#streamtube-map)) the thrust is within 5% at Mach 0.44 (&minus;2%, &minus;5%, &minus;3%) and 3&ndash;14% high at Mach 0.79, and the section lift follows the measured shape (8&deg;, Mach 0.44: 0.218 / 0.288 / 0.245 at 0.50 / 0.80 / 0.96 R, against 0.234 / 0.289 / 0.268). Its tip vortex follows the measured path for the first half revolution and then descends too slowly (0.18 R at 360&deg; against 0.27 R at 8&deg;): the map has no contraction rate of its own. Moving the vortex down to its measured depth at 180&deg; raises the thrust, by about 7% at 8&deg;, so the two remaining errors partly cancel. The 14% at 5&deg; and Mach 0.79 rests on the report's C<sub>T</sub> of 0.00200 for that case, 5% below the 0.00211 its own section lift integrates to over the five stations (the other five agree with their printed values within 1%).
 
-| Case | M<sub>tip</sub> | C<sub>T</sub>, measured | C<sub>T</sub>, oc_fly | r/R, measured | r/R, oc_fly | z/R, measured | z/R, oc_fly |
-|---|---|---|---|---|---|---|---|
-| 5&deg; | 0.433 | 0.00213 | 0.00287 | 0.917 / 0.877 | 0.910 / 0.881 | 0.050 / 0.195 | 0.096 / 0.191 |
-| 8&deg; | 0.439 | 0.00459 | 0.00535 | 0.903 / 0.874 | 0.890 / 0.855 | 0.087 / 0.273 | 0.135 / 0.267 |
-| 12&deg; | 0.433 | 0.00796 | 0.00901 | 0.877 / 0.848 | 0.873 / 0.835 | 0.112 / 0.393 | 0.179 / 0.352 |
-| 5&deg; | 0.794 | 0.00200 | 0.00315 | 0.917 / 0.877 | 0.908 / 0.878 | 0.050 / 0.195 | 0.103 / 0.205 |
-| 8&deg; | 0.794 | 0.00462 | 0.00586 | 0.903 / 0.874 | 0.888 / 0.853 | 0.087 / 0.273 | 0.146 / 0.286 |
-| 12&deg; | 0.794 | 0.00792 | 0.00974 | 0.877 / 0.848 | 0.872 / 0.834 | 0.112 / 0.393 | 0.189 / 0.371 |
+The default convects the wake in the Huang&ndash;Peters cylinder, where the tip vortices descend at nearly the speed of the jet inside them; the thrust is 19&ndash;63% high, the excess inboard (8&deg;, Mach 0.44: 0.349 at 0.50 R against 0.234). `--release-point` takes 9&ndash;42%. Without contraction C<sub>T</sub> is closer to the default's (&minus;17% to +5%), but for the wrong reason: the vortices stay at 0.98 R, and the figure of merit is 0.31&ndash;0.45. The section lift barely depends on the number of inboard trailers (2 to 16), their core, the near-wake angle (20&deg; to 90&deg;) or the airfoil model (C81 or NeuralFoil): each changes the thrust at 8&deg; by 2% or less.
 
 The thrust is 13&ndash;58% high. The vortices are 0.05&ndash;0.08 R too low when the next blade passes, at 180&deg;, and within 0.04 R at 360&deg;.
 
