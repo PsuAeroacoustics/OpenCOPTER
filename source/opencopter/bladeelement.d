@@ -778,11 +778,12 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 		immutable Chunk u_p_air = -projected_vel[2][]/tip_speed;
 		blade_state.chunks[chunk_idx].shed_u_p[] = shed_projected_vel[2][]/tip_speed;
 
-		// The section's flapping velocity, r beta_dot, moves the blade up
-		// through the air, which adds to the downward relative flow. A blade
-		// input may override the flapping rate and add the elastic flap
-		// velocity of the section (positive up, over Omega R).
-		Chunk u_p_flap = (flapping_rate/abs(rotor_input.angular_velocity))*blade.chunks[chunk_idx].r[];
+		// The section's flapping velocity, (r - e) beta_dot about a hinge at
+		// e = flap_hinge_offset, moves the blade up through the air, which adds
+		// to the downward relative flow. A blade input may override the
+		// flapping rate and add the elastic flap velocity of the section
+		// (positive up, over Omega R).
+		Chunk u_p_flap = (flapping_rate/abs(rotor_input.angular_velocity))*(blade.chunks[chunk_idx].r[] - rotor_input.flap_hinge_offset);
 		if(auto flap_velocity = rotor_input.station_input!"flap_velocity"(blade_idx, chunk_idx)) {
 			u_p_flap[] += (*flap_velocity)[];
 		}

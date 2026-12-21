@@ -789,6 +789,8 @@ void RotorInputState::set_angular_velocity(double o) { OC_CHECK(ptr_, "RotorInpu
 double RotorInputState::angular_velocity() const { return ptr_ ? oc_rotor_input_get_angular_velocity(ris(*this)) : 0.0; }
 void RotorInputState::set_angular_accel(double a) { OC_CHECK(ptr_, "RotorInputState::set_angular_accel called on null object"); oc_rotor_input_set_angular_accel(ris(*this), a); }
 double RotorInputState::angular_accel() const { return ptr_ ? oc_rotor_input_get_angular_accel(ris(*this)) : 0.0; }
+void RotorInputState::set_flap_hinge_offset(double e) { OC_CHECK(ptr_, "RotorInputState::set_flap_hinge_offset called on null object"); oc_rotor_input_set_flap_hinge_offset(ris(*this), e); }
+double RotorInputState::flap_hinge_offset() const { return ptr_ ? oc_rotor_input_get_flap_hinge_offset(ris(*this)) : 0.0; }
 void RotorInputState::set_azimuth(double a) { OC_CHECK(ptr_, "RotorInputState::set_azimuth called on null object"); oc_rotor_input_set_azimuth(ris(*this), a); }
 double RotorInputState::azimuth() const { return ptr_ ? oc_rotor_input_get_azimuth(ris(*this)) : 0.0; }
 

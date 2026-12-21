@@ -1229,8 +1229,11 @@ private string simulation_last_error = "\0";
  * Advance the simulation one step. Returns 0 on success, -1 for a null
  * argument, and 1 when the step failed, for instance a near-wake circulation
  * solve that did not converge; oc_simulation_last_error() then describes it.
- * A failed step has not updated the wake history or the inflow, and its
- * blade and rotor loads must not be used.
+ * When a blade's circulation solve fails, the step has not updated the wake
+ * history or the inflow, and its blade and rotor loads must not be used.
+ * When the fuselage's solve fails (a wake velocity at a panel that is not
+ * finite: the wake has diverged), the wake has already moved and the run
+ * cannot be continued.
  */
 extern(C) int oc_simulation_step(OC_AircraftState* ac_state, OC_Aircraft* aircraft,
                                     OC_AircraftInputState* ac_input_state, OC_WakeHistory* wake_history,
@@ -1506,6 +1509,17 @@ extern(C) void oc_rotor_input_set_angular_accel(OC_RotorInputState* input, doubl
 extern(C) double oc_rotor_input_get_angular_accel(OC_RotorInputState* input) {
     auto i = cast(RotorInputState*)input;
     if (i !is null) return i.angular_accel;
+    return 0.0;
+}
+
+extern(C) void oc_rotor_input_set_flap_hinge_offset(OC_RotorInputState* input, double offset) {
+    auto i = cast(RotorInputState*)input;
+    if (i !is null) i.flap_hinge_offset = offset;
+}
+
+extern(C) double oc_rotor_input_get_flap_hinge_offset(OC_RotorInputState* input) {
+    auto i = cast(RotorInputState*)input;
+    if (i !is null) return i.flap_hinge_offset;
     return 0.0;
 }
 

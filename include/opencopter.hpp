@@ -693,6 +693,10 @@ public:
     void set_azimuth(double azimuth);
     double azimuth() const;
 
+    /// Flap-hinge distance from the shaft, over the rotor radius (default 0).
+    void set_flap_hinge_offset(double offset);
+    double flap_hinge_offset() const;
+
     void set_r_0(const std::vector<double>& r_0);
     std::vector<double> get_r_0(size_t len) const;
 
@@ -1311,8 +1315,8 @@ Mat3 mat3_identity();
 Mat4 mat4_identity();
 std::vector<double> generate_radius_points(size_t n_sections, double root_cutout);
 
-/// Advance one step. Throws std::runtime_error when the step fails (see
-/// oc_simulation_step); the wake and inflow are then not updated.
+/// Advance one step. Throws std::runtime_error when the step fails; see
+/// oc_simulation_step for what a failed step has and has not updated.
 void simulation_step(const AircraftState& ac_state, const Aircraft& aircraft,
                      const AircraftInputState& ac_input_state,
                      const WakeHistory& wake_history,

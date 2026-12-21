@@ -341,6 +341,10 @@ void oc_rotor_input_set_angular_velocity(OC_RotorInputState* input, double omega
 double oc_rotor_input_get_angular_velocity(OC_RotorInputState* input);
 void oc_rotor_input_set_angular_accel(OC_RotorInputState* input, double alpha);
 double oc_rotor_input_get_angular_accel(OC_RotorInputState* input);
+/* Distance of the blades' flap hinge from the shaft, over the rotor radius
+ * (default 0): a section's plunge from the flapping rate is (r - offset) beta_dot. */
+void oc_rotor_input_set_flap_hinge_offset(OC_RotorInputState* input, double offset);
+double oc_rotor_input_get_flap_hinge_offset(OC_RotorInputState* input);
 void oc_rotor_input_set_azimuth(OC_RotorInputState* input, double azimuth);
 double oc_rotor_input_get_azimuth(OC_RotorInputState* input);
 void oc_rotor_input_set_r_0(OC_RotorInputState* input, double* r_0, size_t len);
@@ -579,8 +583,11 @@ void oc_wing_set_vortex_geometry(OC_WingLiftSurf* lift_surf, OC_WingGeometry* wi
  * argument, and 1 when the step failed, for instance a near-wake circulation
  * solve that did not converge or produced a non-finite value;
  * oc_simulation_last_error() then describes it (rotor, blade, step, worst
- * station, residual, iterations). A failed step has not updated the wake
- * history or the inflow, and its blade and rotor loads must not be used.
+ * station, residual, iterations). When a blade's circulation solve fails,
+ * the step has not updated the wake history or the inflow, and its blade and
+ * rotor loads must not be used. When the fuselage's solve fails (a wake
+ * velocity at a panel that is not finite: the wake has diverged), the wake
+ * has already moved and the run cannot be continued.
  */
 int oc_simulation_step(OC_AircraftState* ac_state, OC_Aircraft* aircraft,
                        OC_AircraftInputState* ac_input_state, OC_WakeHistory* wake_history,

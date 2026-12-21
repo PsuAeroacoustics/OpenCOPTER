@@ -86,13 +86,21 @@ def _apply_compressibility(airfoil, airfoil_desc):
 	drag_divergence (true for the standard constants, false, or an object with
 	m_dd0, k_alpha, k_dd and optionally m_dd_floor).
 	Prandtl-Glauert defaults to off for a model whose data already carries
-	Mach number (a C81 deck), and on otherwise.
+	Mach number (a C81 deck), and on otherwise. The preset is refused for such
+	a model: its drag rise is already in its tables, and drag divergence on
+	top would count it twice. For a deck tabulated at low Mach only, ask for
+	{"drag_divergence": true} explicitly.
 	"""
 	settings = airfoil_desc.get('compressibility')
 	if settings is None or settings is False:
 		return airfoil
 
 	if settings == "prandtl_glauert_drag_divergence":
+		if embeds_compressibility(airfoil):
+			raise ValueError(
+				'"compressibility": "prandtl_glauert_drag_divergence" on a model that already carries its Mach '
+				'dependence (a C81 deck) would add the drag rise to the one in its tables. Leave it out, or, for a '
+				'deck tabulated at low Mach only, give {"drag_divergence": true}.')
 		settings = {"drag_divergence": True}
 	elif not isinstance(settings, dict):
 		raise ValueError(f"Unrecognized compressibility setting: {settings!r}")
@@ -711,6 +719,27 @@ def build_aircraft(geometry, requested_elements, geom_directory, motion, trim_fr
 
 	return aircraft, motion_dict, trim_axis_dict, components_dict
 
+def flap_hinge_offset(rotor, flap_frames):
+	"""Distance of a rotor's flap hinge from its shaft, over its radius.
+
+	The hinge is the frame a prescribed flapping motion drives (one named in
+	flap_frames, or a per-blade copy of it with a two-character suffix), found
+	between the rotor's first blade and the rotor; without one, the blade's
+	parent, which integrated flapping rotates. The frames must be at their
+	static angles.
+	"""
+	blade_frame = rotor.blades[0].frame
+	hinge = blade_frame.parent
+	frame = blade_frame.parent
+	while frame is not None and frame.name != rotor.frame.name:
+		if frame.name in flap_frames or frame.name[0:-2] in flap_frames:
+			hinge = frame
+			break
+		frame = frame.parent
+	position = hinge.global_position()
+	local = rotor.frame.global_to_local(position)
+	return math.hypot(local[0], local[1])/rotor.radius
+
 MAX_INFLOW_ORDER = 8	# some pairs above this are numerically unstable
 
 def per_rotor_bools(settings, name, num_rotors, default):
@@ -966,6 +995,12 @@ def compute_aero(log_file, args, output_base, do_compute, case, result_queue):
 				rotorcraft_input_state.rotor_inputs[r_idx].blade_pitches[b_idx] = collectives[collective_idx]
 			else:
 				rotorcraft_input_state.rotor_inputs[r_idx].blade_pitches[b_idx] = collectives[r_idx]
+
+	flap_frames = [m['frame'] for m in flight_condition.get('motion', []) if m.get('blade_element_func') == 'flapping']
+	for r_idx, rotor in enumerate(rotorcraft_system.rotors):
+		offset = flap_hinge_offset(rotor, flap_frames)
+		rotorcraft_input_state.rotor_inputs[r_idx].flap_hinge_offset = offset
+		log_file.write(f"Rotor {r_idx}: flap hinge {offset:.4f} R from the shaft\n")
 	
 	# One lifting surface per wing; each wing's inflow model needs its own.
 	wing_lift_surfaces = []

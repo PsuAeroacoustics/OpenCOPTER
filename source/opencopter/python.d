@@ -2615,6 +2615,7 @@ extern(C) void PydMain() {
 		Member!("angular_velocity", Docstring!q{The angular velocity of the rotor in :math:`mathrm{rad}/s`}),
 		Member!("angular_accel", Docstring!q{The angular acceleration of the rotor in :math:`mathrm{rad}/s^2`}),
 		Member!("azimuth", Docstring!q{The current azimuthal position of the rotor in radians}),
+		Member!("flap_hinge_offset", Docstring!q{Distance of the flap hinge of the blades from the shaft, over the rotor radius (default 0)}),
 		Member!("r_0", Docstring!q{The initial non-dimensional tip vortex core size}),
 		Member!("blade_pitches", Docstring!q{An array of blade pitches taken at the 75% spanwise location in radians}),
 		Member!("blade_flapping_rate", Docstring!q{An array of blade flapping rates in :math:`mathrm{rad}/s`}),
