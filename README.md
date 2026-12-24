@@ -92,7 +92,17 @@ The `-s` option for the openblas install makes Homebrew build the library from s
 
 **Windows**
 
-Unfortunately OpenCOPTER does not support Windows natively at this time. Work is being done to get support going but for the time being, WSL and WSL2 can be used to run this code using the linux directions above.
+OpenCOPTER can be built natively on 64-bit Windows, currently without VTK support. This requires Visual Studio with the "Desktop development with C++" workload, and conda (or mamba/micromamba) for the remaining dependencies:
+
+```
+	conda env create -f environment_windows.yml
+	conda activate opencopter
+	.\build_windows.bat
+```
+
+OC Fly has no executable extension, so on Windows run it through python, e.g. `python ..\oc_fly -h` from `oc_fly\example`. Flight cases run inside the main process on Windows rather than in a child process.
+
+WSL2 can also be used by following the linux directions above.
 
 ### Optional Dependencies
 

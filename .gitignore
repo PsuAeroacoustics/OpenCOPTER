@@ -56,3 +56,7 @@ examples/c/example
 examples/cpp/example
 opencopter-test-library*
 .clangd
+opencopter.dll
+opencopter.lib
+opencopter.exp
+opencopter.pdb
