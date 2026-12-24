@@ -83,9 +83,10 @@ target_link_libraries(opencopter_c_api_tests
   PRIVATE
     GTest::gtest
     GTest::gtest_main
-    pthread
-    m
 )
+if(NOT WIN32)
+  target_link_libraries(opencopter_c_api_tests PRIVATE pthread m)
+endif()
 
 # Link against the OpenCOPTER shared library when available
 if(OPENCOPTER_LIB)
@@ -93,6 +94,13 @@ if(OPENCOPTER_LIB)
   set_target_properties(opencopter_c_api_tests PROPERTIES
     BUILD_RPATH "${OPENCOPTER_ROOT}"
     INSTALL_RPATH "${OPENCOPTER_ROOT}")
+  if(WIN32)
+    # Windows has no rpath: put the DLL next to the test executable. The DLLs
+    # it depends on must be on PATH (activate the opencopter environment).
+    add_custom_command(TARGET opencopter_c_api_tests PRE_LINK
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+              "${OPENCOPTER_ROOT}/opencopter.dll" "$<TARGET_FILE_DIR:opencopter_c_api_tests>")
+  endif()
 endif()
 
 # AddressSanitizer flags (compile + link).

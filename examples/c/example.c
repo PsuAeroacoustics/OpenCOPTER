@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#define _USE_MATH_DEFINES // M_PI with MSVC
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>

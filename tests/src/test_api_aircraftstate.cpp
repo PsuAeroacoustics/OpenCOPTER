@@ -12,6 +12,7 @@
 #include <gtest/gtest.h>
 #include "opencopter.h"
 #include <cmath>
+#include <vector>
 
 static OC_Vec3 make_vec3(double x, double y, double z) {
     OC_Vec3 v; v.x = x; v.y = y; v.z = z;
@@ -60,7 +61,7 @@ static OC_RotorGeometry* create_rotor_with_blades(size_t num_blades, double radi
     double avg_chord = 0.1;
     double r_c = 0.01;
 
-    OC_BladeGeometry* blades[num_blades];
+    std::vector<OC_BladeGeometry*> blades(num_blades);
     for (size_t i = 0; i < num_blades; ++i) {
         blades[i] = oc_blade_geometry_create(num_elements, 0.0, avg_chord, (OC_BladeAirfoil*)af, r_c);
         if (blades[i] == nullptr) {
@@ -71,29 +72,29 @@ static OC_RotorGeometry* create_rotor_with_blades(size_t num_blades, double radi
             return nullptr;
         }
         // Set constant chord and xi on each blade
-        double chord_data[num_elements];
+        std::vector<double> chord_data(num_elements);
         for (int k = 0; k < (int)num_elements; ++k) chord_data[k] = avg_chord;
-        oc_blade_geometry_set_chord(blades[i], chord_data, num_elements);
+        oc_blade_geometry_set_chord(blades[i], chord_data.data(), num_elements);
 
-        double xi_data[num_elements];
+        std::vector<double> xi_data(num_elements);
         for (int k = 0; k < (int)num_elements; ++k) xi_data[k] = 0.0;
-        oc_blade_geometry_set_xi(blades[i], xi_data, num_elements);
+        oc_blade_geometry_set_xi(blades[i], xi_data.data(), num_elements);
 
-        double xi_p_data[num_elements];
+        std::vector<double> xi_p_data(num_elements);
         for (int k = 0; k < (int)num_elements; ++k) xi_p_data[k] = 0.0;
-        oc_blade_geometry_set_xi_p(blades[i], xi_p_data, num_elements);
+        oc_blade_geometry_set_xi_p(blades[i], xi_p_data.data(), num_elements);
 
         // Set blade length (needed for aspect ratio in WeissingerL)
         oc_blade_geometry_set_blade_length(blades[i], 1.0);
 
         // Set twist distribution (avoids singular influence matrix)
-        double twist_data[num_elements];
+        std::vector<double> twist_data(num_elements);
         for (int k = 0; k < (int)num_elements; ++k)
             twist_data[k] = 0.1 - 0.05 * ((double)k / (num_elements - 1));
-        oc_blade_geometry_set_twist(blades[i], twist_data, num_elements);
+        oc_blade_geometry_set_twist(blades[i], twist_data.data(), num_elements);
     }
 
-    oc_rotor_geometry_set_blades(rotor, (OC_BladeGeometry**)blades, num_blades);
+    oc_rotor_geometry_set_blades(rotor, blades.data(), num_blades);
     oc_airfoil_model_destroy(af);
     return rotor;
 }

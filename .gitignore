@@ -60,3 +60,4 @@ opencopter.dll
 opencopter.lib
 opencopter.exp
 opencopter.pdb
+vtk_shim.dll

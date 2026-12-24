@@ -18,3 +18,5 @@ dependencies:
   - numpy
   - scipy=1.12.0
   - matplotlib-base
+  - vtk-base
+  - vtk-io-ffmpeg # VTK's CMake package refers to it
