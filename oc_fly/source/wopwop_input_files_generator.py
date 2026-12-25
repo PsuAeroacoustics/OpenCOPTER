@@ -1,5 +1,6 @@
 import sys
 import os
+import shutil
 
 sys.path.append(f'{os.path.dirname(os.path.realpath(__file__))}/dependencies/OpenCOPTER')
 sys.path.append(f'{os.path.dirname(os.path.realpath(__file__))}/dependencies/wopwopd')
@@ -326,7 +327,7 @@ def generate_wopwop_namelist(atmo, dt, V_inf, iterations, aoa, t_min, t_max, nt,
 	elif observer_config["type"] == "external_file":
 		observer.fileName = observer_config["fileName"]
 		external_observer_file = f'{geom_directory}/{observer.fileName}'
-		os.system(f'cp {external_observer_file} {wopwop_case_path}')  
+		shutil.copy(external_observer_file, wopwop_case_path)  
 
 
 	if "ntMultiplier" in observer_config:

@@ -9,11 +9,15 @@
 	"preBuildCommands-osx": [
 		"./scripts/build_cppbindings.sh"
 	],
+	"preBuildCommands-windows": [
+		"scripts\\build_cppbindings.bat"
+	],
 	"dependencies": {
 		"numd": {"path": "./dependencies/numd"},
 		"kxml": "~>1.1.1"
 	},
 	"targetType": "dynamicLibrary",
+	"extraDependencyFiles": ["include/*", "source/opencopter/cppbindings.cpp", "CMakeLists.txt"],
 	"lflags-linux": [
 		"-L$HOME/.local/lib",
 		"-L/usr/local/lib",
@@ -28,7 +32,11 @@
 	],
 	"lflags-osx": ["-framework","Accelerate", "-Wl,-rpath,@loader_path/", "-lc++"],
 	"lflags-osx-x86_64": ["/usr/local/lib/libsleef.a"],
-	"sourceFiles": ["build/CMakeFiles/cppbindings.dir/source/opencopter/cppbindings.cpp.o"],
+	"lflags-windows": ["/LIBPATH:$CONDA_PREFIX\\Library\\lib", "/LIBPATH:$CONDA_PREFIX\\libs"],
+	"libs-windows": ["sleef", "openblas"],
+	"dflags-windows-ldc": ["-dllimport=defaultLibsOnly"],
+	"sourceFiles-posix": ["build/CMakeFiles/cppbindings.dir/source/opencopter/cppbindings.cpp.o"],
+	"sourceFiles-windows": ["build/CMakeFiles/cppbindings.dir/source/opencopter/cppbindings.cpp.obj"],
 	"configurations": [
 		{
 			"name": "library",
@@ -57,6 +65,7 @@
 			"targetName": "opencopter",
 			"targetType": "dynamicLibrary",
 			"postBuildCommands-osx": [ "cp libopencopter.dylib libopencopter.so" ],
+			"postBuildCommands-windows": [ "copy /Y opencopter.dll libopencopter.pyd", "copy /Y dependencies\\vtkd\\cmake\\build\\vtk_shim.dll ." ],
 			"dependencies": {
 				"pyd": { "path": "./dependencies/pyd" },
 				"vtkd": { "path": "./dependencies/vtkd" }
@@ -75,6 +84,7 @@
 			"targetName": "opencopter",
 			"targetType": "dynamicLibrary",
 			"postBuildCommands-osx": [ "cp libopencopter.dylib libopencopter.so" ],
+			"postBuildCommands-windows": [ "copy /Y opencopter.dll libopencopter.pyd" ],
 			"dependencies": {
 				"pyd": { "path": "./dependencies/pyd" }
 			},
@@ -87,6 +97,7 @@
 			"targetName": "opencopter",
 			"targetType": "dynamicLibrary",
 			"postBuildCommands-osx": [ "cp libopencopter.dylib libopencopter.so" ],
+			"postBuildCommands-windows": [ "copy /Y opencopter.dll libopencopter.pyd", "copy /Y dependencies\\vtkd\\cmake\\build\\vtk_shim.dll ." ],
 			"dependencies": {
 				"pyd": { "path": "./dependencies/pyd" },
 				"vtkd": { "path": "./dependencies/vtkd" }
@@ -105,6 +116,7 @@
 			"targetName": "opencopter",
 			"targetType": "dynamicLibrary",
 			"postBuildCommands-osx": [ "cp libopencopter.dylib libopencopter.so" ],
+			"postBuildCommands-windows": [ "copy /Y opencopter.dll libopencopter.pyd" ],
 			"dependencies": {
 				"pyd": { "path": "./dependencies/pyd" }
 			},
@@ -117,6 +129,7 @@
 			"targetName": "opencopter",
 			"targetType": "dynamicLibrary",
 			"postBuildCommands-osx": [ "cp libopencopter.dylib libopencopter.so" ],
+			"postBuildCommands-windows": [ "copy /Y opencopter.dll libopencopter.pyd", "copy /Y dependencies\\vtkd\\cmake\\build\\vtk_shim.dll ." ],
 			"dependencies": {
 				"pyd": { "path": "./dependencies/pyd" },
 				"vtkd": { "path": "./dependencies/vtkd" }
@@ -135,6 +148,7 @@
 			"targetName": "opencopter",
 			"targetType": "dynamicLibrary",
 			"postBuildCommands-osx": [ "cp libopencopter.dylib libopencopter.so" ],
+			"postBuildCommands-windows": [ "copy /Y opencopter.dll libopencopter.pyd" ],
 			"dependencies": {
 				"pyd": { "path": "./dependencies/pyd" }
 			},
@@ -147,6 +161,7 @@
 			"targetName": "opencopter",
 			"targetType": "dynamicLibrary",
 			"postBuildCommands-osx": [ "cp libopencopter.dylib libopencopter.so" ],
+			"postBuildCommands-windows": [ "copy /Y opencopter.dll libopencopter.pyd", "copy /Y dependencies\\vtkd\\cmake\\build\\vtk_shim.dll ." ],
 			"dependencies": {
 				"pyd": { "path": "./dependencies/pyd" },
 				"vtkd": { "path": "./dependencies/vtkd" }
@@ -165,6 +180,7 @@
 			"targetName": "opencopter",
 			"targetType": "dynamicLibrary",
 			"postBuildCommands-osx": [ "cp libopencopter.dylib libopencopter.so" ],
+			"postBuildCommands-windows": [ "copy /Y opencopter.dll libopencopter.pyd" ],
 			"dependencies": {
 				"pyd": { "path": "./dependencies/pyd" }
 			},
@@ -177,6 +193,7 @@
 			"targetName": "opencopter",
 			"targetType": "dynamicLibrary",
 			"postBuildCommands-osx": [ "cp libopencopter.dylib libopencopter.so" ],
+			"postBuildCommands-windows": [ "copy /Y opencopter.dll libopencopter.pyd", "copy /Y dependencies\\vtkd\\cmake\\build\\vtk_shim.dll ." ],
 			"dependencies": {
 				"pyd": { "path": "./dependencies/pyd" },
 				"vtkd": { "path": "./dependencies/vtkd" }
@@ -195,6 +212,7 @@
 			"targetName": "opencopter",
 			"targetType": "dynamicLibrary",
 			"postBuildCommands-osx": [ "cp libopencopter.dylib libopencopter.so" ],
+			"postBuildCommands-windows": [ "copy /Y opencopter.dll libopencopter.pyd" ],
 			"dependencies": {
 				"pyd": { "path": "./dependencies/pyd" }
 			},
@@ -207,6 +225,7 @@
 			"targetName": "opencopter",
 			"targetType": "dynamicLibrary",
 			"postBuildCommands-osx": [ "cp libopencopter.dylib libopencopter.so" ],
+			"postBuildCommands-windows": [ "copy /Y opencopter.dll libopencopter.pyd", "copy /Y dependencies\\vtkd\\cmake\\build\\vtk_shim.dll ." ],
 			"dependencies": {
 				"pyd": { "path": "./dependencies/pyd" },
 				"vtkd": { "path": "./dependencies/vtkd" }
@@ -225,6 +244,7 @@
 			"targetName": "opencopter",
 			"targetType": "dynamicLibrary",
 			"postBuildCommands-osx": [ "cp libopencopter.dylib libopencopter.so" ],
+			"postBuildCommands-windows": [ "copy /Y opencopter.dll libopencopter.pyd" ],
 			"dependencies": {
 				"pyd": { "path": "./dependencies/pyd" }
 			},
@@ -237,6 +257,7 @@
 			"targetName": "opencopter",
 			"targetType": "dynamicLibrary",
 			"postBuildCommands-osx": [ "cp libopencopter.dylib libopencopter.so" ],
+			"postBuildCommands-windows": [ "copy /Y opencopter.dll libopencopter.pyd", "copy /Y dependencies\\vtkd\\cmake\\build\\vtk_shim.dll ." ],
 			"dependencies": {
 				"pyd": { "path": "./dependencies/pyd" },
 				"vtkd": { "path": "./dependencies/vtkd" }
@@ -255,6 +276,7 @@
 			"targetName": "opencopter",
 			"targetType": "dynamicLibrary",
 			"postBuildCommands-osx": [ "cp libopencopter.dylib libopencopter.so" ],
+			"postBuildCommands-windows": [ "copy /Y opencopter.dll libopencopter.pyd" ],
 			"dependencies": {
 				"pyd": { "path": "./dependencies/pyd" }
 			},
@@ -267,6 +289,7 @@
 			"targetName": "opencopter",
 			"targetType": "dynamicLibrary",
 			"postBuildCommands-osx": [ "cp libopencopter.dylib libopencopter.so" ],
+			"postBuildCommands-windows": [ "copy /Y opencopter.dll libopencopter.pyd", "copy /Y dependencies\\vtkd\\cmake\\build\\vtk_shim.dll ." ],
 			"dependencies": {
 				"pyd": { "path": "./dependencies/pyd" },
 				"vtkd": { "path": "./dependencies/vtkd" }
@@ -285,6 +308,7 @@
 			"targetName": "opencopter",
 			"targetType": "dynamicLibrary",
 			"postBuildCommands-osx": [ "cp libopencopter.dylib libopencopter.so" ],
+			"postBuildCommands-windows": [ "copy /Y opencopter.dll libopencopter.pyd" ],
 			"dependencies": {
 				"pyd": { "path": "./dependencies/pyd" }
 			},
@@ -297,6 +321,7 @@
 			"targetName": "opencopter",
 			"targetType": "dynamicLibrary",
 			"postBuildCommands-osx": [ "cp libopencopter.dylib libopencopter.so" ],
+			"postBuildCommands-windows": [ "copy /Y opencopter.dll libopencopter.pyd", "copy /Y dependencies\\vtkd\\cmake\\build\\vtk_shim.dll ." ],
 			"dependencies": {
 				"pyd": { "path": "./dependencies/pyd" },
 				"vtkd": { "path": "./dependencies/vtkd" }
@@ -315,6 +340,7 @@
 			"targetName": "opencopter",
 			"targetType": "dynamicLibrary",
 			"postBuildCommands-osx": [ "cp libopencopter.dylib libopencopter.so" ],
+			"postBuildCommands-windows": [ "copy /Y opencopter.dll libopencopter.pyd" ],
 			"dependencies": {
 				"pyd": { "path": "./dependencies/pyd" }
 			},
@@ -327,6 +353,7 @@
 			"targetName": "opencopter",
 			"targetType": "dynamicLibrary",
 			"postBuildCommands-osx": [ "cp libopencopter.dylib libopencopter.so" ],
+			"postBuildCommands-windows": [ "copy /Y opencopter.dll libopencopter.pyd", "copy /Y dependencies\\vtkd\\cmake\\build\\vtk_shim.dll ." ],
 			"dependencies": {
 				"pyd": { "path": "./dependencies/pyd" },
 				"vtkd": { "path": "./dependencies/vtkd" }
@@ -345,6 +372,7 @@
 			"targetName": "opencopter",
 			"targetType": "dynamicLibrary",
 			"postBuildCommands-osx": [ "cp libopencopter.dylib libopencopter.so" ],
+			"postBuildCommands-windows": [ "copy /Y opencopter.dll libopencopter.pyd" ],
 			"dependencies": {
 				"pyd": { "path": "./dependencies/pyd" }
 			},
@@ -357,6 +385,7 @@
 			"targetName": "opencopter",
 			"targetType": "dynamicLibrary",
 			"postBuildCommands-osx": [ "cp libopencopter.dylib libopencopter.so" ],
+			"postBuildCommands-windows": [ "copy /Y opencopter.dll libopencopter.pyd", "copy /Y dependencies\\vtkd\\cmake\\build\\vtk_shim.dll ." ],
 			"dependencies": {
 				"pyd": { "path": "./dependencies/pyd" },
 				"vtkd": { "path": "./dependencies/vtkd" }
@@ -375,6 +404,7 @@
 			"targetName": "opencopter",
 			"targetType": "dynamicLibrary",
 			"postBuildCommands-osx": [ "cp libopencopter.dylib libopencopter.so" ],
+			"postBuildCommands-windows": [ "copy /Y opencopter.dll libopencopter.pyd" ],
 			"dependencies": {
 				"pyd": { "path": "./dependencies/pyd" }
 			},
@@ -387,6 +417,7 @@
 			"targetName": "opencopter",
 			"targetType": "dynamicLibrary",
 			"postBuildCommands-osx": [ "cp libopencopter.dylib libopencopter.so" ],
+			"postBuildCommands-windows": [ "copy /Y opencopter.dll libopencopter.pyd", "copy /Y dependencies\\vtkd\\cmake\\build\\vtk_shim.dll ." ],
 			"dependencies": {
 				"pyd": { "path": "./dependencies/pyd" },
 				"vtkd": { "path": "./dependencies/vtkd" }
@@ -405,6 +436,7 @@
 			"targetName": "opencopter",
 			"targetType": "dynamicLibrary",
 			"postBuildCommands-osx": [ "cp libopencopter.dylib libopencopter.so" ],
+			"postBuildCommands-windows": [ "copy /Y opencopter.dll libopencopter.pyd" ],
 			"dependencies": {
 				"pyd": { "path": "./dependencies/pyd" }
 			},

@@ -2943,7 +2943,12 @@ version(Windows) {
 				break;
 
 			case DLL_PROCESS_DETACH:
-				dll_process_detach( hInstance, true );
+				// pvReserved is non-null when the whole process is exiting. Windows
+				// has already killed every other thread by then, so terminating
+				// druntime would wait forever on the GC's mark threads.
+				if(pvReserved is null) {
+					dll_process_detach( hInstance, true );
+				}
 				break;
 
 			case DLL_THREAD_ATTACH:

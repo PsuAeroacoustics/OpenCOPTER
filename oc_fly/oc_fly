@@ -23,6 +23,16 @@ from mpi4py import MPI
 
 from multiprocessing import Process, JoinableQueue, Queue
 
+class InProcessResult:
+	"""Stands in for the result queue when compute_aero is called directly."""
+	value = None
+
+	def put(self, value):
+		self.value = value
+
+	def join(self):
+		pass
+
 def calculate_sound_power_level(oaspl_db,area):
 
 	spatial_avg_pressure = 0
@@ -118,7 +128,7 @@ def build_flight_case(aircraft, flight_condition, computational_parameters, resu
 								extents.append(extent)
 								airfoils.append(airfoil)
 								af_thickness.append(airfoil_desc['thickness'])
-								af_r.append(0.5*(extent[0] + extent[1])/extent)
+								af_r.append(0.5*(extent[0] + extent[1])/elements)
 
 							if len(af_r) == 1:
 								af_r.append(extent[1]/elements)
@@ -209,6 +219,9 @@ def build_flight_case(aircraft, flight_condition, computational_parameters, resu
 			wake_history_revs[idx] = round(wake_dists[idx]/(mu*2.0*math.pi)) # this is an array
 		else:
 			wake_history_revs[idx] = round(wake_dists[idx]/(0.1*2.0*math.pi)) # this is an array
+
+		# At high advance ratios this can round to zero. Always keep some wake.
+		wake_history_revs[idx] = max(wake_history_revs[idx], 1)
 	
 	print("wake_history_revs", wake_history_revs)
 	wake_history_length = np.round(2*math.pi/d_psi*wake_history_revs).astype(int)
@@ -605,7 +618,7 @@ def main():
 
 	if rank == 0:
 		if not lock_exists:
-			lock_file = open(lock_file_name, 'w')
+			open(lock_file_name, 'w').close()
 	
 	comm.barrier()
 
@@ -681,7 +694,7 @@ def main():
 						makedirs(root_path, exist_ok=True)
 
 					log_file_name = f"{root_path}/run_{rank}.log"
-					with open(log_file_name, "w+") as log_file:
+					with open(log_file_name, "w+", encoding="utf-8") as log_file:
 
 						log_file.write('\n')
 						log_file.write(f'Running sim with aoa: {aoa}\n')
@@ -698,14 +711,25 @@ def main():
 						#queue = Queue()
 						#wopwop_cases = compute_aero.compute_aero(log_file, args, f'{root_path}/', do_compute_aero, case, queue)
 
-						queue = JoinableQueue()
-						p = Process(target=compute_aero.compute_aero, args=(log_file, args, f'{root_path}/', do_compute_aero, case, queue))
-						p.start()
-						wopwop_cases = queue.get(block=True)
-						queue.task_done()
-						p.join()
-						p.kill()
-						p.close()
+						if os.name == 'nt':
+							# Windows cannot fork, and the open log file and D objects in
+							# the case cannot be pickled for a spawned process. Only one
+							# case runs at a time, so run it in this process instead.
+							result = InProcessResult()
+							compute_aero.compute_aero(log_file, args, f'{root_path}/', do_compute_aero, case, result)
+							wopwop_cases = result.value
+						else:
+							# Flush first, or the child inherits the buffered text and
+							# it ends up in the log twice.
+							log_file.flush()
+							queue = JoinableQueue()
+							p = Process(target=compute_aero.compute_aero, args=(log_file, args, f'{root_path}/', do_compute_aero, case, queue))
+							p.start()
+							wopwop_cases = queue.get(block=True)
+							queue.task_done()
+							p.join()
+							p.kill()
+							p.close()
 						print(f'Rank {rank} finished case')
 
 						if wopwop_cases is not None:

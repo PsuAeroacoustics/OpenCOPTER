@@ -35,6 +35,17 @@
 #include <array>
 #include <span>
 
+// MSVC only exports symbols from a DLL when they are marked.
+#if defined(_WIN32)
+#  if defined(OPENCOPTER_BUILDING)
+#    define OPENCOPTER_API __declspec(dllexport)
+#  else
+#    define OPENCOPTER_API __declspec(dllimport)
+#  endif
+#else
+#  define OPENCOPTER_API
+#endif
+
 namespace opencopter {
 
 // ========================================================================
@@ -119,7 +130,7 @@ namespace detail {
 //  Frame
 // ========================================================================
 
-class Frame {
+class OPENCOPTER_API Frame {
 protected:
     void* ptr_ = nullptr;
     bool owned_ = false;
@@ -172,7 +183,7 @@ public:
 //  Aircraft
 // ========================================================================
 
-class Aircraft {
+class OPENCOPTER_API Aircraft {
 private:
     friend struct detail::ptr_accessor;
     friend class AircraftState;
@@ -209,7 +220,7 @@ public:
 //  AirfoilModel
 // ========================================================================
 
-class AirfoilModel {
+class OPENCOPTER_API AirfoilModel {
 private:
     friend struct detail::ptr_accessor;
     friend class BladeAirfoil;
@@ -248,7 +259,7 @@ public:
 //  BladeAirfoil
 // ========================================================================
 
-class BladeAirfoil {
+class OPENCOPTER_API BladeAirfoil {
 private:
     friend struct detail::ptr_accessor;
     friend class BladeGeometry;
@@ -299,7 +310,7 @@ public:
 //  BladeGeometry
 // ========================================================================
 
-class BladeGeometry {
+class OPENCOPTER_API BladeGeometry {
 private:
     friend struct detail::ptr_accessor;
     friend class RotorGeometry;
@@ -361,7 +372,7 @@ public:
 //  RotorGeometry
 // ========================================================================
 
-class RotorGeometry {
+class OPENCOPTER_API RotorGeometry {
 private:
     friend struct detail::ptr_accessor;
     friend class Aircraft;
@@ -401,7 +412,7 @@ public:
 //  WingGeometry
 // ========================================================================
 
-class WingGeometry {
+class OPENCOPTER_API WingGeometry {
 private:
     friend struct detail::ptr_accessor;
     friend class WingInflow;
@@ -434,7 +445,7 @@ public:
 //  WingPartGeometry (non-owning — owned by WingGeometry)
 // ========================================================================
 
-class WingPartGeometry {
+class OPENCOPTER_API WingPartGeometry {
 private:
     friend struct detail::ptr_accessor;
 
@@ -462,7 +473,7 @@ public:
 //  Inflow (base)
 // ========================================================================
 
-class Inflow {
+class OPENCOPTER_API Inflow {
 protected:
     friend struct detail::ptr_accessor;
 
@@ -505,7 +516,7 @@ public:
 //  HuangPetersInflow
 // ========================================================================
 
-class HuangPetersInflow : public Inflow {
+class OPENCOPTER_API HuangPetersInflow : public Inflow {
 public:
     HuangPetersInflow() = default;
 
@@ -526,7 +537,7 @@ public:
 //  NullInflow
 // ========================================================================
 
-class NullInflow : public Inflow {
+class OPENCOPTER_API NullInflow : public Inflow {
 public:
     NullInflow() = default;
 
@@ -545,7 +556,7 @@ public:
 //  WingInflow
 // ========================================================================
 
-class WingInflow : public Inflow {
+class OPENCOPTER_API WingInflow : public Inflow {
 public:
     WingInflow() = default;
 
@@ -565,7 +576,7 @@ public:
 //  RotorInputState (non-owning — owned by AircraftInputState)
 // ========================================================================
 
-class RotorInputState {
+class OPENCOPTER_API RotorInputState {
 private:
     friend struct detail::ptr_accessor;
     friend class HuangPetersInflow;
@@ -607,7 +618,7 @@ public:
 //  AircraftInputState
 // ========================================================================
 
-class AircraftInputState {
+class OPENCOPTER_API AircraftInputState {
 private:
     friend struct detail::ptr_accessor;
 
@@ -640,7 +651,7 @@ public:
 //  RotorState (non-owning — owned by AircraftState)
 // ========================================================================
 
-class RotorState {
+class OPENCOPTER_API RotorState {
 private:
     friend struct detail::ptr_accessor;
     friend class AircraftState;  // AircraftState::get_rotor_states constructs RotorState
@@ -672,7 +683,7 @@ public:
 //  BladeState (non-owning — owned by RotorState via AircraftState)
 // ========================================================================
 
-class BladeState {
+class OPENCOPTER_API BladeState {
 private:
     friend struct detail::ptr_accessor;
     friend class RotorState;  // RotorState::get_blade_states constructs BladeState
@@ -747,7 +758,7 @@ public:
 //  AircraftState
 // ========================================================================
 
-class AircraftState {
+class OPENCOPTER_API AircraftState {
 private:
     friend struct detail::ptr_accessor;
 
@@ -793,7 +804,7 @@ public:
 //  VortexFilament (non-owning)
 // ========================================================================
 
-class VortexFilament {
+class OPENCOPTER_API VortexFilament {
 private:
     friend struct detail::ptr_accessor;
     friend class RotorWake;  // calls constructor from get_tip_vortex
@@ -829,7 +840,7 @@ public:
 //  RotorWake (non-owning)
 // ========================================================================
 
-class RotorWake {
+class OPENCOPTER_API RotorWake {
 private:
     friend struct detail::ptr_accessor;
     friend class Wake;  // calls constructor from get_rotor_wake
@@ -853,7 +864,7 @@ public:
 //  Wake
 // ========================================================================
 
-class Wake {
+class OPENCOPTER_API Wake {
 protected:
     friend struct detail::ptr_accessor;
     friend class WakeHistory;  // WakeHistory::get_wake creates Wake objects
@@ -885,7 +896,7 @@ public:
 //  WakeHistory
 // ========================================================================
 
-class WakeHistory {
+class OPENCOPTER_API WakeHistory {
 private:
     friend struct detail::ptr_accessor;
     friend class Wake;  // WakeHistory::get_wake creates Wake objects
@@ -919,7 +930,7 @@ public:
 //  WingInputState (non-owning — owned by AircraftInputState)
 // ========================================================================
 
-class WingInputState {
+class OPENCOPTER_API WingInputState {
 private:
     friend struct detail::ptr_accessor;
     friend class WingInflow;
@@ -941,7 +952,7 @@ public:
 //  WingState (non-owning)
 // ========================================================================
 
-class WingState {
+class OPENCOPTER_API WingState {
 private:
     friend struct detail::ptr_accessor;
     friend class Inflow;
@@ -963,7 +974,7 @@ public:
 //  WingLiftSurf (non-owning — lifetime managed externally)
 // ========================================================================
 
-class WingLiftSurf {
+class OPENCOPTER_API WingLiftSurf {
 private:
     friend struct detail::ptr_accessor;
     friend class WingInflow;
@@ -990,7 +1001,7 @@ public:
 //  VTK Output Types
 // ========================================================================
 
-class VtkRotor {
+class OPENCOPTER_API VtkRotor {
 private:
     friend struct detail::ptr_accessor;
 
@@ -1016,7 +1027,7 @@ public:
     operator bool() const { return ptr_ != nullptr; }
 };
 
-class VtkWing {
+class OPENCOPTER_API VtkWing {
 private:
     friend struct detail::ptr_accessor;
 
@@ -1039,7 +1050,7 @@ public:
     operator bool() const { return ptr_ != nullptr; }
 };
 
-class VtkWake {
+class OPENCOPTER_API VtkWake {
 private:
     friend struct detail::ptr_accessor;
 
@@ -1062,7 +1073,7 @@ public:
     operator bool() const { return ptr_ != nullptr; }
 };
 
-class VtkWingWake {
+class OPENCOPTER_API VtkWingWake {
 private:
     friend struct detail::ptr_accessor;
 
@@ -1089,26 +1100,26 @@ public:
 //  VTK Write Functions
 // ========================================================================
 
-void write_rotor_vtu(std::string_view filename, size_t step, size_t iteration,
+OPENCOPTER_API void write_rotor_vtu(std::string_view filename, size_t step, size_t iteration,
                      const VtkRotor& vtk, const AircraftState& ac_state,
                      const RotorGeometry& geom);
 
-void write_rotors_vtu(std::string_view filename, size_t step,
+OPENCOPTER_API void write_rotors_vtu(std::string_view filename, size_t step,
                       const std::vector<VtkRotor>& vtks,
                       const AircraftState& ac_state, const Aircraft& aircraft);
 
-void write_wing_vtu(std::string_view filename, size_t step, size_t iteration,
+OPENCOPTER_API void write_wing_vtu(std::string_view filename, size_t step, size_t iteration,
                     const VtkWing& vtk, const AircraftState& ac_state,
                     const WingGeometry& geom);
 
-void write_wake_vtu(std::string_view filename, size_t step,
+OPENCOPTER_API void write_wake_vtu(std::string_view filename, size_t step,
                     const VtkWake& vtk, const Wake& wake);
 
-void write_wing_wake_vtu(std::string_view filename, size_t step, size_t iteration,
+OPENCOPTER_API void write_wing_wake_vtu(std::string_view filename, size_t step, size_t iteration,
                          const VtkWingWake& vtk, const WingGeometry& wing,
                          const WingLiftSurf& lift_surf, const WingInputState& input);
 
-void write_wake_field_vtu(std::string_view filename,
+OPENCOPTER_API void write_wake_field_vtu(std::string_view filename,
                           const AircraftState& ac_state, const Wake& wake,
                           double x_min, double x_max,
                           double y_min, double y_max,
@@ -1119,21 +1130,21 @@ void write_wake_field_vtu(std::string_view filename,
 //  Utility / Free Functions
 // ========================================================================
 
-size_t chunk_size();
-Direction direction_clockwise();
-Direction direction_counter_clockwise();
-Mat3 mat3_identity();
-Mat4 mat4_identity();
-std::vector<double> generate_radius_points(size_t n_sections, double root_cutout);
+OPENCOPTER_API size_t chunk_size();
+OPENCOPTER_API Direction direction_clockwise();
+OPENCOPTER_API Direction direction_counter_clockwise();
+OPENCOPTER_API Mat3 mat3_identity();
+OPENCOPTER_API Mat4 mat4_identity();
+OPENCOPTER_API std::vector<double> generate_radius_points(size_t n_sections, double root_cutout);
 
-void simulation_step(const AircraftState& ac_state, const Aircraft& aircraft,
+OPENCOPTER_API void simulation_step(const AircraftState& ac_state, const Aircraft& aircraft,
                      const AircraftInputState& ac_input_state,
                      const WakeHistory& wake_history,
                      const AtmosphereData& atmo, size_t iteration, double dt,
                      bool track_bwi_events, bool converged);
 
-void basic_aircraft_rotor_dynamics(AircraftInputState& input, double dt);
-double basic_single_rotor_dynamics(RotorInputState& input, double dt);
+OPENCOPTER_API void basic_aircraft_rotor_dynamics(AircraftInputState& input, double dt);
+OPENCOPTER_API double basic_single_rotor_dynamics(RotorInputState& input, double dt);
 
 inline void set_wing_ctrl_pt_geometry(WingGeometry& wing,
                                      size_t spanwise_nodes,
@@ -1142,7 +1153,7 @@ inline void set_wing_ctrl_pt_geometry(WingGeometry& wing,
     wing.set_ctrl_points(spanwise_nodes, chordwise_nodes, camber);
 }
 
-void test_func();
+OPENCOPTER_API void test_func();
 
 // ========================================================================
 //  ptr_accessor definitions (after all classes are complete)
