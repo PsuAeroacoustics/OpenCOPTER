@@ -99,6 +99,50 @@ jobs:
 
         ../../wopwop3/build/wopwop3 cases_0_0.nam
 
+  # Native Windows build with the same script and environment users have.
+  windows:
+
+    runs-on: windows-2022
+    timeout-minutes: 60
+
+    defaults:
+      run:
+        # Runs each step in the activated environment. cmd carries on after a
+        # failed command, so steps with several need "|| exit /b 1".
+        shell: cmd /C CALL {0}
+
+    steps:
+    - uses: actions/checkout@v3
+      with:
+        submodules: 'recursive'
+    - uses: mamba-org/setup-micromamba@add3a49764cedee8ee24e82dfde87f5bc2914462
+      with:
+        environment-file: environment_windows.yml
+        init-shell: cmd.exe
+        cache-environment: true
+
+    - name: 'Build'
+      run: call build_windows.bat native release vtk
+
+    - name: 'Unit tests'
+      # Debug build: asserts and array bounds checks stay on
+      run: dub test -c library-novtk --compiler=ldc2
+
+    - name: 'C and C++ API tests'
+      run: |
+        for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+        cmake -S tests -B tests\build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl || exit /b 1
+        cmake --build tests\build || exit /b 1
+        ctest --test-dir tests\build --output-on-failure || exit /b 1
+
+    - name: 'Run HART II'
+      # OC Fly reports a failed simulation but still exits with 0, so also check
+      # that it wrote its results.
+      run: |
+        cd oc_fly\example
+        python ..\oc_fly -input_geom hart_ii.json5 -input_param hart_ii_params.json5 --aero -fs -flight_condition BL || exit /b 1
+        if not exist hart_ii\BL\results.mat exit /b 1
+
   # Unit tests under AddressSanitizer, hunting the intermittent wrong matrix
   # inverses. Three copies run in parallel to sample more runner CPUs per push.
   # ASan sees C heap and stack accesses; memory handed out by the D GC is not

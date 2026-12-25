@@ -102,6 +102,8 @@ OpenCOPTER can be built natively on 64-bit Windows. This requires Visual Studio 
 
 VTK support is off by default. To include it, run `.\build_windows.bat native release vtk`.
 
+As on Linux, native builds use AVX-512 when the CPU supports it. For a build that runs on other machines, use `generic-avx`, `generic-avx2` or `generic-avx512f` in place of `native`.
+
 OC Fly has no executable extension, so on Windows run it through python, e.g. `python ..\oc_fly -h` from `oc_fly\example`. Flight cases run inside the main process on Windows rather than in a child process.
 
 WSL2 can also be used by following the linux directions above.

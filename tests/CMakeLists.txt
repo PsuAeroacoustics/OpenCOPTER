@@ -100,6 +100,17 @@ if(OPENCOPTER_LIB)
     add_custom_command(TARGET opencopter_c_api_tests PRE_LINK
       COMMAND ${CMAKE_COMMAND} -E copy_if_different
               "${OPENCOPTER_ROOT}/opencopter.dll" "$<TARGET_FILE_DIR:opencopter_c_api_tests>")
+    # Builds with VTK also need the shim that dub leaves beside opencopter.dll.
+    if(EXISTS "${OPENCOPTER_ROOT}/vtk_shim.dll")
+      add_custom_command(TARGET opencopter_c_api_tests PRE_LINK
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${OPENCOPTER_ROOT}/vtk_shim.dll" "$<TARGET_FILE_DIR:opencopter_c_api_tests>")
+    endif()
+  elseif(NOT APPLE)
+    # Builds with VTK need the shim, which conda's linker does not find through
+    # the rpath in libopencopter.so.
+    target_link_options(opencopter_c_api_tests PRIVATE
+      "-Wl,-rpath-link,${OPENCOPTER_ROOT}/dependencies/vtkd/cmake/build")
   endif()
 endif()
 
