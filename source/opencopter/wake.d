@@ -1135,15 +1135,18 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 			foreach(chunk; current_tip_filament.chunks) {
 				average_gamma += (1.0/num_els)*chunk.gamma.sum;
 			}
-			current_tip_filament.chunks[0].y[0] = y;
-			current_tip_filament.chunks[0].z[0] = z;
-			current_tip_filament.chunks[0].x[0] = x;
-			current_tip_filament.chunks[0].gamma[0] = max_gamma;
-			current_tip_filament.chunks[0].l_0[0] = 0;
-			current_tip_filament.chunks[0].r_0[0] = ac_input_state.rotor_inputs[rotor_idx].r_0[blade_idx]*ac.rotors[rotor_idx].radius;
-			current_tip_filament.chunks[0].r_c[0] = current_tip_filament.chunks[0].r_0[0];
-			current_tip_filament.chunks[0].x_e[0] = 0;
-			current_tip_filament.chunks[0].phi[0] = 0;
+			// The tip wake is empty when the wake history length is zero.
+			if(current_tip_filament.chunks.length > 0) {
+				current_tip_filament.chunks[0].y[0] = y;
+				current_tip_filament.chunks[0].z[0] = z;
+				current_tip_filament.chunks[0].x[0] = x;
+				current_tip_filament.chunks[0].gamma[0] = max_gamma;
+				current_tip_filament.chunks[0].l_0[0] = 0;
+				current_tip_filament.chunks[0].r_0[0] = ac_input_state.rotor_inputs[rotor_idx].r_0[blade_idx]*ac.rotors[rotor_idx].radius;
+				current_tip_filament.chunks[0].r_c[0] = current_tip_filament.chunks[0].r_0[0];
+				current_tip_filament.chunks[0].x_e[0] = 0;
+				current_tip_filament.chunks[0].phi[0] = 0;
+			}
 
 			//for all chunks of tip vortices in wake_history[1] 
 			foreach(c_idx, ref chunk; wake_history.history[1].rotor_wakes[rotor_idx].tip_vortices[blade_idx].chunks) {
@@ -1271,12 +1274,14 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 				}
 			}
 
-			double dx = current_tip_filament.chunks[0].dx[0];
-			double dy = current_tip_filament.chunks[0].dy[0];
-			double dz = current_tip_filament.chunks[0].dz[0];
-			double l = sqrt(dx*dx + dy*dy + dz*dz);
+			if(current_tip_filament.chunks.length > 0) {
+				double dx = current_tip_filament.chunks[0].dx[0];
+				double dy = current_tip_filament.chunks[0].dy[0];
+				double dz = current_tip_filament.chunks[0].dz[0];
+				double l = sqrt(dx*dx + dy*dy + dz*dz);
 
-			current_tip_filament.chunks[0].l_0[0] = l;
+				current_tip_filament.chunks[0].l_0[0] = l;
+			}
 		}
 
 		if(wake_history.history[0].rotor_wakes[rotor_idx].current_shed_idx < wake_history.history[0].rotor_wakes[rotor_idx].shed_vortices[0].shed_wake_length) {
@@ -1343,4 +1348,44 @@ unittest {
 	assert(filament[$-1].gamma[$-1] == 1.0);
 	filament[$-1].gamma[$-2] = 2.0;
 	assert(test_relative_change(before, test_velocity_near(filament, x_last, 0, 0)) > 1.0e-3);
+}
+
+unittest {
+	// A zero length wake history leaves the tip wake empty, and the blades still
+	// shed. This used to write past the end of the empty tip wake.
+	enum elements = 2*chunk_size;
+	auto ac = AircraftT!(ArrayContainer.none)(1, 0);
+	ac.rotors[0] = RotorGeometryT!(ArrayContainer.none)(1, Vec3(0, 0, 0), 2.0, 0.1);
+	ac.rotors[0].frame = new Frame(Vec3(0, 0, 1), 0.0, Vec3(0, 0, 0), ac.root_frame, "rotor", FrameType.rotor);
+	ac.rotors[0].blades[0].frame = ac.rotors[0].frame;
+	ac.rotors[0].blades[0].average_chord = 0.1;
+	ac.rotors[0].blades[0].chunks = new BladeGeometryChunk[elements/chunk_size];
+	foreach(ref chunk; ac.rotors[0].blades[0].chunks) {
+		chunk.xi[] = 0;
+	}
+
+	AircraftStateT!(ArrayContainer.none) ac_state;
+	ac_state.freestream = Vec4(30, 0, 0, 0);
+	ac_state.rotor_states = new RotorStateT!(ArrayContainer.none)[1];
+	ac_state.rotor_states[0].blade_states = new BladeStateT!(ArrayContainer.none)[1];
+	ac_state.rotor_states[0].blade_states[0].chunks = new BladeStateChunk[elements/chunk_size];
+	foreach(ref chunk; ac_state.rotor_states[0].blade_states[0].chunks) {
+		chunk.x[] = 1;
+		chunk.y[] = 2;
+		chunk.z[] = 3;
+		chunk.gamma[] = 0.5;
+	}
+
+	auto input = AircraftInputStateT!(ArrayContainer.none)(1, 1, 0);
+	input.rotor_inputs[0].angular_velocity = 100;
+	input.rotor_inputs[0].r_0[0] = 0.1;
+
+	ac_state.rotor_states[0].inflow_model = new NullInflow!(ArrayContainer.none)(&ac.rotors[0], &input.rotor_inputs[0]);
+
+	auto history = WakeHistoryT!(ArrayContainer.none)(1, [size_t(1)], [size_t(0)], 2, elements, [size_t(2)], [size_t(1)]);
+	update_wake(ac, ac_state, input, history, Atmosphere(1.2, 18.0e-6, 340), 0, 1.0e-4);
+
+	auto rotor_wake = &history.history[0].rotor_wakes[0];
+	assert(rotor_wake.shed_vortices[0].shed_filaments[0].chunks[0].x[0] == 1);
+	assert(rotor_wake.tip_vortices[0].chunks.length == 0);
 }

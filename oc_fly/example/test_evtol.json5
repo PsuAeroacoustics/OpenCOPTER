@@ -14,7 +14,7 @@
 					{
 						type: "C81",
 						extent: [
-							0.2,
+							0.151, // blade root
 							1.0
 						],
 						filename: "polars/NACA23012.C81",
@@ -28,7 +28,7 @@
 					{
 						type: "C81",
 						extent: [
-							0.2,
+							0.151, // blade root
 							1.0
 						],
 						filename: "polars/NACA23012.C81",

@@ -911,5 +911,7 @@ def compute_aero(log_file, args, output_base, do_compute, case, result_queue):
 		print(print_exception(e))
 		cases_tuple = None
 
+	# A forked process exits without flushing the log file it inherited.
+	log_file.flush()
 	result_queue.put(cases_tuple)
 	result_queue.join()

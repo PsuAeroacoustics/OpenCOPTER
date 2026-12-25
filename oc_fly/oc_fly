@@ -128,7 +128,7 @@ def build_flight_case(aircraft, flight_condition, computational_parameters, resu
 								extents.append(extent)
 								airfoils.append(airfoil)
 								af_thickness.append(airfoil_desc['thickness'])
-								af_r.append(0.5*(extent[0] + extent[1])/extent)
+								af_r.append(0.5*(extent[0] + extent[1])/elements)
 
 							if len(af_r) == 1:
 								af_r.append(extent[1]/elements)
@@ -219,6 +219,9 @@ def build_flight_case(aircraft, flight_condition, computational_parameters, resu
 			wake_history_revs[idx] = round(wake_dists[idx]/(mu*2.0*math.pi)) # this is an array
 		else:
 			wake_history_revs[idx] = round(wake_dists[idx]/(0.1*2.0*math.pi)) # this is an array
+
+		# At high advance ratios this can round to zero. Always keep some wake.
+		wake_history_revs[idx] = max(wake_history_revs[idx], 1)
 	
 	print("wake_history_revs", wake_history_revs)
 	wake_history_length = np.round(2*math.pi/d_psi*wake_history_revs).astype(int)
@@ -716,6 +719,9 @@ def main():
 							compute_aero.compute_aero(log_file, args, f'{root_path}/', do_compute_aero, case, result)
 							wopwop_cases = result.value
 						else:
+							# Flush first, or the child inherits the buffered text and
+							# it ends up in the log twice.
+							log_file.flush()
 							queue = JoinableQueue()
 							p = Process(target=compute_aero.compute_aero, args=(log_file, args, f'{root_path}/', do_compute_aero, case, queue))
 							p.start()
