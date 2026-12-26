@@ -211,6 +211,23 @@ class HuangPeters : Inflow {
 		return huang_peters;
 	}
 
+	void set_in_plane_velocities(bool enabled) {
+		huang_peters.in_plane_velocities = enabled;
+	}
+
+	bool get_in_plane_velocities() {
+		return huang_peters.in_plane_velocities;
+	}
+
+	double[] in_plane_inflow_at(double x, double y, double z) {
+		auto xyz = Vector!(4, Chunk)(0);
+		xyz[0][] = x;
+		xyz[1][] = y;
+		xyz[2][] = z;
+		immutable Chunk[2] v = huang_peters.in_plane_inflow_at(xyz);
+		return [v[0][0], v[1][0]];
+	}
+
 }
 
 class NullInflow : Inflow {
@@ -2817,6 +2834,23 @@ extern(C) void PydMain() {
 		),
 		Def!(HuangPeters.wake_skew, Docstring!q{
 			:return: The current wake skew angle of the rotor in radians.
+		}),
+		Def!(HuangPeters.set_in_plane_velocities, void function(bool), Docstring!q{
+			Convect the wake with the in-plane (radial and azimuthal) components of the induced
+			velocity as well as the axial one. Off by default.
+
+			:param enabled: Whether to use the in-plane components.
+		}),
+		Def!(HuangPeters.get_in_plane_velocities, bool function(), Docstring!q{
+			:return: Whether the wake is convected with the in-plane components of the induced velocity.
+		}),
+		Def!(HuangPeters.in_plane_inflow_at, double[] function(double, double, double), Docstring!q{
+			The in-plane components of the induced velocity at one point.
+
+			:param x: x position in the frame of the inflow model.
+			:param y: y position in the frame of the inflow model.
+			:param z: z position in the frame of the inflow model.
+			:return: The x and y induced velocities, in the frame of the inflow model.
 		})
 	)();
 

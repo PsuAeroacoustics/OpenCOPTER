@@ -1371,12 +1371,7 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 
 							auto xyz_tpp = interacting_rotor.inflow_model.frame.inverse_global_matrix * xyz_chunk;  //back corrected!!
 
-							immutable Chunk lambda_i = interacting_rotor.inflow_model.inflow_at(xyz_tpp)[];
-
-							auto local_inflow = Vector!(4, Chunk)(0);
-
-							local_inflow[2][] = lambda_i[];
-							local_inflow[3][] = 0.0;
+							immutable local_inflow = interacting_rotor.inflow_model.induced_velocity_at(xyz_tpp);
 
 							global_infow += interacting_rotor.inflow_model.frame.global_matrix * local_inflow;  //back corrected!!
 						}
@@ -1425,12 +1420,8 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 
 							auto xyz_tpp = interacting_rotor.inflow_model.frame.inverse_global_matrix * xyz_chunk; //back corrected!!
 
-							immutable Chunk lambda_i = interacting_rotor.inflow_model.inflow_at(xyz_tpp)[];
+							immutable local_inflow = interacting_rotor.inflow_model.induced_velocity_at(xyz_tpp);
 
-							auto local_inflow = Vector!(4, Chunk)(0);
-
-							local_inflow[2][] = lambda_i[];
-							local_inflow[3][] = 0.0;
 							global_infow += interacting_rotor.inflow_model.frame.global_matrix * local_inflow; //back corrected!!
 						}
 
@@ -1557,13 +1548,7 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 
 							auto xyz_tpp = interacting_rotor.inflow_model.frame.inverse_global_matrix * xyz_chunk; //back corrected!!
 
-							immutable Chunk lambda_i = interacting_rotor.inflow_model.inflow_at(xyz_tpp)[];
-						
-							auto local_inflow = Vector!(4, Chunk)(0);
-
-							local_inflow[2][] = lambda_i[];
-
-							local_inflow[3][] = 0.0;
+							immutable local_inflow = interacting_rotor.inflow_model.induced_velocity_at(xyz_tpp);
 
 							global_infow += interacting_rotor.inflow_model.frame.global_matrix * local_inflow; //back corrected!!
 						}

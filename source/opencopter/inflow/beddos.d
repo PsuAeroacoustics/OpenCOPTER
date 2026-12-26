@@ -60,12 +60,16 @@ class BeddosInflow(ArrayContainer AC = ArrayContainer.none) {
 		import std.math : sqrt, PI;
 		import std.numeric : findRoot;
 
-		double hover_inflow = sqrt(0.5*C_T);
+		// Momentum theory, lambda_i = C_T/(2 sqrt(mu^2 + (lambda_c + lambda_i)^2)),
+		// with the thrust's sign: a rotor with negative thrust (a shaft
+		// tilted aft at high advance ratio, or the first step of a run)
+		// drives its inflow up through the disk.
+		immutable double half_C_T = 0.5*C_T;
 
 		double forward_flight_inflow(double _ffi) {
 			
 			auto axial_plus_ffi = axial_advance_ratio + _ffi;
-			auto ret = _ffi - hover_inflow*hover_inflow/(sqrt(advance_ratio*advance_ratio + axial_plus_ffi*axial_plus_ffi));
+			auto ret = _ffi - half_C_T/(sqrt(advance_ratio*advance_ratio + axial_plus_ffi*axial_plus_ffi));
 			
 			return ret;
 		}
@@ -111,4 +115,26 @@ class BeddosInflow(ArrayContainer AC = ArrayContainer.none) {
 		immutable Chunk y = r[]*sin_azimuth;
 		return this.inflow_at_impl(x, y);
 	}
+}
+
+unittest {
+	import std.math : isFinite, abs, sqrt, sgn;
+	// Momentum inflow with the thrust's sign: a negative thrust gives an
+	// up-going inflow of the same size as the down-going one of the same
+	// positive thrust, where it was NaN (the square root of C_T/2).
+	RotorInputStateT!(ArrayContainer.none) input;
+	RotorStateT!(ArrayContainer.none) state;
+	immutable double mu = 0.455, mu_z = 0.0;
+	double[2] ffi;
+	foreach(i, C_T; [0.004, -0.004]) {
+		auto inflow = new BeddosInflow!(ArrayContainer.none)();
+		inflow.update(C_T, input, state, mu, mu_z, 1.0e-3);
+		assert(isFinite(inflow.get_average_inflow()));
+		assert(sgn(inflow.get_average_inflow()) == sgn(C_T));
+		// It satisfies lambda_i = C_T/(2 sqrt(mu^2 + (mu_z + lambda_i)^2)).
+		immutable double l = inflow.get_average_inflow();
+		assert(abs(l - 0.5*C_T/sqrt(mu*mu + (mu_z + l)^^2)) < 1.0e-9);
+		ffi[i] = l;
+	}
+	assert(abs(ffi[0] + ffi[1]) < 1.0e-9);
 }

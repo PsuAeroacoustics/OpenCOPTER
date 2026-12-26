@@ -866,14 +866,20 @@ def compute_aero(log_file, args, output_base, do_compute, case, result_queue):
 		
 		print("wing vortex geometry is set")
 
+	# Order (4, 2), or (2, 1) for a two-bladed rotor. The wake convects with
+	# this field, and with two blades the higher states are forced at the
+	# blade-passage frequency and give tip vortices off-disk kicks of 15-80 m/s:
+	# at mu 0.164 the 1/7-scale AH-1/OLS wake is smooth with (2, 1) but jumps
+	# by up to several chords with (2, 2), (4, 1), (4, 2) or (6, 4).
+	def huang_peters(rotor_idx):
+		order = (2, 1) if num_blades[rotor_idx] == 2 else (4, 2)
+		return HuangPeters(*order, rotorcraft_system.rotors[rotor_idx], rotorcraft_input_state.rotor_inputs[rotor_idx], dt)
+
 	if "inflow_model" in flight_condition:
 		if isinstance(flight_condition["inflow_model"], list):
 			def create_inflow(name, rotor_idx):
 				if name == "huang_peters":
-					if num_blades[rotor_idx] != 2:
-						return HuangPeters(4, 2, rotorcraft_system.rotors[rotor_idx], rotorcraft_input_state.rotor_inputs[rotor_idx], dt)
-					else:
-						return HuangPeters(2, 1, rotorcraft_system.rotors[rotor_idx], rotorcraft_input_state.rotor_inputs[rotor_idx], dt)
+					return huang_peters(rotor_idx)
 
 				elif name == "null_inflow":
 					return NullInflow(rotorcraft_system.rotors[rotor_idx], rotorcraft_input_state.rotor_inputs[rotor_idx])
@@ -881,18 +887,27 @@ def compute_aero(log_file, args, output_base, do_compute, case, result_queue):
 			rotorcraft_inflows = [create_inflow(name, rotor_index) for rotor_index, name in enumerate(flight_condition["inflow_model"])]
 		else:
 			if flight_condition["inflow_model"] == "huang_peters":
-				rotorcraft_inflows = [HuangPeters(4, 2, rotorcraft_system.rotors[r_idx], rotorcraft_input_state.rotor_inputs[r_idx], dt) if num_blades[r_idx] != 2 else HuangPeters(2, 1, rotorcraft_system.rotors[r_idx], rotorcraft_input_state.rotor_inputs[r_idx], dt) for r_idx in range(num_rotors)]
+				rotorcraft_inflows = [huang_peters(r_idx) for r_idx in range(num_rotors)]
 			elif flight_condition["inflow_model"] == "null_inflow":
 				rotorcraft_inflows = [NullInflow(rotorcraft_system.rotors[r_idx], rotorcraft_input_state.rotor_inputs[r_idx]) for r_idx in range(num_rotors)]
 	else:
-		rotorcraft_inflows = [HuangPeters(4, 2, rotorcraft_system.rotors[r_idx], rotorcraft_input_state.rotor_inputs[r_idx], dt) if num_blades[r_idx] != 2 else HuangPeters(2, 1, rotorcraft_system.rotors[r_idx], rotorcraft_input_state.rotor_inputs[r_idx], dt) for r_idx in range(num_rotors)]
+		rotorcraft_inflows = [huang_peters(r_idx) for r_idx in range(num_rotors)]
 	
+	# Convect the wake with the in-plane components of the Huang-Peters
+	# induced velocity as well as the axial one. One value, or one per rotor.
+	in_plane = flight_condition.get("inflow_in_plane", False)
+	for r_idx, rotor_inflow in enumerate(rotorcraft_inflows):
+		rotor_in_plane = in_plane[r_idx] if isinstance(in_plane, list) else in_plane
+		if rotor_in_plane:
+			if not isinstance(rotor_inflow, HuangPeters):
+				raise ValueError("inflow_in_plane needs the huang_peters inflow model")
+			rotor_inflow.set_in_plane_velocities(True)
+			log_file.write(f"Rotor {r_idx}: wake convected with the in-plane induced velocity\n")
+
 	wing_inflows = [WingInflow(rotorcraft_system.wings[w_idx], rotorcraft_input_state.wing_inputs[w_idx], wing_lift_surfaces[w_idx]) for w_idx in range(num_wings)]
 	#print(len(wing_inflows))
 	print("instantiated inflows")
 
-
-	#rotorcraft_inflows = [HuangPeters(4, 2, rotorcraft_system.rotors[r_idx], rotorcraft_input_state.rotor_inputs[r_idx], dt) if num_blades[r_idx] != 2 else HuangPeters(4, 2, rotorcraft_system.rotors[r_idx], rotorcraft_input_state.rotor_inputs[r_idx], dt) for r_idx in range(num_rotors)]
 
 	# AircraftState is the top level container for holding the current
 	# aerodynamic state of the tandem_system. It breaks down into rotors
