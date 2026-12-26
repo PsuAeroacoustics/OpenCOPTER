@@ -65,6 +65,7 @@ set(TEST_SOURCES
   # Phase 5: Wake & Simulation
   src/test_api_wake.cpp
   src/test_api_simulation.cpp
+  src/test_api_step_failure.cpp
   # Phase 6: Utility & VTK
   src/test_api_utility.cpp
   src/test_api_vtk.cpp

@@ -8,8 +8,10 @@ import opencopter.liftmodels;
 import opencopter.math;
 import opencopter.memory;
 import opencopter.trim;
-import opencopter.wake : WakeHistoryT, WakeT, is_wake, update_wake, compute_wake_induced_velocities, InducedVelocities;
+import opencopter.wake : WakeHistoryT, WakeT, is_wake, update_wake, compute_wake_induced_velocities, InducedVelocities, near_wake_skip_chunks;
+import opencopter.weissingerl : NearWakeSolveStatus;
 import opencopter.bwi;
+import opencopter.config : chunk_size;
 
 import numd.linearalgebra.matrix;
 
@@ -22,12 +24,18 @@ import std.typecons;
 
 import core.memory;
 
+/++
+ +	Wake that gives the blade the dynamic-inflow velocity directly, instead of
+ +	the vortex wake's Biot-Savart velocity. The blade's near wake is then part
+ +	of that inflow, so compute_blade_properties uses the legacy bound
+ +	circulation with it whatever the blade's near_wake settings say.
+ +/
 struct DynamicInflowWake(RS) {
 
 	RS[] rotor_states;
 }
 
-InducedVelocities compute_wake_induced_velocities(W, AS)(auto ref W wake, immutable Chunk x, immutable Chunk y, immutable Chunk z, auto ref AS ac_state, size_t rotor_idx, size_t blade_idx, size_t blade_chunk_idx = 0, bool single_rotor = false, bool shed_only = false, bool tip_only = false, bool trackBWIevents = false)
+InducedVelocities compute_wake_induced_velocities(W, AS)(auto ref W wake, immutable Chunk x, immutable Chunk y, immutable Chunk z, auto ref AS ac_state, size_t rotor_idx, size_t blade_idx, size_t blade_chunk_idx = 0, bool single_rotor = false, bool shed_only = false, bool tip_only = false, bool trackBWIevents = false, size_t own_trailer_skip_chunks = 0)
 	if(isInstanceOf!(DynamicInflowWake, W))
 {
 	import std.stdio : writeln;
@@ -74,6 +82,507 @@ InducedVelocities compute_wake_induced_velocities(W, AS)(auto ref W wake, immuta
 
 	return ret;
 }
+/++
+ +	Bound circulation and effective angle of attack of every section of a
+ +	blade with the near_wake model.
+ +
+ +	With the circulation normalised as G = Gamma/((b/2) Omega R), b the blade
+ +	length, and u the section speed over Omega R, the Weissinger-L condition
+ +	with near-wake trailers is
+ +
+ +		A G = u (alpha - alpha_0 + delta/(2 pi)),
+ +
+ +	where alpha is the section angle from the blade-element kinematics, which
+ +	already includes the free wake beyond the near wake. The section lift of
+ +	the circulation is cl_KJ = (b/c) G/u, and the effective angle is the one
+ +	at which a 2 pi section with offset delta gives it,
+ +	alpha_eff = alpha_0 + (cl_KJ - delta)/(2 pi). delta is iterated to
+ +	cl_table(alpha_eff) - 2 pi (alpha_eff - alpha_0), so at convergence the
+ +	table lift equals the Kutta-Joukowski lift: camber, the Mach and Reynolds
+ +	dependence of the slope and stall all reach the circulation and the wake.
+ +	The previous step's delta starts the iteration.
+ +
+ +	Writes aoa_eff and cl_offset in blade_state, and the dimensional
+ +	circulation to circulation_model.solved_gamma.
+ +/
+/// An angle wrapped to [-pi, pi].
+double wrap_angle(double a) @nogc nothrow @safe {
+	import std.math : PI, remainder;
+	return remainder(a, 2.0*PI);
+}
+
+/// Relative velocity, inflow angle and geometric angle of attack of a section.
+struct SectionKinematics {
+	/// Perpendicular velocity, positive down through the disk, flapping included.
+	Chunk u_p;
+	/// atan2(u_p, u_t), in [-pi, pi]; zero when the section has no relative speed.
+	Chunk inflow_angle;
+	/// theta - inflow_angle, wrapped to [-pi, pi].
+	Chunk aoa;
+}
+
+/++
+ +	Section kinematics from the air's perpendicular velocity u_p_air, the
+ +	tangential velocity u_t and the section's flapping velocity u_p_flap,
+ +	all over the tip speed, and the pitch theta. The flapping velocity
+ +	enters the relative velocity once, so the angle is exact in every
+ +	quadrant, reverse flow and u_t = 0 included; for small u_p/u_t it
+ +	reduces to the classical theta - u_p_air/u_t - u_p_flap/u_t.
+ +/
+SectionKinematics section_kinematics(const Chunk u_p_air, const Chunk u_t, const Chunk theta, const Chunk u_p_flap) @nogc nothrow @safe {
+	static import std.math;
+	SectionKinematics k;
+	foreach(i; 0..chunk_size) {
+		immutable double up = u_p_air[i] + u_p_flap[i];
+		k.u_p[i] = up;
+		k.inflow_angle[i] = (up == 0.0 && u_t[i] == 0.0) ? 0.0 : std.math.atan2(up, u_t[i]);
+		k.aoa[i] = wrap_angle(theta[i] - k.inflow_angle[i]);
+	}
+	return k;
+}
+
+/// Section lift and drag, and their thrust and in-plane components.
+struct SectionForces {
+	Chunk dC_L, dC_D;
+	/// Direction cosines of the effective relative wind.
+	Chunk cos_inflow, sin_inflow;
+	/// Normal (thrust) and in-plane (drag, torque) components.
+	Chunk dC_T, dC_Db;
+}
+
+/++
+ +	Resolve the section's lift and drag coefficients C_l, C_d into thrust
+ +	and in-plane force. Lift is normal and drag parallel to the effective
+ +	relative wind, at theta - aoa_eff from the hub plane; the dynamic
+ +	pressure uses the same velocity, u_t and u_p with flapping included,
+ +	as the angle. Continuous in every quadrant; zero at zero speed.
+ +/
+SectionForces section_forces(const Chunk u_p, const Chunk u_t, const Chunk C_l, const Chunk C_d, const Chunk chord, const Chunk theta, const Chunk aoa_eff) {
+	SectionForces f;
+	f.dC_L = steady_sectional_model(u_p, u_t, C_l, chord);
+	f.dC_D = steady_sectional_model(u_p, u_t, C_d, chord);
+	Chunk inflow_angle = theta[] - aoa_eff[];
+	f.cos_inflow = cos(inflow_angle);
+	f.sin_inflow = sin(inflow_angle);
+	f.dC_T[] = f.dC_L[]*f.cos_inflow[] - f.dC_D[]*f.sin_inflow[];
+	f.dC_Db[] = f.dC_L[]*f.sin_inflow[] + f.dC_D[]*f.cos_inflow[];
+	return f;
+}
+
+/++
+ +	Onset speed, as a fraction of the tip speed, below which a section takes
+ +	no part in the near-wake solve. Near the reverse-flow boundary the
+ +	section lift from the circulation, cl = (b/c) G/u, is otherwise
+ +	unbounded.
+ +/
+enum double near_wake_min_onset_speed = 1.0e-3;
+
+/++
+ +	Bound on the near-wake lift offset delta of a station moving at the
+ +	blade's fastest speed. The offset enters the circulation system as the
+ +	normal velocity u delta/(2 pi), and that is what is bounded: a slower
+ +	station's bound grows as u_max/u. A station moving much slower than its
+ +	neighbours sees their trailers turn its effective angle by an amount
+ +	that grows as 1/u, and its offset with it.
+ +/
+enum double near_wake_max_cl_offset = 8.0*std.math.PI;
+
+/++
+ +	Speed, as a fraction of the blade's fastest section speed, below which a
+ +	section that is not separated may still be decoupled from a near-wake
+ +	solve that fails: next to the reverse-flow boundary a section's angle
+ +	turns quickly along the span and its load is small.
+ +/
+enum double near_wake_slow_fraction = 0.1;
+
+NearWakeSolveStatus solve_near_wake_circulation(BG, BS, RG, RIS)(auto ref BG blade, auto ref BS blade_state, auto ref RG rotor, auto ref RIS rotor_input, double near_wake_angle, scope ChunkFlowConditions delegate(size_t) conditions_of) {
+	static import std.math;
+	import std.math : PI, abs, sqrt, fmax, fmin, isFinite;
+	import opencopter.weissingerl : lu_factor, lu_solve;
+
+	auto wl = blade_state.circulation_model;
+	wl.ensure(blade, BoundCirculationModel.near_wake, near_wake_angle);
+
+	immutable double omega = rotor_input.angular_velocity;
+	immutable double two_pi = 2.0*PI;
+	immutable double gamma_scale = std.math.sgn(omega)*0.5*blade.blade_length*rotor.radius*abs(omega);
+	immutable size_t num_chunks = blade.chunks.length;
+	immutable size_t n = num_chunks*chunk_size;
+	auto rhs = wl.scratch_rhs;
+	auto g = wl.scratch_g;
+
+	// The seed is restored if the solve fails, so a failed step cannot
+	// start the next one from a diverged offset.
+	auto seed = new double[n];
+	foreach(chunk_idx; 0..num_chunks) seed[chunk_idx*chunk_size..(chunk_idx + 1)*chunk_size] = blade_state.chunks[chunk_idx].cl_offset[];
+
+	// Per-station quantities. k = (b/c)/R turns g/u into a lift coefficient.
+	// The circulation is linear in the angle the section is linearized
+	// about, lin_aoa, measured from its zero-lift angle lin_alpha_0. In
+	// reverse flow (|aoa| > 90 deg) the air meets the trailing edge first:
+	// the section is linearized about the reversed flow, with the angle
+	// from the reversed chord, aoa - 180 deg, and the reversed section's
+	// zero-lift angle, -alpha_0 for a thin section. Mirroring the blade
+	// chordwise maps that problem onto the forward one with the circulation
+	// unchanged, so the same influence matrix and Kutta-Joukowski relation
+	// hold; the trailers' coupling between forward and reversed stations
+	// is the forward geometry's.
+	auto u = new double[n], k_lift = new double[n], aoa = new double[n], alpha_0 = new double[n];
+	auto lin_aoa = new double[n], lin_alpha_0 = new double[n];
+	auto reversed = new bool[n];
+	auto active = new bool[n];
+	auto delta = new double[n];
+	foreach(chunk_idx; 0..num_chunks) {
+		immutable Chunk a0 = blade.airfoil.zero_lift_aoa(chunk_idx);
+		foreach(k; 0..chunk_size) {
+			immutable size_t i = chunk_idx*chunk_size + k;
+			immutable double u_p = blade_state.chunks[chunk_idx].u_p[k];
+			immutable double u_t = blade_state.chunks[chunk_idx].u_t[k];
+			u[i] = sqrt(u_t*u_t + u_p*u_p);
+			aoa[i] = blade_state.chunks[chunk_idx].aoa[k];
+			alpha_0[i] = a0[k];
+			reversed[i] = abs(aoa[i]) > 0.5*PI;
+			lin_aoa[i] = reversed[i] ? aoa[i] - std.math.copysign(PI, aoa[i]) : aoa[i];
+			lin_alpha_0[i] = reversed[i] ? -alpha_0[i] : alpha_0[i];
+			k_lift[i] = blade.blade_length/(blade.chunks[chunk_idx].chord[k]*rotor.radius);
+			// Stations with almost no onset flow carry no circulation; see
+			// near_wake_min_onset_speed. They are left out of the coupled
+			// system, not just given a zero right-hand side, so their
+			// circulation is zero and the other stations' equations hold.
+			active[i] = u[i] >= near_wake_min_onset_speed;
+			// An offset found on the other side of the reversal belongs to
+			// the other linearization, so it does not seed this one.
+			delta[i] = active[i] && isFinite(seed[i]) && (wl.seed_reversed[i] == reversed[i]) ? seed[i] : 0.0;
+		}
+	}
+
+	auto aoa_eff = new double[n], aoa_eff_lin = new double[n], cl_kj = new double[n], cl_table = new double[n], slope = new double[n], residual = new double[n];
+
+	// Stations decoupled from the lifting-line equations: their offset is
+	// held, not solved for. See the decoupling stage below.
+	auto fixed = new bool[n];
+
+	NearWakeSolveStatus finish(NearWakeSolveStatus status, size_t iterations, double worst_residual, size_t worst) {
+		wl.decoupled[] = fixed[];
+		wl.last_status = status;
+		wl.last_iterations = iterations;
+		wl.last_residual = worst_residual;
+		wl.last_worst_station = worst;
+		if(status == NearWakeSolveStatus.converged) {
+			// Publish one consistent state: the circulation, effective angle
+			// and offset of the same evaluation.
+			foreach(i; 0..n) wl.solved_gamma[i] = gamma_scale*g[i];
+			foreach(chunk_idx; 0..num_chunks) {
+				foreach(k; 0..chunk_size) {
+					immutable size_t i = chunk_idx*chunk_size + k;
+					blade_state.chunks[chunk_idx].aoa_eff[k] = aoa_eff[i];
+					blade_state.chunks[chunk_idx].cl_offset[k] = delta[i];
+					wl.seed_reversed[i] = reversed[i];
+				}
+			}
+		} else {
+			foreach(chunk_idx; 0..num_chunks) blade_state.chunks[chunk_idx].cl_offset[] = seed[chunk_idx*chunk_size..(chunk_idx + 1)*chunk_size];
+		}
+		return status;
+	}
+
+	foreach(i; 0..n) {
+		if(!isFinite(u[i]) || !isFinite(aoa[i])) {
+			g[] = 0;
+			return finish(NearWakeSolveStatus.nonfinite, 0, double.nan, i);
+		}
+	}
+
+	enum double slope_probe = 1.0e-5;
+
+	size_t nonfinite_station = size_t.max;
+
+	double u_max = 0;
+	foreach(i; 0..n) if(active[i]) u_max = fmax(u_max, u[i]);
+	auto offset_bound = new double[n];
+	foreach(i; 0..n) offset_bound[i] = active[i] ? near_wake_max_cl_offset*fmax(1.0, u_max/u[i]) : 0.0;
+
+	// Residual cl_table(alpha_eff) - cl_KJ at offsets d, with the circulation
+	// in g. Returns the sum of squares over the stations solved for (not the
+	// decoupled ones), or NaN with nonfinite_station set.
+	double evaluate(const double[] d, bool with_slope) {
+		foreach(i; 0..n) rhs[i] = active[i] ? u[i]*(lin_aoa[i] - lin_alpha_0[i] + d[i]/two_pi) : 0.0;
+		wl.solve_active(rhs, active, g);
+		double sum_sq = 0;
+		foreach(chunk_idx; 0..num_chunks) {
+			Chunk a_eff;
+			foreach(k; 0..chunk_size) {
+				immutable size_t i = chunk_idx*chunk_size + k;
+				if(!isFinite(g[i])) { nonfinite_station = i; return double.nan; }
+				if(active[i]) {
+					cl_kj[i] = k_lift[i]*g[i]/u[i];
+					aoa_eff_lin[i] = lin_alpha_0[i] + (cl_kj[i] - d[i])/two_pi;
+					aoa_eff[i] = reversed[i] ? wrap_angle(aoa_eff_lin[i] + PI) : aoa_eff_lin[i];
+				} else {
+					// No circulation and negligible lift: the section keeps
+					// its kinematic angle.
+					cl_kj[i] = 0.0;
+					aoa_eff_lin[i] = lin_aoa[i];
+					aoa_eff[i] = aoa[i];
+				}
+				a_eff[k] = aoa_eff[i];
+			}
+			immutable ChunkFlowConditions conditions = conditions_of(chunk_idx);
+			auto coefficients = blade.airfoil.compute_coefficients(chunk_idx, a_eff, conditions);
+			typeof(coefficients) probe;
+			if(with_slope) {
+				Chunk a_probe = a_eff[] + slope_probe;
+				probe = blade.airfoil.compute_coefficients(chunk_idx, a_probe, conditions);
+			}
+			foreach(k; 0..chunk_size) {
+				immutable size_t i = chunk_idx*chunk_size + k;
+				cl_table[i] = coefficients.C_l[k];
+				if(!active[i]) { residual[i] = 0; slope[i] = 0; continue; }
+				// Checked explicitly: fmax would pass over a NaN.
+				if(!isFinite(cl_table[i]) || !isFinite(cl_kj[i])) { nonfinite_station = i; return double.nan; }
+				residual[i] = cl_table[i] - cl_kj[i];
+				if(!fixed[i]) sum_sq += residual[i]*residual[i];
+				if(with_slope) {
+					slope[i] = (probe.C_l[k] - coefficients.C_l[k])/slope_probe;
+					if(!isFinite(slope[i])) slope[i] = 0;
+				}
+			}
+		}
+		return sum_sq;
+	}
+
+	// Newton iteration on the offsets. cl_KJ is linear in them,
+	// cl_KJ = c0 + M delta with M_ij = k_i D_ij u_j/(2 pi u_i), D the inverse
+	// of the circulation system; alpha_eff = alpha_0 + (cl_KJ - delta)/(2 pi);
+	// so the Jacobian of the residual is S (M - I)/(2 pi) - M, S the table
+	// slopes. Past stall the slopes are negative and the stations strongly
+	// coupled, where a station-by-station update fails to converge.
+	const D = wl.active_inverse(active);
+	auto trial = new double[n];
+	auto fallback = new double[n];
+
+	// Each section's offset as if it saw no induced flow: cl_table at its
+	// kinematic angle less the linear lift there. It puts every station on
+	// the branch of the polar its kinematic angle is on.
+	// A section is separated where the table slope is not positive, or where
+	// its lift is far from linear: an offset from the linear lift of more
+	// than half the larger of the two. (Past stall a polar's slope can turn
+	// positive again, toward 45 deg.) Compressibility alone raises the
+	// attached slope well below that.
+	static bool separated(double cl_table, double linear_lift, double slope) {
+		return !(slope > 0.0) || abs(cl_table - linear_lift) > 0.5*fmax(abs(cl_table), abs(linear_lift));
+	}
+	// Only a solve that fails from the last step's offsets needs them.
+	double[] polar_offset;
+	bool[] kinematic_separated;
+	void compute_polar_offsets() {
+		polar_offset = new double[n];
+		kinematic_separated = new bool[n];
+		foreach(chunk_idx; 0..num_chunks) {
+			Chunk a_kin;
+			foreach(k; 0..chunk_size) a_kin[k] = aoa[chunk_idx*chunk_size + k];
+			Chunk a_probe = a_kin[] + slope_probe;
+			immutable ChunkFlowConditions kin_conditions = conditions_of(chunk_idx);
+			auto coefficients = blade.airfoil.compute_coefficients(chunk_idx, a_kin, kin_conditions);
+			auto probe = blade.airfoil.compute_coefficients(chunk_idx, a_probe, kin_conditions);
+			foreach(k; 0..chunk_size) {
+				immutable size_t i = chunk_idx*chunk_size + k;
+				immutable double linear = two_pi*(lin_aoa[i] - lin_alpha_0[i]);
+				immutable double d0 = coefficients.C_l[k] - linear;
+				polar_offset[i] = active[i] && isFinite(d0) ? fmax(-offset_bound[i], fmin(offset_bound[i], d0)) : 0.0;
+				kinematic_separated[i] = separated(coefficients.C_l[k], linear, (probe.C_l[k] - coefficients.C_l[k])/slope_probe);
+			}
+		}
+	}
+
+	// Past stall, with negative slopes, the solve can have more than one
+	// solution and the iteration can stall in a local minimum of the
+	// residual: a station settling on a different branch of the polar from
+	// its neighbours. The solve is tried in stages:
+	//
+	// 1. from the last step's offsets;
+	// 2. from the sections' own polar offsets;
+	// 3. with separated stations decoupled. A station separated at its
+	//    kinematic angle or where the last stage stopped (see separated)
+	//    whose own equation still fails keeps its polar offset and drops out
+	//    of the unknowns. It still sheds its circulation into the trailers
+	//    and is still induced on by the others; only its own equation, which
+	//    past stall is what admits several solutions, is no longer solved. A
+	//    lifting line is no model of separated flow, and a decoupled
+	//    station's load is its polar's at the angle the rest of the blade
+	//    gives it. Each round decouples the worst of them, those within a
+	//    factor of four of the largest separated residual, and goes on from
+	//    the last offsets; the last round decouples every separated station,
+	//    failing or not, since decoupling some can leave a neighbour with no
+	//    solution where the table's slope changes abruptly. When no
+	//    separated station is left failing, a round decouples the worst
+	//    failing slow stations instead (see near_wake_slow_fraction): next
+	//    to the reverse-flow boundary, once their separated neighbours are
+	//    out. When only attached stations fail, the round instead restarts
+	//    them once from their polar offsets, with the decoupled set kept.
+	//    A station can separate during the last round itself; further rounds
+	//    like the last go on while they find a station to decouple. A solve
+	//    that still fails is reported.
+	enum size_t num_coupled_starts = 2;
+	enum size_t num_decoupling_rounds = 8;
+	size_t total_iterations = 0;
+	double last_worst_residual = double.nan;
+	bool restarted_free = false;
+	size_t last_worst = 0;
+	enum size_t num_stages = num_coupled_starts + num_decoupling_rounds;
+	// Each round past num_stages decouples at least one station, so there are
+	// at most n of them.
+	for(size_t stage = 0; stage < num_stages + n; stage++) {
+		if(stage == 1) {
+			compute_polar_offsets();
+			delta[] = polar_offset[];
+		}
+		if(stage >= num_coupled_starts) {
+			// The candidates, from the last stage's final offsets: the
+			// separated stations that still fail (on the last round and
+			// after, every separated station, failing or not: decoupling some
+			// can leave a neighbour without a solution where the table's
+			// slope changes abruptly); if there are none, the failing slow
+			// ones.
+			immutable bool last_round = stage + 1 >= num_stages;
+			bool separated_candidate(size_t i) {
+				if(!active[i] || fixed[i]) return false;
+				if(!last_round && abs(residual[i]) <= blade.near_wake.tolerance) return false;
+				return kinematic_separated[i] || separated(cl_table[i], two_pi*(aoa_eff_lin[i] - lin_alpha_0[i]), slope[i]);
+			}
+			bool slow_candidate(size_t i) {
+				return active[i] && !fixed[i] && u[i] < near_wake_slow_fraction*u_max
+					&& abs(residual[i]) > blade.near_wake.tolerance;
+			}
+			bool take_separated = false;
+			foreach(i; 0..n) if(separated_candidate(i)) take_separated = true;
+			bool candidate(size_t i) { return take_separated ? separated_candidate(i) : slow_candidate(i); }
+
+			bool found = false;
+			double worst_candidate = 0;
+			foreach(i; 0..n) {
+				if(!candidate(i)) continue;
+				found = true;
+				worst_candidate = fmax(worst_candidate, abs(residual[i]));
+			}
+			bool changed = false;
+			if(found) {
+				// The worst first, within a factor of four of the largest
+				// residual; on the last round and after, all of them.
+				foreach(i; 0..n) {
+					if(!candidate(i) || !(last_round || abs(residual[i]) >= 0.25*worst_candidate)) continue;
+					fixed[i] = true;
+					delta[i] = polar_offset[i];
+					changed = true;
+				}
+			} else if(!restarted_free && fixed.canFind(true)) {
+				// Only attached stations fail, typically stuck on a breakpoint
+				// of a tabulated polar: restart them once from their polar
+				// offsets. With none decoupled that would repeat the second
+				// stage.
+				restarted_free = true;
+				changed = true;
+				foreach(i; 0..n) if(active[i] && !fixed[i]) delta[i] = polar_offset[i];
+			}
+			if(!changed) break;
+		}
+
+		size_t[] index;
+		foreach(i; 0..n) if(active[i] && !fixed[i]) index ~= i;
+		immutable size_t m = index.length;
+		auto J = new double[][](m, m);
+		auto pivot = new size_t[m];
+		auto step = new double[m];
+
+		// The loop leaves residual, slope and the table lift describing the
+		// final offsets, for the next round's selection: the last iteration
+		// stops right after evaluating them.
+		foreach(iteration; 0..blade.near_wake.max_iterations) {
+			total_iterations++;
+			// The decoupled stations' residuals are not driven to zero.
+			immutable double sum_sq = evaluate(delta, true);
+			if(!isFinite(sum_sq)) return finish(NearWakeSolveStatus.nonfinite, total_iterations, double.nan, nonfinite_station);
+
+			double worst_residual = 0;
+			size_t worst = m > 0 ? index[0] : 0;
+			foreach(i; index) {
+				if(abs(residual[i]) > worst_residual) {
+					worst_residual = abs(residual[i]);
+					worst = i;
+				}
+			}
+			last_worst_residual = worst_residual;
+			last_worst = worst;
+			if(worst_residual <= blade.near_wake.tolerance) {
+				return finish(NearWakeSolveStatus.converged, total_iterations, worst_residual, worst);
+			}
+			if(iteration + 1 == blade.near_wake.max_iterations) break;
+
+			// The plain update delta <- cl_table - 2 pi (alpha_eff - alpha_0),
+			// kept for when the Newton step cannot be used.
+			foreach(i; 0..n) fallback[i] = active[i] ? cl_table[i] - two_pi*(aoa_eff_lin[i] - lin_alpha_0[i]) - delta[i] : 0.0;
+
+			foreach(r, i; index) {
+				foreach(c, j; index) {
+					immutable double M_ij = k_lift[i]*D[i][j]*u[j]/(two_pi*u[i]);
+					J[r][c] = slope[i]*(M_ij - (i == j ? 1.0 : 0.0))/two_pi - M_ij;
+				}
+				step[r] = -residual[i];
+			}
+			lu_factor(J, pivot);
+			lu_solve(J, pivot, step);
+			immutable bool newton_ok = step.all!(v => isFinite(v));
+
+			// Backtracking on the sum of squared residuals; the plain update if
+			// no Newton step reduces it.
+			bool accepted = false;
+			if(newton_ok) {
+				double t = 1.0;
+				foreach(attempt; 0..8) {
+					trial[] = delta[];
+					foreach(r, i; index) trial[i] = fmax(-offset_bound[i], fmin(offset_bound[i], delta[i] + t*step[r]));
+					immutable double trial_sq = evaluate(trial, false);
+					if(isFinite(trial_sq) && trial_sq < (1.0 - 1.0e-4*t)*sum_sq) {
+						delta[] = trial[];
+						accepted = true;
+						break;
+					}
+					t *= 0.5;
+				}
+			}
+			if(!accepted) {
+				foreach(i; index) delta[i] = fmax(-offset_bound[i], fmin(offset_bound[i], delta[i] + 0.5*fallback[i]));
+			}
+		}
+	}
+	return finish(NearWakeSolveStatus.iteration_limit, total_iterations, last_worst_residual, last_worst);
+}
+
+/++
+ +	A near_wake circulation solve that did not converge. The step that
+ +	raised it has not updated the wake or the inflow, and the blade's
+ +	lift-offset seed is left as it was before the step; the blade and rotor
+ +	loads of that step are incomplete and must not be used.
+ +/
+class NearWakeSolveError : Exception {
+	NearWakeSolveStatus status;
+	size_t rotor_idx, blade_idx, step, station, iterations;
+	double residual;
+
+	this(NearWakeSolveStatus status, size_t rotor_idx, size_t blade_idx, size_t step, size_t station, double residual, size_t iterations, string file = __FILE__, size_t line = __LINE__) {
+		import std.format : format;
+		this.status = status;
+		this.rotor_idx = rotor_idx;
+		this.blade_idx = blade_idx;
+		this.step = step;
+		this.station = station;
+		this.residual = residual;
+		this.iterations = iterations;
+		super(format("near-wake circulation solve failed (%s): rotor %s, blade %s, step %s, worst station %s, residual %g after %s iterations",
+			status, rotor_idx, blade_idx, step, station, residual, iterations), file, line);
+	}
+}
+
 //extern (C++) void compute_blade_properties(BG, BS, RG, RIS, RS, AS, I, W)(auto ref BG blade, auto ref BS blade_state, auto ref RG rotor, auto ref RIS rotor_input, auto ref RS rotor_state, auto ref AS ac_state, I inflow, auto ref W wake, double time, double dt, size_t rotor_idx, size_t blade_idx, immutable Atmosphere atmo, bool trackBWIevents, bool converged)
 void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, auto ref BS blade_state, auto ref RG rotor, auto ref RIS rotor_input, auto ref RS rotor_state, auto ref AS ac_state, auto ref W wake, double dt, size_t rotor_idx, size_t blade_idx, immutable Atmosphere atmo, size_t iteration, bool trackBWIevents, bool converged)
 	if(is_blade_geometry!BG && is_blade_state!BS && is_rotor_geometry!RG && is_rotor_input_state!RIS && is_rotor_state!RS && is_aircraft_state!AS && is_wake!W)
@@ -90,6 +599,21 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 	debug writeln("dynamic_viscosity: ", atmo.dynamic_viscosity);
 
 	debug writeln("rotor state frame name: ", rotor_state.inflow_model.frame.name);
+
+	// With the near_wake model the blade's own trailers act on it only beyond
+	// the near wake, which its Weissinger-L circulation represents.
+	// The near-wake model needs the vortex wake: with DynamicInflowWake the
+	// inflow model already covers the near wake, and its Weissinger-L
+	// trailers would count it twice.
+	enum bool vortex_wake = !isInstanceOf!(DynamicInflowWake, W);
+	immutable bool near_wake_model = vortex_wake && blade.near_wake.model == BoundCirculationModel.near_wake;
+	immutable size_t own_trailer_skip = near_wake_model
+		? near_wake_skip_chunks(blade.near_wake.angle, rotor_input.angular_velocity, dt) : 0;
+
+	// Inflow is measured in the aerodynamic frame, the blade frame without
+	// feathering, because theta is measured from the hub plane. See
+	// aerodynamic_frame.
+	immutable AerodynamicFrame aero_frame = aerodynamic_frame(blade.frame.global_matrix, blade.frame.inverse_global_matrix, rotor.frame.global_matrix);
 	
 	//writeln("blade_idx = ", blade_idx);
 	foreach(chunk_idx; 0..blade.chunks.length) {
@@ -99,7 +623,7 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 		immutable Chunk cos_azimuth = cos(effective_azimuth);
 		immutable Chunk sin_azimuth = sin(effective_azimuth);
 		//writeln("\t Chunk idx = ", chunk_idx);
-		auto wake_velocities = wake.compute_wake_induced_velocities(blade_state.chunks[chunk_idx].x, blade_state.chunks[chunk_idx].y, blade_state.chunks[chunk_idx].z, ac_state, rotor_idx, blade_idx, chunk_idx, false, false, true, trackBWIevents);
+		auto wake_velocities = wake.compute_wake_induced_velocities(blade_state.chunks[chunk_idx].x, blade_state.chunks[chunk_idx].y, blade_state.chunks[chunk_idx].z, ac_state, rotor_idx, blade_idx, chunk_idx, false, false, true, trackBWIevents, own_trailer_skip);
 		//writeln("wake_velocities calculated");
 		auto shed_wake_velocities = wake.compute_wake_induced_velocities(blade_state.chunks[chunk_idx].x, blade_state.chunks[chunk_idx].y, blade_state.chunks[chunk_idx].z, ac_state, rotor_idx, blade_idx, 0, false, true, false, false);
 		//writeln("shed wake velocities calculated");
@@ -156,8 +680,8 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 		writeln("\tv_y = ", shed_wake_velocities.v_x[]);
 		writeln("\tv_z = ", shed_wake_velocities.v_x[]);*/
 
-		immutable total_vel_vec = blade.frame.inverse_global_matrix * (wake_global_vel + ac_state.freestream);  // back corrected!!
-		immutable shed_vel_vec = blade.frame.inverse_global_matrix * shed_wake_global_vel; // back corrected!!
+		immutable total_vel_vec = aero_frame.to_local * (wake_global_vel + ac_state.freestream);  // back corrected!!
+		immutable shed_vel_vec = aero_frame.to_local * shed_wake_global_vel; // back corrected!!
 
 		blade_state.chunks[chunk_idx].blade_local_vel = total_vel_vec;
 
@@ -171,14 +695,15 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 
 		immutable Chunk wake_z = -projected_vel[2][];
 
-		immutable Chunk u_p = (wake_z[] - shed_projected_vel[2][])/(rotor.radius*abs(rotor_input.angular_velocity));//*cos_sweep[];
+		// Perpendicular velocity of the air through the section, positive
+		// down through the disk, without the blade's own flapping motion.
+		immutable Chunk u_p_air = (wake_z[] - shed_projected_vel[2][])/(rotor.radius*abs(rotor_input.angular_velocity));//*cos_sweep[];
 
 		blade_state.chunks[chunk_idx].shed_u_p[] = shed_projected_vel[2][]/(rotor.radius*abs(rotor_input.angular_velocity));
-		blade_state.chunks[chunk_idx].u_p[] = u_p[];
 
 		immutable Chunk mu_sin_azimuth = -rotor_state.advance_ratio*sin_azimuth[];
 
-		immutable wing_inflow_on_blade = blade.frame.inverse_global_matrix * wing_global_infow;
+		immutable wing_inflow_on_blade = aero_frame.to_local * wing_global_infow;
 		immutable Chunk ut_blade_due_to_wake = (total_vel_vec[1][] + shed_vel_vec[1][])/(rotor.radius*abs(rotor_input.angular_velocity));
 		immutable Chunk ut_blade_due_to_wing = wing_inflow_on_blade[1][]/(rotor.radius*abs(rotor_input.angular_velocity));
 
@@ -186,18 +711,22 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 		//immutable Chunk u_t = (-blade.chunks[chunk_idx].r[]*std.math.sgn(rotor_input.angular_velocity) - ut_blade_due_to_wake[])*cos_sweep[];
 		//immutable Chunk u_t = (blade.chunks[chunk_idx].r[] - total_vel_vec[1][]) * cos_sweep[];
 		
-		immutable Chunk inflow_angle = atan2(u_p, u_t);
-
-		blade_state.chunks[chunk_idx].u_t[] = u_t[];
-		immutable Chunk plunging_correction = ((rotor_input.blade_flapping_rate[blade_idx]/abs(rotor_input.angular_velocity))*blade.chunks[chunk_idx].r[])/u_t[];
+		// The section's flapping velocity, r beta_dot, moves the blade up
+		// through the air, which adds to the downward relative flow.
+		immutable Chunk u_p_flap = (rotor_input.blade_flapping_rate[blade_idx]/abs(rotor_input.angular_velocity))*blade.chunks[chunk_idx].r[];
 
 		immutable Chunk theta = (rotor_input.blade_pitches[blade_idx] + blade.chunks[chunk_idx].twist[])[]*cos_sweep[];
+		immutable SectionKinematics kinematics = section_kinematics(u_p_air, u_t, theta, u_p_flap);
+		immutable Chunk u_p = kinematics.u_p;
+
+		blade_state.chunks[chunk_idx].u_p[] = u_p[];
+		blade_state.chunks[chunk_idx].u_t[] = u_t[];
 		blade_state.chunks[chunk_idx].theta[] = theta[];
-		blade_state.chunks[chunk_idx].inflow_angle[] = inflow_angle[];
-		blade_state.chunks[chunk_idx].aoa[] = theta[] - inflow_angle[] - plunging_correction[];
+		blade_state.chunks[chunk_idx].inflow_angle[] = kinematics.inflow_angle[];
+		blade_state.chunks[chunk_idx].aoa[] = kinematics.aoa[];
 
 		debug writeln("aoa: ", blade_state.chunks[chunk_idx].aoa);
-		debug writeln("inflow_angle: ", inflow_angle);
+		debug writeln("inflow_angle: ", kinematics.inflow_angle);
 		
 		immutable Chunk u_squared = (u_t[]*u_t[] + u_p[]*u_p[]);
 		immutable Chunk u_inf = sqrt(u_squared);
@@ -212,6 +741,40 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 		? atmo.kinematic_viscosity
 		: ((atmo.density > 0.0 && atmo.dynamic_viscosity > 0.0) ? atmo.dynamic_viscosity/atmo.density : 0.0);
 
+	// Section conditions for the airfoil model. chord and r are normalized
+	// by the rotor radius.
+	ChunkFlowConditions section_conditions_of(size_t chunk_idx) {
+		immutable Chunk u_p = blade_state.chunks[chunk_idx].u_p[];
+		immutable Chunk u_t = blade_state.chunks[chunk_idx].u_t[];
+		Chunk u_squared = u_t[]*u_t[] + u_p[]*u_p[];
+		immutable Chunk u_inf = sqrt(u_squared);
+		immutable Chunk dimensional_u_inf = u_inf[] * rotor.radius * abs(rotor_input.angular_velocity);
+
+		ChunkFlowConditions conditions;
+		conditions.mach[] = dimensional_u_inf[]/atmo.speed_of_sound;
+		if(kinematic_viscosity > 0.0) {
+			conditions.reynolds[] = dimensional_u_inf[]*blade.chunks[chunk_idx].chord[]*(rotor.radius/kinematic_viscosity);
+		} else {
+			// No viscosity given: Reynolds-dependent models use their reference value.
+			conditions.reynolds[] = double.nan;
+		}
+		conditions.tip_relief_dmach = blade.airfoil.tip_relief_dmach(blade.chunks[chunk_idx].r, blade.chunks[chunk_idx].chord);
+		return conditions;
+	}
+
+	if(near_wake_model) {
+		// The Weissinger-L trailers end where the blade's own free-wake
+		// trailers start acting on it, a whole number of wake chunks behind it.
+		immutable status = solve_near_wake_circulation(blade, blade_state, rotor, rotor_input, own_trailer_skip*chunk_size*abs(rotor_input.angular_velocity)*dt, &section_conditions_of);
+		if(status != NearWakeSolveStatus.converged) {
+			auto wl = blade_state.circulation_model;
+			throw new NearWakeSolveError(status, rotor_idx, blade_idx, iteration, wl.last_worst_station, wl.last_residual, wl.last_iterations);
+		}
+	} else {
+		// The settings may have changed since the blade state was built.
+		blade_state.circulation_model.ensure(blade, BoundCirculationModel.legacy, double.infinity);
+	}
+
 	foreach(chunk_idx; 0..blade.chunks.length) {
 		immutable Chunk u_p = blade_state.chunks[chunk_idx].u_p[];
 		immutable Chunk u_t = blade_state.chunks[chunk_idx].u_t[];
@@ -219,46 +782,39 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 		immutable Chunk u_squared = (u_t[]*u_t[] + u_p[]*u_p[]);
 		immutable Chunk u_inf = sqrt(u_squared);
 		immutable Chunk dimensional_u_inf = u_inf[] * rotor.radius * abs(rotor_input.angular_velocity);
-		immutable Chunk M_inf = dimensional_u_inf[]/atmo.speed_of_sound;
 
-		// Section conditions for the airfoil model. chord and r are normalized
-		// by the rotor radius.
-		ChunkFlowConditions section_conditions;
-		section_conditions.mach[] = M_inf[];
-		if(kinematic_viscosity > 0.0) {
-			section_conditions.reynolds[] = dimensional_u_inf[]*blade.chunks[chunk_idx].chord[]*(rotor.radius/kinematic_viscosity);
+		ChunkFlowConditions section_conditions = section_conditions_of(chunk_idx);
+
+		Chunk gamma;
+		if(near_wake_model) {
+			// Circulation and effective angle from the near-wake solve above.
+			gamma[] = blade_state.circulation_model.solved_gamma[chunk_idx*chunk_size..(chunk_idx + 1)*chunk_size];
 		} else {
-			// No viscosity given: Reynolds-dependent models use their reference value.
-			section_conditions.reynolds[] = double.nan;
+			// Legacy model. The Mach-independent slope converts the bound
+			// circulation, which the Weissinger-L matrix finds for a 2 pi
+			// section, back to an effective angle; the table's own slope and
+			// zero-lift angle never reach the circulation.
+			immutable Chunk C_l_alpha = blade.airfoil.lift_curve_slope(chunk_idx);
+
+			gamma = blade_state.circulation_model.compute_bound_circulation_band(blade_state, chunk_idx, rotor_input.angular_velocity, C_l_alpha, blade.airfoil.zero_lift_aoa(chunk_idx));
+
+			debug writeln("gamma_hat: ", gamma);
+
+			// Denormalize gamma
+			gamma[] *= 0.5 * blade.blade_length * dimensional_u_inf[];
+
+			debug writeln("gamma: ", gamma);
+
+			immutable Chunk alpha_0 = blade.airfoil.zero_lift_aoa(chunk_idx);
+			foreach(k; 0..chunk_size) {
+				// gamma is proportional to the section speed, so the ratio is
+				// finite as the speed goes to zero; at exactly zero speed there
+				// is no circulation and the section keeps its geometric angle.
+				blade_state.chunks[chunk_idx].aoa_eff[k] = u_inf[k] > 0.0
+					? 2.0*std.math.sgn(rotor_input.angular_velocity)*gamma[k]/(u_inf[k]*C_l_alpha[k]*blade.chunks[chunk_idx].chord[k]*std.math.abs(rotor_input.angular_velocity)*rotor.radius*rotor.radius) + alpha_0[k]
+					: blade_state.chunks[chunk_idx].aoa[k];
+			}
 		}
-		section_conditions.tip_relief_dmach = blade.airfoil.tip_relief_dmach(blade.chunks[chunk_idx].r, blade.chunks[chunk_idx].chord);
-
-		// Deliberately the Mach-independent slope. The Weissinger-L circulation
-		// does not use it (its 2 pi is in the influence matrix), so it only
-		// converts the bound circulation back to an effective angle. Passing a
-		// Prandtl-Glauert-scaled slope here would shrink that angle by beta and
-		// cancel the 1/beta the airfoil model applies to cl, while inflating the
-		// inferred inflow angle and with it the induced torque. Compressibility
-		// therefore enters the sectional loads through the airfoil's cl and cd;
-		// the circulation, and so the wake, does not see it.
-		immutable Chunk C_l_alpha = blade.airfoil.lift_curve_slope(chunk_idx);
-
-		//writeln("blade sec u_squared = ", u_squared);
-		auto gamma = blade_state.circulation_model.compute_bound_circulation_band(blade_state, chunk_idx, rotor_input.angular_velocity, C_l_alpha, blade.airfoil.zero_lift_aoa(chunk_idx));
-
-		debug writeln("gamma_hat: ", gamma);
-
-		//writeln("balde gamma = ", gamma);
-		// Denormalize gamma
-		gamma[] *= 0.5 * blade.blade_length * dimensional_u_inf[];
-		// Nitya: Blade circulation dimensionalized here!!
-
-		debug writeln("gamma: ", gamma);
-
-		blade_state.chunks[chunk_idx].aoa_eff[] = 2.0*std.math.sgn(rotor_input.angular_velocity)*gamma[];
-
-		blade_state.chunks[chunk_idx].aoa_eff[] /= (u_inf[]*C_l_alpha[]*blade.chunks[chunk_idx].chord[]*std.math.abs(rotor_input.angular_velocity)*rotor.radius*rotor.radius);
-		blade_state.chunks[chunk_idx].aoa_eff[] += blade.airfoil.zero_lift_aoa(chunk_idx)[];
 
 		debug writeln("aoa_eff: ", blade_state.chunks[chunk_idx].aoa_eff);
 		debug writeln("aoa_0: ", blade.airfoil.zero_lift_aoa(chunk_idx)[]);
@@ -268,11 +824,9 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 		blade_state.chunks[chunk_idx].d_gamma[] = blade_state.chunks[chunk_idx].gamma[] - gamma[];
 		blade_state.chunks[chunk_idx].gamma[] = gamma[];
 
-		immutable Chunk dC_L = steady_sectional_model(u_p, u_t, af_coefficients.C_l, blade.chunks[chunk_idx].chord)[];
-		immutable Chunk dC_D = steady_sectional_model(u_p, u_t, af_coefficients.C_d, blade.chunks[chunk_idx].chord)[];
-
-		immutable Chunk plunging_correction = ((rotor_input.blade_flapping_rate[blade_idx]/abs(rotor_input.angular_velocity))*blade.chunks[chunk_idx].r[])/u_t[];
-		immutable Chunk inflow_angle = blade_state.chunks[chunk_idx].theta[] - blade_state.chunks[chunk_idx].aoa_eff[] - plunging_correction[];
+		immutable SectionForces forces = section_forces(u_p, u_t, af_coefficients.C_l, af_coefficients.C_d, blade.chunks[chunk_idx].chord, blade_state.chunks[chunk_idx].theta, blade_state.chunks[chunk_idx].aoa_eff);
+		immutable Chunk dC_L = forces.dC_L;
+		immutable Chunk dC_D = forces.dC_D;
 
 		blade_state.chunks[chunk_idx].dC_l[] = af_coefficients.C_l[];
 		blade_state.chunks[chunk_idx].dC_d[] = af_coefficients.C_d[];
@@ -281,8 +835,8 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 		blade_state.chunks[chunk_idx].dC_L[] = dC_L[];
 		blade_state.chunks[chunk_idx].dC_D[] = dC_D[];
 
-		immutable Chunk cos_inflow = cos(inflow_angle);
-		immutable Chunk sin_inflow = sin(inflow_angle);
+		immutable Chunk cos_inflow = forces.cos_inflow;
+		immutable Chunk sin_inflow = forces.sin_inflow;
 
 		immutable Chunk cos_collective = std.math.cos(rotor_input.blade_pitches[blade_idx]);
 		immutable Chunk sin_collective = std.math.sin(rotor_input.blade_pitches[blade_idx]);
@@ -290,8 +844,8 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 		immutable Chunk dC_N = blade_state.chunks[chunk_idx].dC_L[]*cos_collective[];
 		immutable Chunk dC_c = -blade_state.chunks[chunk_idx].dC_L[]*sin_collective[];
 
-		immutable Chunk dC_T = (blade_state.chunks[chunk_idx].dC_L[]*cos_inflow[] - blade_state.chunks[chunk_idx].dC_D[]*sin_inflow[]);
-		immutable Chunk dC_Db = blade_state.chunks[chunk_idx].dC_L[]*sin_inflow[] + blade_state.chunks[chunk_idx].dC_D[]*cos_inflow[];
+		immutable Chunk dC_T = forces.dC_T;
+		immutable Chunk dC_Db = forces.dC_Db;
 
 		blade_state.chunks[chunk_idx].dC_T_dot = (dC_T[] - blade_state.chunks[chunk_idx].dC_T[])/dt;
 		blade_state.chunks[chunk_idx].dC_T[] = dC_T[];
@@ -451,13 +1005,20 @@ void compute_rotor_properties(RG, RS, RIS, AS, WIS, WG, W)(auto ref RG rotor, au
 		// }
 
 		// if(iteration == 0) {
+			// The blade loads are components along the aerodynamic frame's
+			// axes (see aerodynamic_frame), so they are taken to the hub
+			// through it rather than through the blade frame: a rotation of
+			// the blade frame about its span, which theta already accounts
+			// for, would otherwise tilt the thrust moment into the torque.
+			immutable AerodynamicFrame aero_frame = aerodynamic_frame(rotor.blades[blade_idx].frame.global_matrix, rotor.blades[blade_idx].frame.inverse_global_matrix, rotor.frame.global_matrix);
+
 			auto blade_frame_forces = Vec4(0, 0, rotor_state.blade_states[blade_idx].C_T, 0);
 			auto blade_frame_moments = Vec4(0.0, rotor_state.blade_states[blade_idx].C_My, rotor_state.blade_states[blade_idx].C_Mz, 0.0);
 			
-			auto global_frame_forces = rotor.blades[blade_idx].frame.global_matrix*blade_frame_forces; //back corrected!!
+			auto global_frame_forces = aero_frame.to_global*blade_frame_forces; //back corrected!!
 			auto rotor_frame_forces = rotor.frame.parent.inverse_global_matrix*global_frame_forces; //back corrected!!
 
-			auto global_frame_moments = rotor.blades[blade_idx].frame.global_matrix*blade_frame_moments; //corrected!!
+			auto global_frame_moments = aero_frame.to_global*blade_frame_moments; //corrected!!
 			auto rotor_frame_moments = rotor.frame.parent.inverse_global_matrix*global_frame_moments; //corrected!!
 
 			C_T += rotor_frame_forces[2];
@@ -615,4 +1176,409 @@ void step(ArrayContainer AC = ArrayContainer.None)(ref AircraftStateT!AC ac_stat
 		
 	}
 	debug writeln("\n wing inflows updated");
+}
+
+version(unittest) {
+	import opencopter.airfoilmodels : AirfoilModel, BladeAirfoil;
+
+	/// Test airfoil: linear lift of slope `slope` up to `stall`, then falling,
+	/// periodic in alpha; optionally NaN.
+	private class TestAirfoil : AirfoilModel {
+		double slope = 0.9*2.0*PI;
+		double alpha_0 = -0.02;
+		double stall = 12.0*PI/180.0;
+		bool nan_out = false;
+		/// A full-circle polar for reverse flow: the stall below applied to
+		/// sin(2x)/2 instead of x, so the lift is smooth everywhere, passes
+		/// through zero at 90 and 180 deg, and repeats every 180 deg (the
+		/// same about the reversed chord).
+		bool full_circle = false;
+
+		/// Smooth stall: slope*x_s*sin(x/x_s), peaking at x = pi x_s/2, then
+		/// held at its value at x = 3 pi x_s/4 (about 0.7 cl_max).
+		double cl(double a) const {
+			immutable double x = full_circle ? 0.5*sin(2.0*(a - alpha_0)) : wrap_angle(a - alpha_0);
+			immutable double x_s = 2.0*stall/PI;
+			immutable double ax = fmin(abs(x), 0.75*PI*x_s);
+			return sgn(x)*slope*x_s*sin(ax/x_s);
+		}
+		double cd(double a) const { return 0.01 + 0.5*(1.0 - cos(a - alpha_0)); }
+
+		override double lift_curve_slope() { return slope; }
+		override double zero_lift_aoa() { return alpha_0; }
+		override Chunk get_Cl(Chunk a, Chunk mach) {
+			Chunk r;
+			foreach(i; 0..chunk_size) r[i] = nan_out ? double.nan : cl(a[i]);
+			return r;
+		}
+		override Chunk get_Cd(Chunk a, Chunk mach) {
+			Chunk r;
+			foreach(i; 0..chunk_size) r[i] = cd(a[i]);
+			return r;
+		}
+		override double get_Cl(double a, double mach) { return nan_out ? double.nan : cl(a); }
+		override double get_Cd(double a, double mach) { return cd(a); }
+	}
+
+	private struct TestRotor { double radius = 2.0; }
+	private struct TestRotorInput { double angular_velocity = 100.0; }
+
+	/// A straight blade of n elements with the test airfoil, its state, and
+	/// a solve over prescribed kinematics.
+	private struct NearWakeFixture {
+		enum double R = 2.0, r_c = 0.22, c = 0.06;
+		size_t n;
+		TestAirfoil airfoil;
+		BladeGeometry blade;
+		BladeState state;
+		TestRotor rotor;
+		TestRotorInput input;
+		double[] r;
+
+		this(size_t _n) {
+			n = _n;
+			airfoil = new TestAirfoil;
+			auto blade_af = new BladeAirfoil([cast(AirfoilModel)airfoil], [[0, n - 1]]);
+			blade = BladeGeometry(n, 0.0, c, blade_af, r_c);
+			blade.blade_length = R*(1.0 - r_c);
+			blade.near_wake.model = BoundCirculationModel.near_wake;
+			r = new double[n];
+			foreach(e; 0..n) {
+				r[e] = r_c + (1.0 - r_c)*(e + 0.5)/n;
+				blade.chunks[e/chunk_size].r[e%chunk_size] = r[e];
+				blade.chunks[e/chunk_size].chord[e%chunk_size] = c;
+				blade.chunks[e/chunk_size].xi[e%chunk_size] = 0;
+				blade.chunks[e/chunk_size].xi_p[e%chunk_size] = 0;
+				blade.chunks[e/chunk_size].twist[e%chunk_size] = 0;
+			}
+			state = BladeState(n/chunk_size, blade, R, 1.0);
+		}
+
+		/// Set the kinematics from per-element u_t, u_p (air), flap velocity and theta.
+		void set(scope double delegate(size_t) u_t, scope double delegate(size_t) u_p_air, scope double delegate(size_t) flap, scope double delegate(size_t) theta) {
+			foreach(ch; 0..n/chunk_size) {
+				Chunk ut, up, fl, th;
+				foreach(k; 0..chunk_size) {
+					immutable e = ch*chunk_size + k;
+					ut[k] = u_t(e); up[k] = u_p_air(e); fl[k] = flap(e); th[k] = theta(e);
+				}
+				immutable kin = section_kinematics(up, ut, th, fl);
+				state.chunks[ch].u_t[] = ut[];
+				state.chunks[ch].u_p[] = kin.u_p[];
+				state.chunks[ch].theta[] = th[];
+				state.chunks[ch].aoa[] = kin.aoa[];
+			}
+		}
+
+		NearWakeSolveStatus solve() {
+			ChunkFlowConditions conditions(size_t) {
+				ChunkFlowConditions cfc;
+				cfc.mach[] = 0.3;
+				return cfc;
+			}
+			return solve_near_wake_circulation(blade, state, rotor, input, 40.0*PI/180.0, &conditions);
+		}
+
+		double speed(size_t e) {
+			immutable ut = state.chunks[e/chunk_size].u_t[e%chunk_size];
+			immutable up = state.chunks[e/chunk_size].u_p[e%chunk_size];
+			return sqrt(ut*ut + up*up);
+		}
+
+		/// Kutta-Joukowski lift coefficient of the published circulation.
+		double cl_kj(size_t e) {
+			immutable double gamma_scale = 0.5*blade.blade_length*R*input.angular_velocity;
+			return blade.blade_length/(c*R)*(state.circulation_model.solved_gamma[e]/gamma_scale)/speed(e);
+		}
+
+		/// Largest |table lift - Kutta-Joukowski lift| over the active stations,
+		/// recomputed independently of the solver's own residual.
+		double lift_mismatch() {
+			double worst = 0;
+			foreach(e; 0..n) {
+				if(speed(e) < near_wake_min_onset_speed) continue;
+				// A decoupled station's own equation is not solved.
+				if(state.circulation_model.decoupled[e]) continue;
+				immutable double table = airfoil.cl(state.chunks[e/chunk_size].aoa_eff[e%chunk_size]);
+				worst = fmax(worst, abs(table - cl_kj(e)));
+			}
+			return worst;
+		}
+
+		/// Sum of Gamma u over the blade, proportional to its lift.
+		double total_lift() {
+			double l = 0;
+			foreach(e; 0..n) l += state.circulation_model.solved_gamma[e]*speed(e);
+			return l;
+		}
+	}
+}
+
+unittest {
+	// Section kinematics and forces through reverse flow: u_t from -0.3 to
+	// 0.3 with u_t = 0 exactly, a finite perpendicular velocity of either
+	// sign, and flap rates of either sign and zero.
+	immutable double theta = 0.15;
+	foreach(up_air; [0.05, -0.05]) {
+		foreach(flap; [0.02, 0.0, -0.02]) {
+			double last_T = double.nan, last_D = double.nan;
+			double scale = 0;
+			double largest_jump = 0;
+			foreach(step; 0..601) {
+				immutable double ut = -0.3 + 0.001*step;
+				Chunk u_t = ut, u_p_air = up_air, fl = flap, th = theta;
+				immutable kin = section_kinematics(u_p_air, u_t, th, fl);
+				foreach(k; 0..chunk_size) {
+					assert(isFinite(kin.inflow_angle[k]) && isFinite(kin.aoa[k]));
+					assert(abs(kin.aoa[k]) <= PI);
+					// The angle is theta - atan2(u_p, u_t) modulo a full turn.
+					assert(abs(wrap_angle(kin.aoa[k] - (theta - atan2(up_air + flap, ut)))) < 1.0e-14);
+					assert(kin.u_p[k] == up_air + flap);
+				}
+				Chunk cl, cd, chord = 0.06;
+				foreach(k; 0..chunk_size) {
+					cl[k] = 1.2*sin(2.0*kin.aoa[k]);
+					cd[k] = 0.02 + (1.0 - cos(2.0*kin.aoa[k]));
+				}
+				immutable f = section_forces(kin.u_p, u_t, cl, cd, chord, th, kin.aoa);
+				assert(isFinite(f.dC_T[0]) && isFinite(f.dC_Db[0]));
+				scale = fmax(scale, fmax(abs(f.dC_T[0]), abs(f.dC_Db[0])));
+				if(step > 0) largest_jump = fmax(largest_jump, fmax(abs(f.dC_T[0] - last_T), abs(f.dC_Db[0] - last_D)));
+				last_T = f.dC_T[0];
+				last_D = f.dC_Db[0];
+			}
+			// Loads are continuous through u_t = 0: no step larger than a few
+			// percent of the load range for a 0.001 change in u_t.
+			assert(largest_jump < 0.05*scale);
+		}
+	}
+
+	// Small-angle limit in forward flight: the classical
+	// theta - u_p/u_t - r beta_dot/(Omega u_t), to second order.
+	{
+		Chunk u_t = 0.7, u_p_air = 0.01, fl = 0.005, th = 0.1;
+		immutable kin = section_kinematics(u_p_air, u_t, th, fl);
+		assert(abs(kin.aoa[0] - (0.1 - 0.015/0.7)) < 2.0e-5);
+		// The flapping term has the sign of the old plunging correction.
+		Chunk no_flap = 0.0;
+		immutable kin0 = section_kinematics(u_p_air, u_t, th, no_flap);
+		assert(kin.aoa[0] < kin0.aoa[0]);
+	}
+
+	// Zero relative speed: zero inflow angle, the pitch as the angle, no load.
+	{
+		Chunk zero = 0.0, th = 0.1, chord = 0.06, cl = 1.0, cd = 0.1;
+		immutable kin = section_kinematics(zero, zero, th, zero);
+		assert(kin.inflow_angle[0] == 0.0 && kin.aoa[0] == 0.1);
+		immutable f = section_forces(kin.u_p, zero, cl, cd, chord, th, kin.aoa);
+		assert(f.dC_T[0] == 0.0 && f.dC_Db[0] == 0.0);
+	}
+}
+
+unittest {
+	import std.stdio : writefln;
+	// Converged near-wake solves from attached flow (6 deg) through stall,
+	// which this airfoil reaches at 12 deg, to deep stall: the table lift at
+	// the published effective angle equals the Kutta-Joukowski lift of the
+	// published circulation within the tolerance, checked independently.
+	foreach(theta; [6.0, 12.0, 14.0, 16.0, 18.0, 20.0, 25.0]) {
+		auto fx = NearWakeFixture(48);
+		fx.set(e => fx.r[e], e => 0.02, e => 0.0, e => theta*PI/180.0);
+		immutable status = fx.solve();
+		assert(status == NearWakeSolveStatus.converged);
+		assert(fx.lift_mismatch() <= fx.blade.near_wake.tolerance);
+		writefln("near-wake solve, theta %s deg: %s iterations, independent lift mismatch %.2e",
+			theta, fx.state.circulation_model.last_iterations, fx.lift_mismatch());
+	}
+}
+
+unittest {
+	// Iteration exhaustion with a mismatched seed: reported, and neither the
+	// seed nor the published circulation changes.
+	auto fx = NearWakeFixture(24);
+	fx.blade.near_wake.max_iterations = 1;
+	fx.set(e => fx.r[e], e => 0.02, e => 0.0, e => 0.1);
+	foreach(ref ch; fx.state.chunks) ch.cl_offset[] = 0.7;
+	fx.state.circulation_model.solved_gamma[] = 42.0;
+	assert(fx.solve() == NearWakeSolveStatus.iteration_limit);
+	foreach(ref ch; fx.state.chunks) foreach(v; ch.cl_offset) assert(v == 0.7);
+	foreach(v; fx.state.circulation_model.solved_gamma) assert(v == 42.0);
+	// One iteration from the seed, and one from the restart.
+	assert(fx.state.circulation_model.last_iterations == 2);
+	assert(fx.state.circulation_model.last_residual > fx.blade.near_wake.tolerance);
+
+	// A table that returns NaN: reported as non-finite, the seed untouched.
+	auto fn = NearWakeFixture(24);
+	fn.airfoil.nan_out = true;
+	fn.set(e => fn.r[e], e => 0.02, e => 0.0, e => 0.1);
+	foreach(ref ch; fn.state.chunks) ch.cl_offset[] = 0.3;
+	assert(fn.solve() == NearWakeSolveStatus.nonfinite);
+	foreach(ref ch; fn.state.chunks) foreach(v; ch.cl_offset) assert(v == 0.3);
+
+	// So is a non-finite kinematic input.
+	auto fi = NearWakeFixture(24);
+	fi.set(e => e == 5 ? double.nan : fi.r[e], e => 0.02, e => 0.0, e => 0.1);
+	assert(fi.solve() == NearWakeSolveStatus.nonfinite);
+	assert(fi.state.circulation_model.last_worst_station == 5);
+}
+
+unittest {
+	import std.stdio : writefln;
+	// Inactive stations carry no circulation, the active ones converge, and
+	// a whole inactive blade is quiet.
+	import std.range : iota;
+	foreach(inactive; [[20UL], [3UL, 4, 5, 6, 30], iota(0UL, 48).array]) {
+		auto fx = NearWakeFixture(48);
+		bool is_off(size_t e) { return inactive.canFind(e); }
+		fx.set(e => is_off(e) ? 0.0 : fx.r[e], e => is_off(e) ? 0.0 : 0.02, e => 0.0, e => 0.1);
+		assert(fx.solve() == NearWakeSolveStatus.converged);
+		foreach(e; 0..48) {
+			immutable double g = fx.state.circulation_model.solved_gamma[e];
+			assert(isFinite(g));
+			if(is_off(e)) assert(g == 0.0);
+		}
+		assert(fx.lift_mismatch() <= fx.blade.near_wake.tolerance);
+	}
+
+	// Either side of the speed threshold, where the speed rises from zero
+	// (u_t = max(r - r_0, 0), no inflow, the stations inboard of r_0 at
+	// rest): the load changes by little when station 20 switches off. (At a
+	// reverse-flow boundary with no inflow the circulation falls to zero
+	// from the same sign on both sides, and a station moving at the speed
+	// threshold between neighbours with fifteen times its circulation has
+	// no lifting-line solution: the inflow keeps real boundaries clear of
+	// the threshold.)
+	double[2] lift;
+	foreach(side; 0..2) {
+		auto fx = NearWakeFixture(48);
+		immutable double u20 = near_wake_min_onset_speed*(side == 0 ? 1.0 + 1.0e-6 : 1.0 - 1.0e-6);
+		immutable double r_0 = fx.r[20] - u20;
+		fx.set(e => fmax(fx.r[e] - r_0, 0.0), e => 0.0, e => 0.0, e => 0.1);
+		immutable status = fx.solve();
+		writefln("near-wake solve at the threshold, side %s: %s after %s iterations", side, status, fx.state.circulation_model.last_iterations);
+		assert(status == NearWakeSolveStatus.converged);
+		lift[side] = fx.total_lift();
+		assert((fx.state.circulation_model.solved_gamma[20] == 0.0) == (side == 1));
+	}
+	immutable double jump = abs(lift[0] - lift[1])/abs(lift[0]);
+	{
+		import std.stdio : stderr;
+		stderr.writefln("near-wake solve: blade lift %.6e / %.6e, relative jump as a station crosses the speed threshold %.2e", lift[0], lift[1], jump);
+	}
+	// Holding the station's circulation at zero cuts a notch into an
+	// otherwise smooth distribution, whose trailers offload its neighbours:
+	// about 0.3% of the blade lift here, with the boundary at mid-span. The
+	// test guards that level.
+	assert(jump < 5.0e-3);
+
+	// Reverse flow on the inboard blade, u_t = r - 0.45 with flapping of
+	// either sign: the solve converges, and circulation and loads are finite.
+	// (Reverse-flow linearization: see the tests below.)
+	foreach(flap; [0.01, 0.0, -0.01]) {
+		auto fx = NearWakeFixture(48);
+		fx.airfoil.full_circle = true;
+		fx.set(e => fx.r[e] - 0.45, e => 0.02, e => flap*fx.r[e], e => 0.12);
+		assert(fx.solve() == NearWakeSolveStatus.converged);
+		foreach(ch; 0..48/chunk_size) {
+			Chunk cl, cd;
+			foreach(k; 0..chunk_size) {
+				cl[k] = fx.airfoil.cl(fx.state.chunks[ch].aoa_eff[k]);
+				cd[k] = fx.airfoil.cd(fx.state.chunks[ch].aoa_eff[k]);
+			}
+			Chunk chord = NearWakeFixture.c;
+			immutable f = section_forces(fx.state.chunks[ch].u_p, fx.state.chunks[ch].u_t, cl, cd, chord, fx.state.chunks[ch].theta, fx.state.chunks[ch].aoa_eff);
+			foreach(k; 0..chunk_size) {
+				assert(isFinite(f.dC_T[k]) && isFinite(f.dC_Db[k]));
+				assert(isFinite(fx.state.circulation_model.solved_gamma[ch*chunk_size + k]));
+			}
+		}
+	}
+}
+
+unittest {
+	// Reverse-flow linearization. Reversing the whole relative wind, u_t and
+	// u_p, mirrors the problem chordwise: with a symmetric section whose polar
+	// is the same about the reversed chord, the circulation is unchanged and
+	// the effective angle turns by 180 deg, in attached flow and past stall.
+	foreach(theta; [0.12, 0.3]) {
+		auto fwd = NearWakeFixture(48), rev = NearWakeFixture(48);
+		foreach(fx; [&fwd, &rev]) { fx.airfoil.alpha_0 = 0; fx.airfoil.full_circle = true; }
+		fwd.set(e => 0.3 + 0.7*fwd.r[e], e => 0.03, e => 0.0, e => theta);
+		rev.set(e => -(0.3 + 0.7*rev.r[e]), e => -0.03, e => 0.0, e => theta);
+		assert(fwd.solve() == NearWakeSolveStatus.converged);
+		assert(rev.solve() == NearWakeSolveStatus.converged);
+		double g_max = 0;
+		foreach(e; 0..48) g_max = fmax(g_max, abs(fwd.state.circulation_model.solved_gamma[e]));
+		foreach(e; 0..48) {
+			immutable double g_f = fwd.state.circulation_model.solved_gamma[e];
+			immutable double g_r = rev.state.circulation_model.solved_gamma[e];
+			assert(abs(g_f - g_r) <= 1.0e-9*g_max);
+			immutable double a_f = fwd.state.chunks[e/chunk_size].aoa_eff[e%chunk_size];
+			immutable double a_r = rev.state.chunks[e/chunk_size].aoa_eff[e%chunk_size];
+			assert(abs(wrap_angle(a_r - a_f - PI)) <= 1.0e-9);
+			assert(rev.state.circulation_model.seed_reversed[e] && !fwd.state.circulation_model.seed_reversed[e]);
+		}
+		assert(rev.lift_mismatch() <= rev.blade.near_wake.tolerance);
+	}
+}
+
+unittest {
+	import std.stdio : stderr;
+	// An edgewise rotor's retreating blade at high advance ratio,
+	// u_t = r - mu, so the inboard sections are in reverse flow, with inflow
+	// of either sign and a symmetric and a cambered section: the solve
+	// converges and the table and Kutta-Joukowski lift agree at every
+	// station that is not decoupled. With inflow, the stations next to the
+	// reversal see the onset flow at near 90 deg, past stall. There the
+	// coupled problem can have more than one solution (neighbours on opposite
+	// branches of the polar); at the higher pitches and advance ratios the
+	// coupled solve stalls on one in about a quarter of conditions, and the
+	// stalled stations are decoupled, with slow ones next to the reversal
+	// if still needed. No others are.
+	size_t conditions = 0, with_decoupling = 0;
+	foreach(alpha_0; [0.0, -0.02]) {
+		foreach(mu; [0.455, 0.7, 1.0]) {
+			foreach(theta; [0.05, 0.14, 0.25, 0.35]) {
+				foreach(u_p; [0.03, 0.01, 0.0, -0.01, -0.03]) {
+					auto fx = NearWakeFixture(48);
+					fx.airfoil.full_circle = true;
+					fx.airfoil.alpha_0 = alpha_0;
+					fx.set(e => fx.r[e] - mu, e => u_p, e => 0.0, e => theta);
+					immutable status = fx.solve();
+					auto wl = fx.state.circulation_model;
+					stderr.writefln("near-wake solve, retreating blade mu %.3f theta %.2f u_p %.2f alpha_0 %.2f: %s after %s iterations, %s stations decoupled",
+						mu, theta, u_p, alpha_0, status, wl.last_iterations, wl.decoupled.count(true));
+					assert(status == NearWakeSolveStatus.converged);
+					assert(fx.lift_mismatch() <= fx.blade.near_wake.tolerance);
+					double u_max = 0;
+					foreach(j; 0..48) u_max = fmax(u_max, fx.speed(j));
+					foreach(e; 0..48) {
+						if(!wl.decoupled[e]) continue;
+						// Decoupled only past stall: the polar's slope is not
+						// positive at the station's kinematic angle, or was not
+						// where a coupled stage stopped. That angle is not kept,
+						// so the kinematic one is checked, and otherwise that
+						// the station is beyond this polar's linear range.
+						immutable double a_kin = fx.state.chunks[e/chunk_size].aoa[e%chunk_size];
+						immutable double x = 0.5*sin(2.0*(a_kin - alpha_0));
+						immutable double dcl = (fx.airfoil.cl(a_kin + 1.0e-5) - fx.airfoil.cl(a_kin))/1.0e-5;
+						assert(dcl <= 0.0 || abs(x) > 0.5*fx.airfoil.stall || fx.speed(e) < near_wake_slow_fraction*u_max);
+					}
+					conditions++;
+					if(wl.decoupled.canFind(true)) with_decoupling++;
+				}
+			}
+		}
+	}
+	stderr.writefln("near-wake solve, retreating blade: %s of %s conditions decoupled stalled stations", with_decoupling, conditions);
+
+	// A station that changes side between steps does not start from the
+	// other linearization's offset: the second solve converges from it.
+	auto fx = NearWakeFixture(48);
+	fx.airfoil.full_circle = true;
+	fx.set(e => fx.r[e] + 0.2, e => 0.03, e => 0.0, e => 0.2);
+	assert(fx.solve() == NearWakeSolveStatus.converged);
+	fx.set(e => -(fx.r[e] + 0.2), e => -0.03, e => 0.0, e => 0.2);
+	assert(fx.solve() == NearWakeSolveStatus.converged);
+	assert(fx.lift_mismatch() <= fx.blade.near_wake.tolerance);
 }

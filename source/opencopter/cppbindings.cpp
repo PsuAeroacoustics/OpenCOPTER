@@ -139,9 +139,10 @@ void simulation_step(const AircraftState& ac_state, const Aircraft& aircraft,
                      bool track_bwi_events, bool converged) {
     OC_Atmosphere oca{atmo.density, atmo.dynamic_viscosity,
                       atmo.kinematic_viscosity, atmo.speed_of_sound};
-    oc_simulation_step(ast(ac_state), ap(aircraft), ais(ac_input_state), wh(wake_history),
-                       &oca, iteration, dt,
-                       track_bwi_events ? 1 : 0, converged ? 1 : 0);
+    const int rc = oc_simulation_step(ast(ac_state), ap(aircraft), ais(ac_input_state), wh(wake_history),
+                                      &oca, iteration, dt,
+                                      track_bwi_events ? 1 : 0, converged ? 1 : 0);
+    if (rc != 0) throw std::runtime_error(oc_simulation_last_error());
 }
 
 void basic_aircraft_rotor_dynamics(AircraftInputState& input, double dt) {
@@ -393,6 +394,22 @@ void BladeGeometry::set_blade_length(double l) { OC_CHECK(ptr_, "BladeGeometry::
 
 void BladeGeometry::set_azimuth_offset(double o) { OC_CHECK(ptr_, "BladeGeometry::set_azimuth_offset called on null object"); oc_blade_geometry_set_azimuth_offset(bgp(*this), o); }
 double BladeGeometry::azimuth_offset() const { return ptr_ ? oc_blade_geometry_get_azimuth_offset(bgp(*this)) : 0.0; }
+void BladeGeometry::set_near_wake(const NearWakeSettings& s) {
+    OC_CHECK(ptr_, "BladeGeometry::set_near_wake called on null object");
+    OC_NearWakeSettings c{static_cast<int>(s.model), s.angle, s.num_trailers, s.inboard_core_radius, s.tolerance, s.max_iterations};
+    if (oc_blade_geometry_set_near_wake(bgp(*this), &c) != 0) throw std::invalid_argument("BladeGeometry::set_near_wake: invalid settings");
+}
+NearWakeSettings BladeGeometry::near_wake() const {
+    OC_NearWakeSettings c = ptr_ ? oc_blade_geometry_get_near_wake(bgp(*this)) : oc_near_wake_settings_default();
+    NearWakeSettings s;
+    s.model = static_cast<NearWakeSettings::Model>(c.model);
+    s.angle = c.angle;
+    s.num_trailers = c.num_trailers;
+    s.inboard_core_radius = c.inboard_core_radius;
+    s.tolerance = c.tolerance;
+    s.max_iterations = c.max_iterations;
+    return s;
+}
 
 // ========================================================================
 //  WingGeometry
