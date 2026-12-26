@@ -277,7 +277,10 @@ void oc_blade_geometry_set_azimuth_offset(OC_BladeGeometry* geom, double offset)
  * tolerance, max_iterations: convergence of the near-wake solve.
  * shed_core_radius: core radius of the shed vortices, in average chords;
  *   0 is the default, 0.25.
- * It comes last, so positional initializers that leave it out
+ * reversed_tip_vortex: nonzero trails a pair of opposite vortices where the tip
+ *   is loaded the other way from the circulation peak; 0 (default) is one
+ *   vortex with the peak's circulation.
+ * The last two come last, so positional initializers that leave them out
  * keep the defaults.
  */
 typedef struct OC_NearWakeSettings {
@@ -288,6 +291,7 @@ typedef struct OC_NearWakeSettings {
     double tolerance;
     size_t max_iterations;
     double shed_core_radius;
+    int reversed_tip_vortex;
 } OC_NearWakeSettings;
 
 /** Default near-wake settings. */

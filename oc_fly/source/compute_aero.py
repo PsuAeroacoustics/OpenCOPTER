@@ -189,12 +189,14 @@ def apply_near_wake(blade, settings):
 	in average chords, default 1.5), tolerance and max_iterations,
 	shed_core_radius (core of the
 	shed vortices in average chords; 0 or absent for the default, 0.25).
+	reversed_tip_vortex (true trails a second, opposite tip vortex where the tip is loaded the
+	other way from the circulation peak; default false).
 	"""
 	if settings is None:
 		return
 	if not isinstance(settings, dict):
 		raise ValueError(f"near_wake must be an object, not {settings!r}")
-	known = {'model', 'angle_deg', 'num_trailers', 'inboard_core_radius', 'tolerance', 'max_iterations', 'shed_core_radius'}
+	known = {'model', 'angle_deg', 'num_trailers', 'inboard_core_radius', 'tolerance', 'max_iterations', 'shed_core_radius', 'reversed_tip_vortex'}
 	unknown = set(settings) - known
 	if unknown:
 		raise ValueError(f"Unrecognized near_wake keys: {sorted(unknown)}")
@@ -205,7 +207,8 @@ def apply_near_wake(blade, settings):
 		float(settings.get('inboard_core_radius', 1.5)),
 		float(settings.get('tolerance', 1.0e-8)),
 		int(settings.get('max_iterations', 50)),
-		float(settings.get('shed_core_radius', 0.0))
+		float(settings.get('shed_core_radius', 0.0)),
+		bool(settings.get('reversed_tip_vortex', False))
 	)
 
 def build_blade_airfoil(blade_object, elements, r_c, geom_directory):

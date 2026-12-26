@@ -404,6 +404,10 @@ double get_near_wake_angle(ref PyBladeGeometry bg) {
 	return bg.near_wake.angle;
 }
 
+bool get_reversed_tip_vortex(ref PyBladeGeometry bg) {
+	return bg.near_wake.reversed_tip_vortex;
+}
+
 double get_shed_core_radius(ref PyBladeGeometry bg) {
 	return bg.near_wake.shed_core;
 }
@@ -1411,6 +1415,7 @@ extern(C) void PydMain() {
 	def!(get_near_wake_model, Docstring!q{The bound-circulation model of a :class:`BladeGeometry`, "near_wake".});
 	def!(get_near_wake_angle, Docstring!q{The near-wake length of a :class:`BladeGeometry`, in radians of rotation.});
 	def!(get_shed_core_radius, Docstring!q{The core radius of the shed vortices of a :class:`BladeGeometry`, in average chords, after applying the default.});
+	def!(get_reversed_tip_vortex, Docstring!q{Whether a :class:`BladeGeometry` trails a second, opposite tip vortex where its tip is loaded the other way from the circulation peak.});
 	def!(get_num_trailers, Docstring!q{Trailed vortices per blade, after applying the default.});
 
 	def!(set_twist, Docstring!q{
@@ -2684,7 +2689,7 @@ extern(C) void PydMain() {
 			The azimuthal offset for this blade. This is added to the :class:`RotorInputState` azimuth.
 		}),
 		Member!("average_chord", Docstring!q{The dimensional average chord of the blade}),
-		Def!(PyBladeGeometry.set_near_wake, void function(string, double, size_t, double, double, size_t, double), Docstring!q{
+		Def!(PyBladeGeometry.set_near_wake, void function(string, double, size_t, double, double, size_t, double, bool), Docstring!q{
 			Set the bound-circulation and trailed-wake model of a :class:`BladeGeometry`.
 			Set it before creating the aircraft state; changing it later rebuilds the
 			circulation model on the next step.
@@ -2700,6 +2705,8 @@ extern(C) void PydMain() {
 			:param tolerance: Convergence tolerance of the section lift coefficient.
 			:param max_iterations: Iteration limit of the near-wake solve.
 			:param shed_core_radius: Core radius of the shed vortices, in average chords; 0 is the default, 0.25.
+			:param reversed_tip_vortex: Where the tip is loaded the other way from the circulation peak, trail a
+				pair of opposite vortices rather than one with the circulation of the peak. Off by default.
 		}),
 		Def!(PyBladeGeometry.set_root_drag, void function(double, double, double), Docstring!q{
 			Set the drag of the non-lifting root end of a :class:`BladeGeometry`, from r_start out to the

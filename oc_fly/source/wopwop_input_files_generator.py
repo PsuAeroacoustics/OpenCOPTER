@@ -69,8 +69,9 @@ def make_cb(frame, wopwop_motion, rotor_phase):
 			A = motion["A"]
 			B = motion["B"]
 			new_cb.A0 = A[0]
-			new_cb.A = [-a for a in A[1:len(A)]]
-			new_cb.B = [-b for b in B]
+			# PSU-WOPWOP needs at least one harmonic, even for a constant angle.
+			new_cb.A = [-a for a in A[1:len(A)]] or [0.0]
+			new_cb.B = [-b for b in B] or [0.0]
 
 		if rotor_phase is not None:
 			new_cb.Psi0 = rotor_phase

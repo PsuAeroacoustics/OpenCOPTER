@@ -62,6 +62,18 @@ def upward_flapping_at_azimuth(a: list[float], b: list[float], axis_y: float, az
 	h, h_star = flapping_at_azimuth(a, b, 1.0, azimuth)
 	return (-axis_y*h, -axis_y*h_star)
 
+def blades_below_frame(aircraft, name):
+	"""The (rotor, blade) indices of the blades that hang from the frame called name."""
+	found = []
+	for rotor_idx, rotor in enumerate(aircraft.rotors):
+		for blade_idx, blade in enumerate(rotor.blades):
+			frame = blade.frame
+			while frame is not None and frame.name not in (name, rotor.frame.name):
+				frame = frame.parent
+			if frame is not None and frame.name == name:
+				found.append((rotor_idx, blade_idx))
+	return found
+
 def elastic_twist_at_azimuth(a: list[float], b: list[float], azimuth: float):
 	"""The twist and its derivative by azimuth."""
 	return fourier_series(a, b, 1.0, azimuth)
@@ -596,6 +608,8 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 		theta_3 = flight_condition['theta_3']*(math.pi/180.0)
 
 	blade_flapping = None
+	# The flapping of single blades whose own hinge frame has a motion.
+	own_blade_flapping = {}
 	elastic_twist = None
 	distributed_twist = {}
 
@@ -619,18 +633,34 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 				if m['blade_element_func'] == 'flapping':
 					hinges = [name for name in wopwop_motion if m['frame'] in (name, name[0:-2])]
 					axis_y = wopwop_motion[hinges[0]]["vector"][1] if hinges else 1.0
-					blade_flapping = lambda az, a=m['cos'], b=m.get('sin', []), axis_y=axis_y: upward_flapping_at_azimuth(a, b, axis_y, az)
+					flapping = lambda az, a=m['cos'], b=m.get('sin', []), axis_y=axis_y: upward_flapping_at_azimuth(a, b, axis_y, az)
+					own_blades = [] if any(name[0:-2] == m['frame'] for name in hinges) else blades_below_frame(vehicle.aircraft, m['frame'])
+					if len(own_blades) == 1:
+						own_blade_flapping[own_blades[0]] = flapping
+					else:
+						blade_flapping = flapping
 				elif m['blade_element_func'] == 'pitching':
 					elastic_twist = lambda az, a=m['cos'], b=m.get('sin', []): elastic_twist_at_azimuth(a, b, az)
 
 		# Prescribed elastic twist of a rotor's blades, linear in r/R from
-		# zero at the centre: r/R times a Fourier series in the standard
-		# azimuth (0 downstream), radians at the tip.
+		# zero at r_start (default the centre, and zero inboard of it): a
+		# Fourier series in the standard azimuth (0 downstream), radians at the
+		# tip. An entry with a blade is for that blade alone; entries add up.
 		rotor_names = [rotor.frame.name for rotor in vehicle.aircraft.rotors]
 		for twist in flight_condition.get('elastic_twist', []):
 			if twist['rotor'] not in rotor_names:
 				raise ValueError(f"elastic_twist rotor must name a rotor frame ({rotor_names}), not {twist['rotor']!r}")
-			distributed_twist[rotor_names.index(twist['rotor'])] = (list(twist['cos']), list(twist.get('sin', [])))
+			r_start = float(twist.get('r_start', 0.0))
+			if not 0.0 <= r_start < 1.0:
+				raise ValueError(f"elastic_twist r_start must be from 0 to below 1, not {r_start}")
+			rotor_idx = rotor_names.index(twist['rotor'])
+			blades = range(num_blades[rotor_idx])
+			if 'blade' in twist:
+				if twist['blade'] not in blades:
+					raise ValueError(f"elastic_twist blade must be from 0 to {num_blades[rotor_idx] - 1}, not {twist['blade']!r}")
+				blades = [twist['blade']]
+			for blade_idx in blades:
+				distributed_twist.setdefault((rotor_idx, blade_idx), []).append((list(twist['cos']), list(twist.get('sin', [])), r_start))
 
 		z_loading = np.zeros(elements, dtype=np.single)
 		x_loading = np.zeros(elements, dtype=np.single)
@@ -814,17 +844,24 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 						pitch += (1 if blade_idx == 0 else -1)*math.tan(delta_3)*betas[rotor_idx, 0, 0]
 						# betas[..., 1] is by |omega| t, not the signed azimuth.
 						pitch_star += (1 if blade_idx == 0 else -1)*math.tan(delta_3)*betas[rotor_idx, 0, 1]*math.copysign(1.0, rotor_input.angular_velocity)
-					elif blade_flapping is not None:
+					elif (flapping := own_blade_flapping.get((rotor_idx, blade_idx), blade_flapping)) is not None:
 						# rad/s, positive up.
-						_, flap_rate = blade_flapping(azimuth)
+						_, flap_rate = flapping(azimuth)
 						rotor_input.blade_flapping_rate[blade_idx] = rotor_input.angular_velocity*flap_rate
 					set_blade_pitch(vehicle.input_state, rotor_idx, blade_idx, pitch)
 					set_blade_pitch_rate(vehicle.input_state, rotor_idx, blade_idx, rotor_input.angular_velocity*pitch_star)
-					if rotor_idx in distributed_twist:
-						tip_twist, tip_twist_star = elastic_twist_at_azimuth(*distributed_twist[rotor_idx], azimuth - math.pi)
+					if (rotor_idx, blade_idx) in distributed_twist:
 						r_blade = np.asarray(get_r(vehicle.aircraft.rotors[rotor_idx].blades[blade_idx]), dtype=float)
-						set_blade_twist_deflection(vehicle.input_state, rotor_idx, blade_idx, (tip_twist*r_blade).tolist())
-						set_blade_twist_rate(vehicle.input_state, rotor_idx, blade_idx, (rotor_input.angular_velocity*tip_twist_star*r_blade).tolist())
+						deflection = np.zeros_like(r_blade)
+						deflection_star = np.zeros_like(r_blade)
+						for twist_cos, twist_sin, r_start in distributed_twist[rotor_idx, blade_idx]:
+							tip_twist, tip_twist_star = elastic_twist_at_azimuth(twist_cos, twist_sin, azimuth - math.pi)
+							# Over the tip twist: r/R when r_start is 0.
+							shape = np.maximum(r_blade - r_start, 0.0)/(1.0 - r_start)
+							deflection += tip_twist*shape
+							deflection_star += tip_twist_star*shape
+						set_blade_twist_deflection(vehicle.input_state, rotor_idx, blade_idx, deflection.tolist())
+						set_blade_twist_rate(vehicle.input_state, rotor_idx, blade_idx, (rotor_input.angular_velocity*deflection_star).tolist())
 
 			if converged and fuselage is not None and acoustic_iteration == 0:
 				# Smooth loads for the acoustics, and pressures at every step.
@@ -1037,7 +1074,9 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 				# print('converged: acoustic_iteration:', acoustic_iteration);
 				write_vtu = write_wake and (converged_revolutions >= (post_conv_revolutions - 1))
 				if track_fuselage:
-					fuselage.save(vehicle.ac_state, acoustic_iteration if write_vtu else None)
+					# OpenCOPTER's azimuth is 180 deg from the standard one (0 downstream).
+					rotor_azimuth = [(get_blade_azimuth(vehicle.aircraft, vehicle.input_state, rotor_idx, 0) - math.pi)%(2.0*math.pi) for rotor_idx in range(num_rotors)]
+					fuselage.save(vehicle.ac_state, rotor_azimuth, acoustic_iteration if write_vtu else None)
 				if write_vtu:
 					for rotor_idx in range(num_rotors):
 						print("writing rotor and wake vtu")
@@ -1161,6 +1200,9 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 						blade_twist_azimuth[rotor_idx, blade_idx, acoustic_iteration] = acoustic_iteration*d_psi[rotor_idx]
 						if rotor_idx == 0 and elastic_twist:
 							elastic_twist_array[rotor_idx, blade_idx, acoustic_iteration] = elastic_twist(blade_azimuth - math.pi)[0]
+						# The distributed twist, at the tip.
+						for twist_cos, twist_sin, _ in distributed_twist.get((rotor_idx, blade_idx), []):
+							elastic_twist_array[rotor_idx, blade_idx, acoustic_iteration] += elastic_twist_at_azimuth(twist_cos, twist_sin, blade_azimuth - math.pi)[0]
 
 						blade_twist_array[rotor_idx, blade_idx, acoustic_iteration] = get_blade_pitch(vehicle.input_state, rotor_idx, blade_idx)
 
@@ -1191,8 +1233,8 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 							fill_aoa_effd(vehicle.ac_state.rotor_states[rotor_idx].blade_states[blade_idx], temp_buffer)
 							blade_dynamic_aoa_distribution[rotor_idx, blade_idx, :] = temp_buffer
 
-						if blade_flapping is not None:
-							(h, h_star) = blade_flapping(blade_azimuth)
+						if (flapping := own_blade_flapping.get((rotor_idx, blade_idx), blade_flapping)) is not None:
+							(h, h_star) = flapping(blade_azimuth)
 							blade_flapping_array[rotor_idx, blade_idx, acoustic_iteration] = h
 							blade_flapping_der_array[rotor_idx, blade_idx, acoustic_iteration] = h_star
 
@@ -1559,7 +1601,7 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 	if trackBWIevents:
 		result_dictionary['BWI_plot'] = np.asarray(BWI_plot, dtype=object)
 
-	if elastic_twist is not None:
+	if elastic_twist is not None or distributed_twist:
 		result_dictionary['elastic_twist_array'] = elastic_twist_array
 		result_dictionary['blade_twist_array'] = blade_twist_array
 		result_dictionary['blade_twist_azimuth'] = blade_twist_azimuth
@@ -1579,10 +1621,10 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 		result_dictionary["wing_span_dist"] = wing_part_span_dist
 		result_dictionary["wing_part_CL_dim"] = wing_part_dC_L_dim
 
-	if elastic_twist is not None:
+	if elastic_twist is not None or distributed_twist:
 		result_dictionary['elastic_twist_array'] = elastic_twist_array
 
-	if blade_flapping is not None:
+	if blade_flapping is not None or own_blade_flapping:
 		result_dictionary['blade_flapping_array'] = blade_flapping_array
 		result_dictionary['blade_flapping_der_array'] = blade_flapping_der_array
 
@@ -1629,6 +1671,8 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 		result_dictionary["fuselage_panel_center"] = fuselage.center
 		result_dictionary["fuselage_panel_normal"] = fuselage.normal
 		result_dictionary["fuselage_panel_area"] = fuselage.area
+		# Steps x rotors: the standard azimuth of each rotor's first blade, rad.
+		result_dictionary["fuselage_rotor_azimuth"] = np.asarray(fuselage.rotor_azimuth)
 		log_file.write(f"Fuselage force from its pressures, mean over the saved steps: {', '.join(f'{f:.1f}' for f in force.mean(axis=0))} N\n")
 
 	if track_blade_loads:

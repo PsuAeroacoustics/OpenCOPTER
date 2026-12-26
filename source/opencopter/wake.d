@@ -1023,14 +1023,100 @@ CirculationPeak find_circulation_peak(const double[] gamma) {
 	return peak;
 }
 
+/// Whether the circulation outboard of the peak changes sign, by more than 2%
+/// of the peak: the blade then trails a pair of opposite vortices, the
+/// peak's inboard and a weaker reversed one at the tip.
+bool tip_reversed(const double[] gamma, CirculationPeak peak) {
+	foreach(g; gamma[peak.index..$]) {
+		if(g*peak.gamma < -0.02*peak.gamma*peak.gamma) return true;
+	}
+	return false;
+}
+
+unittest {
+	// Loaded one way out to the tip, of either sign; reversed at the tip; and
+	// reversed by less than the threshold.
+	foreach(sign; [1.0, -1.0]) {
+		double[] one = [0.5*sign, 1.0*sign, 0.6*sign, 0.1*sign];
+		assert(!tip_reversed(one, find_circulation_peak(one)));
+		one[3] = -0.1*sign;
+		assert(tip_reversed(one, find_circulation_peak(one)));
+		one[3] = -0.01*sign;
+		assert(!tip_reversed(one, find_circulation_peak(one)));
+	}
+	double[] none = [0.0, 0.0];
+	assert(!tip_reversed(none, find_circulation_peak(none)));
+}
+
+/// Element outboard of the peak with the most circulation the other way.
+size_t reversed_extreme(const double[] gamma, CirculationPeak peak) {
+	size_t extreme = peak.index;
+	foreach(e; peak.index..gamma.length) {
+		if(gamma[e]*peak.gamma < gamma[extreme]*peak.gamma) extreme = e;
+	}
+	return extreme;
+}
+
+/// |dGamma|-weighted centroid of the circulation change from element first to last.
+double drop_centroid(const double[] r, const double[] gamma, size_t first, size_t last) {
+	import std.math : abs;
+	double weight = 0, moment = 0;
+	foreach(e; first..last) {
+		immutable double dg = abs(gamma[e + 1] - gamma[e]);
+		weight += dg;
+		moment += dg*0.5*(r[e] + r[e + 1]);
+	}
+	return weight > 0 ? moment/weight : r[last];
+}
+
+unittest {
+	import std.math : abs, isClose;
+	// A tip loaded the other way: up to a peak of 1 at 0.6, down to -0.4 at
+	// 0.9, and back to zero at the tip, of either sign.
+	enum size_t ne = 200;
+	auto r = new double[ne];
+	auto g = new double[ne];
+	foreach(sign; [1.0, -1.0]) {
+		foreach(e; 0..ne) {
+			r[e] = 0.2 + 0.8*(e + 0.5)/ne;
+			g[e] = sign*(r[e] < 0.6 ? (r[e] - 0.2)/0.4 : r[e] < 0.9 ? 1.0 - 1.4*(r[e] - 0.6)/0.3 : -0.4*(1.0 - r[e])/0.1);
+		}
+		auto pair = trailed_wake_release(r, g, 0.2, 1, true);
+		assert(isClose(pair.tip_gamma, 1.4*sign, 0.02) && isClose(pair.tip_r, 0.75, 0.005));
+		assert(isClose(pair.reversed.gamma, -0.4*sign, 0.03) && isClose(pair.reversed.r, 0.95, 0.005));
+		// The vortices still return the whole circulation, and the pair has
+		// the outboard loading's first moment.
+		assert(abs(pair.tip_gamma + pair.reversed.gamma + pair.inboard[0].gamma) < 1.0e-12);
+		double moment = 0;
+		foreach(e; pair.peak.index..ne) {
+			immutable double r1 = e + 1 < ne ? r[e + 1] : 1.0, g1 = e + 1 < ne ? g[e + 1] : 0.0;
+			moment += (g[e] - g1)*0.5*(r[e] + r1);
+		}
+		assert(abs(pair.tip_gamma*pair.tip_r + pair.reversed.gamma*pair.reversed.r - moment) < 1.0e-12);
+		// Without the setting, one vortex of the peak's circulation.
+		auto single = trailed_wake_release(r, g, 0.2, 1);
+		assert(single.tip_gamma == single.peak.gamma && single.reversed.gamma == 0);
+		// With it, but the tip loaded like the peak: the same single vortex.
+		foreach(ref v; g) if(v*sign < 0) v = 0;
+		auto one = trailed_wake_release(r, g, 0.2, 1, true), same = trailed_wake_release(r, g, 0.2, 1);
+		assert(one.tip_gamma == same.tip_gamma && one.tip_r == same.tip_r && one.reversed.gamma == 0);
+	}
+}
+
 /// Where a blade's trailed vortices leave it and what they carry.
 struct TrailedWakeRelease {
-	/// The circulation peak; the tip vortex carries peak.gamma.
+	/// The circulation peak.
 	CirculationPeak peak;
+	/// What the tip vortex carries: peak.gamma, or with the reversed tip
+	/// vortex the whole drop from the peak to the reversed extreme.
+	double tip_gamma = 0;
 	/// Release radius of the tip vortex, over the rotor radius.
 	double tip_r = 1.0;
 	/// Inboard trailers, root first. They sum to -peak.gamma.
 	TrailerRelease[] inboard;
+	/// The reversed tip vortex, with the reversed extreme's circulation: zero
+	/// where the tip is not reversed. tip_gamma + reversed.gamma = peak.gamma.
+	TrailerRelease reversed = TrailerRelease(1.0, 0.0);
 }
 
 /++
@@ -1039,12 +1125,29 @@ struct TrailedWakeRelease {
  +	circulation, and num_inboard trailers return it between the root r_root
  +	and the same peak element. The tip vortex leaves from the centroid of
  +	the outboard circulation drop.
+ +
+ +	With reversed_tip_vortex, a tip loaded the other way from the peak
+ +	(tip_reversed) trails a pair instead: the sheet between the peak and the
+ +	reversed extreme rolls up into the tip vortex, and that from the extreme
+ +	to the tip into a second one of the opposite sign, each leaving from the
+ +	centroid of its own part.
  +/
-TrailedWakeRelease trailed_wake_release(const double[] r, const double[] gamma, double r_root, size_t num_inboard) {
+TrailedWakeRelease trailed_wake_release(const double[] r, const double[] gamma, double r_root, size_t num_inboard, bool reversed_tip_vortex = false) {
 	assert(r.length == gamma.length && r.length > 0);
 	TrailedWakeRelease release;
 	release.peak = find_circulation_peak(gamma);
+	release.tip_gamma = release.peak.gamma;
 	release.tip_r = outboard_release_radius(r, gamma, release.peak.index);
+	if(reversed_tip_vortex) {
+		// Where there is none it has no circulation, and starts at the tip.
+		release.reversed = TrailerRelease(outboard_release_radius(r, gamma, r.length - 1), 0.0);
+		if(tip_reversed(gamma, release.peak)) {
+			immutable size_t extreme = reversed_extreme(gamma, release.peak);
+			release.reversed = TrailerRelease(outboard_release_radius(r, gamma, extreme), gamma[extreme]);
+			release.tip_gamma = release.peak.gamma - gamma[extreme];
+			release.tip_r = drop_centroid(r, gamma, release.peak.index, extreme);
+		}
+	}
 	if(num_inboard > 0) {
 		release.inboard = inboard_trailer_releases(r, gamma, release.peak.index, r_root, num_inboard);
 	}
@@ -1293,8 +1396,11 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 				gamma_elements[e] = blade_state.chunks[e/chunk_size].gamma[e%chunk_size];
 			}
 			immutable size_t num_inboard = blade_geo.near_wake.trailers() > 1 ? blade_geo.near_wake.trailers() - 1 : 0;
-			auto release = trailed_wake_release(r_elements, gamma_elements, r_c, num_inboard);
-			immutable double max_gamma = release.peak.gamma;
+			immutable bool reversed_vortex = blade_geo.near_wake.reversed_tip_vortex;
+			auto release = trailed_wake_release(r_elements, gamma_elements, r_c, num_inboard, reversed_vortex);
+			// The filaments besides the tip vortex: the inboard trailers and,
+			// last, the reversed tip vortex, which is stored with them.
+			immutable size_t num_other = num_inboard + (reversed_vortex ? 1 : 0);
 
 			// Trail the tip vortex from the (possibly deformed) blade,
 			// interpolating the blade state's positions. It leaves from the
@@ -1307,7 +1413,7 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 			current_tip_filament.chunks[0].x[0] = tip_pos[0];
 			current_tip_filament.chunks[0].y[0] = tip_pos[1];
 			current_tip_filament.chunks[0].z[0] = tip_pos[2];
-			current_tip_filament.chunks[0].gamma[0] = max_gamma;
+			current_tip_filament.chunks[0].gamma[0] = release.tip_gamma;
 			current_tip_filament.chunks[0].l_0[0] = 0;
 			current_tip_filament.chunks[0].r_0[0] = release_r0;
 			current_tip_filament.chunks[0].r_c[0] = current_tip_filament.chunks[0].r_0[0];
@@ -1318,14 +1424,17 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 			// between the root and the circulation peak, which returns the tip
 			// vortex's circulation. Their newest points are set here, like the
 			// tip vortex's above, and all trailers convect together below.
-			size_inboard_trailers(wake_history, rotor_idx, blade_idx, num_inboard);
-			if(num_inboard > 0) {
+			size_inboard_trailers(wake_history, rotor_idx, blade_idx, num_other);
+			if(num_other > 0) {
 				auto releases = release.inboard;
+				if(reversed_vortex) releases ~= release.reversed;
 
-				double core = blade_geo.near_wake.inboard_core_radius*blade_geo.average_chord;
-				if(!(core > 0)) core = current_tip_filament.chunks[0].r_0[0];
+				immutable double tip_core = current_tip_filament.chunks[0].r_0[0];
+				immutable double sheet_core = blade_geo.near_wake.inboard_core_radius*blade_geo.average_chord;
 
-				foreach(t_idx; 0..num_inboard) {
+				foreach(t_idx; 0..num_other) {
+					// The reversed tip vortex has the tip vortex's core.
+					immutable double core = t_idx < num_inboard && sheet_core > 0 ? sheet_core : tip_core;
 					// Start the trailer from the blade state's (possibly
 					// deformed) position at its release radius.
 					immutable double[3] pos = blade_state_position_at(blade_state, r_elements, releases[t_idx].r);
@@ -1350,7 +1459,7 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 			// Convect the trailed filaments one step, the tip vortex first: the
 			// previous step's points move with the freestream and the inflow,
 			// age by one point and grow their cores.
-			foreach(trailer_idx; 0..1 + num_inboard) {
+			foreach(trailer_idx; 0..1 + num_other) {
 				auto current_chunks = trailer_idx == 0
 					? &current_tip_filament.chunks
 					: &wake_history.history[0].rotor_wakes[rotor_idx].inboard_trailers[blade_idx].trailing_filaments[trailer_idx - 1].chunks;
@@ -1368,9 +1477,9 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 					immutable Chunk v_y = global_infow[1][];
 					immutable Chunk v_z = global_infow[2][];
 
-					immutable Chunk tmp_x = chunk.x[] + dt*v_x[];
-					immutable Chunk tmp_y = chunk.y[] + dt*v_y[];
-					immutable Chunk tmp_z = chunk.z[] + dt*v_z[];
+					Chunk tmp_x = chunk.x[] + dt*v_x[];
+					Chunk tmp_y = chunk.y[] + dt*v_y[];
+					Chunk tmp_z = chunk.z[] + dt*v_z[];
 
 					(*current_chunks)[c_idx].x[1..$] = tmp_x[0..$-1];
 					(*current_chunks)[c_idx].y[1..$] = tmp_y[0..$-1];

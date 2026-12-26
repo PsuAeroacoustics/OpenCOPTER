@@ -76,6 +76,7 @@ struct NearWakeSettings {
     double tolerance = 1.0e-8;
     size_t max_iterations = 50;
     double shed_core_radius = 0.0;    ///< shed vortex core, average chords; 0 = default, 0.25
+    bool reversed_tip_vortex = false; ///< trail a second, opposite tip vortex where the tip is loaded the other way from the circulation peak
 };
 
 /** @brief Compressibility-correction options.

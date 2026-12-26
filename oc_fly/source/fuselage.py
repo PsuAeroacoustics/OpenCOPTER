@@ -47,12 +47,14 @@ class Fuselage:
 		self.center = corners.mean(axis = 1)
 		self.pressure = []	# less that far upstream, over density, m^2/s^2
 		self.velocity = []
+		self.rotor_azimuth = []	# of each rotor's first blade, rad, 0 downstream
 		self.vtu_steps = {}	# number of the file -> saved step
 
-	def save(self, state, vtu_step = None):
+	def save(self, state, rotor_azimuth, vtu_step = None):
 		"""Keep the pressures of this step, and write them to a ParaView file at the end if it has a number."""
 		if vtu_step is not None:
 			self.vtu_steps[vtu_step] = len(self.pressure)
+		self.rotor_azimuth.append(rotor_azimuth)
 		self.pressure.append(np.asarray(state.fuselage_pressures(), dtype = np.float32))
 		self.velocity.append(np.asarray(state.fuselage_velocities(), dtype = np.float32).reshape(-1, 3))
 
