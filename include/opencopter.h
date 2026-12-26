@@ -171,6 +171,8 @@ void oc_frame_destroy(OC_Frame* frame);
 void oc_frame_set_rotation(OC_Frame* frame, OC_Vec3 axis, double angle);
 void oc_frame_rotate(OC_Frame* frame, OC_Vec3 axis, double angle);
 void oc_frame_translate(OC_Frame* frame, OC_Vec3 translation);
+void oc_frame_set_local_position(OC_Frame* frame, OC_Vec3 pos);
+void oc_frame_set_local_position_xyz(OC_Frame* frame, double x, double y, double z);
 void oc_frame_update(OC_Frame* frame, const OC_Mat4* parent_global_mat);
 const OC_Mat4* oc_frame_get_local_matrix(const OC_Frame* frame);
 const OC_Mat4* oc_frame_get_global_matrix(const OC_Frame* frame);
@@ -317,6 +319,7 @@ void oc_wing_geometry_set_ctrl_points(OC_WingGeometry* wing, size_t spanwise_nod
 // ========================================================================
 
 OC_AircraftInputState* oc_aircraft_input_state_create(size_t num_rotors, size_t* num_blades, size_t num_wings);
+OC_AircraftInputState* oc_aircraft_input_state_create_with_chunks(size_t num_rotors, size_t* num_blades, size_t num_wings, size_t* num_chunks);
 void oc_aircraft_input_state_destroy(OC_AircraftInputState* input);
 OC_RotorInputState* oc_aircraft_input_get_rotor_input(OC_AircraftInputState* input, size_t rotor_idx);
 void oc_aircraft_input_set_blade_pitch(OC_AircraftInputState* input, size_t rotor_idx, size_t blade_idx, double pitch);
@@ -338,6 +341,37 @@ void oc_rotor_input_set_blade_flapping(OC_RotorInputState* input, double* flappi
 void oc_rotor_input_get_blade_flapping(const OC_RotorInputState* input, double* result_out, size_t len);
 void oc_rotor_input_set_blade_flapping_rate(OC_RotorInputState* input, double* flapping_rate, size_t len);
 void oc_rotor_input_get_blade_flapping_rate(const OC_RotorInputState* input, double* result_out, size_t len);
+
+// ========================================================================
+//  BladeInputState per-blade scalar setters/getters
+//  Write to blade_inputs[blade_idx].<field>, overriding legacy arrays
+//  via the double.infinity sentinel mechanism.
+// ========================================================================
+
+void oc_rotor_input_set_blade_input_pitch(OC_RotorInputState* input, size_t blade_idx, double pitch);
+double oc_rotor_input_get_blade_input_pitch(const OC_RotorInputState* input, size_t blade_idx);
+void oc_rotor_input_set_blade_input_flapping(OC_RotorInputState* input, size_t blade_idx, double flapping);
+double oc_rotor_input_get_blade_input_flapping(const OC_RotorInputState* input, size_t blade_idx);
+void oc_rotor_input_set_blade_input_flapping_rate(OC_RotorInputState* input, size_t blade_idx, double rate);
+double oc_rotor_input_get_blade_input_flapping_rate(const OC_RotorInputState* input, size_t blade_idx);
+void oc_rotor_input_set_blade_input_r0(OC_RotorInputState* input, size_t blade_idx, double r0);
+double oc_rotor_input_get_blade_input_r0(const OC_RotorInputState* input, size_t blade_idx);
+
+// ========================================================================
+//  BladeInputState per-station array zero-copy accessors
+//  Returns a mutable pointer to the contiguous double[] backing the
+//  Chunk[num_chunks] storage. The pointer is valid for the lifetime
+//  of the RotorInputState object. Writing through the pointer directly
+//  modifies the D-internal state.
+//  Returns null if blade_idx is out of bounds or the array is unallocated.
+//  out_len receives the total number of doubles (num_chunks * chunk_size).
+// ========================================================================
+
+double* oc_rotor_input_get_blade_flap_deflection_ref(OC_RotorInputState* input, size_t blade_idx, size_t* out_len);
+double* oc_rotor_input_get_blade_lag_deflection_ref(OC_RotorInputState* input, size_t blade_idx, size_t* out_len);
+double* oc_rotor_input_get_blade_twist_deflection_ref(OC_RotorInputState* input, size_t blade_idx, size_t* out_len);
+double* oc_rotor_input_get_blade_flap_velocity_ref(OC_RotorInputState* input, size_t blade_idx, size_t* out_len);
+double* oc_rotor_input_get_blade_lag_velocity_ref(OC_RotorInputState* input, size_t blade_idx, size_t* out_len);
 
 // ========================================================================
 //  AircraftState API
@@ -368,6 +402,8 @@ void oc_rotor_state_get_C_T(const OC_RotorState* state, double* result_out);
 void oc_rotor_state_set_C_T(OC_RotorState* state, double C_T);
 void oc_rotor_state_get_C_Q(const OC_RotorState* state, double* result_out);
 void oc_rotor_state_set_C_Q(OC_RotorState* state, double C_Q);
+void oc_rotor_state_get_C_Mx(const OC_RotorState* state, double* result_out);
+void oc_rotor_state_get_C_My(const OC_RotorState* state, double* result_out);
 void oc_aircraft_state_get_rotor_C_T(const OC_AircraftState* state, size_t rotor_idx, double* result_out);
 void oc_aircraft_state_get_rotor_C_Q(const OC_AircraftState* state, size_t rotor_idx, double* result_out);
 
@@ -402,6 +438,7 @@ void oc_blade_state_fill_dC_L(const OC_BladeState* bs, double* data, size_t len)
 void oc_blade_state_fill_dC_l(const OC_BladeState* bs, double* data, size_t len);
 void oc_blade_state_fill_dC_Mz(const OC_BladeState* bs, double* data, size_t len);
 void oc_blade_state_fill_dC_My(const OC_BladeState* bs, double* data, size_t len);
+void oc_blade_state_fill_dC_M(const OC_BladeState* bs, double* data, size_t len);
 void oc_blade_state_fill_u_p(const OC_BladeState* bs, double* data, size_t len);
 void oc_blade_state_fill_dynamic_u_p(const OC_BladeState* bs, double* data, size_t len);
 void oc_blade_state_fill_u_t(const OC_BladeState* bs, double* data, size_t len);

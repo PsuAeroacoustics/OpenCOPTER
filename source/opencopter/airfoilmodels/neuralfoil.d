@@ -852,10 +852,28 @@ class NeuralFoil : AirfoilModel {
 		return C_d;
 	}
 
-	/// Moment coefficient about the quarter chord. OpenCOPTER's blade loads do
-	/// not use it yet; it is exposed for users and tests.
-	double get_Cm_at(double alpha_query, FlowConditions conditions) {
+	/// Moment coefficient about the quarter chord.
+	override double get_Cm_at(double alpha_query, FlowConditions conditions) {
 		return evaluate(alpha_query, conditions.reynolds).cm;
+	}
+
+	/// ditto
+	override Chunk get_Cm_at(Chunk alpha_query, ref const ChunkFlowConditions conditions) {
+		Chunk C_m;
+		foreach(i; 0..chunk_size) C_m[i] = evaluate(alpha_query[i], conditions.reynolds[i]).cm;
+		return C_m;
+	}
+
+	/// ditto, at an unknown Reynolds number.
+	override double get_Cm(double alpha_query, double mach_query) {
+		return evaluate(alpha_query, double.nan).cm;
+	}
+
+	/// ditto
+	override Chunk get_Cm(Chunk alpha_query, Chunk mach_query) {
+		Chunk C_m;
+		foreach(i; 0..chunk_size) C_m[i] = evaluate(alpha_query[i], double.nan).cm;
+		return C_m;
 	}
 }
 

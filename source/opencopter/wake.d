@@ -201,7 +201,6 @@ struct WakeT(ArrayContainer AC) {
 			foreach(ref shed_vortex; rotor_wake.shed_vortices) {
 				shed_vortex = ShedVortexT!AC(actual_radial_elements, shed_history[r_idx]);
 			}
-
 			// 09/02: Nitya
 			
 			foreach(ref interaction; rotor_wake.interaction_perRotor) {
@@ -955,6 +954,37 @@ InducedVelocities compute_wake_induced_velocities_on_wing(W, AS)(auto ref W wake
 	return ret;	
 }
 
+/++
+ +	Maps a spanwise release location (non-dimensional radial position) onto
+ +	the blade radial grid, returning the global element index (not the
+ +	chunk index) of the nearest blade station. This lets the trailed tip
+ +	vortex be started from the actual (possibly deformed) blade tip position
+ +	while keeping the spanwise release location user-controllable.
+ +/
+size_t find_blade_release_element(BG)(auto ref BG blade, double release_r)
+	if(is_blade_geometry!BG)
+{
+	import std.math : abs;
+
+	immutable size_t num_els = blade.chunks.length*chunk_size;
+
+	size_t best_el = num_els - 1;
+	double best_diff = 1.0e30;
+
+	foreach(el_idx; 0..num_els) {
+		immutable size_t chunk_idx = el_idx/chunk_size;
+		immutable size_t in_chunk = el_idx%chunk_size;
+		immutable double r_el = blade.chunks[chunk_idx].r[in_chunk];
+		immutable double diff = abs(r_el - release_r);
+		if(diff < best_diff) {
+			best_diff = diff;
+			best_el = el_idx;
+		}
+	}
+
+	return best_el;
+}
+
 
 /// Release radius (non-dimensional) and circulation of one trailed vortex.
 struct TrailerRelease {
@@ -1287,13 +1317,16 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 		
 		foreach(blade_idx, ref blade; rotor.blade_states) {
 
-			immutable Vec4 inboard_factor =
-			Vec4(
-				1.0 - r_c - ac_input_state.rotor_inputs[rotor_idx].r_0[0]/16.0,
-				ac.rotors[rotor_idx].blades[blade_idx].chunks[$-1].xi[$-1],
-				0,
-				1.0/ac.rotors[rotor_idx].radius
-			)*ac.rotors[rotor_idx].radius;
+			// Initial tip-vortex core radius, non-dimensional; a blade input
+			// overrides the rotor's value for its blade.
+			immutable double r_0_nd =
+				(ac_input_state.rotor_inputs[rotor_idx].blade_inputs.length > blade_idx && ac_input_state.rotor_inputs[rotor_idx].blade_inputs[blade_idx].r_0 != double.infinity) ?
+					ac_input_state.rotor_inputs[rotor_idx].blade_inputs[blade_idx].r_0 :
+					ac_input_state.rotor_inputs[rotor_idx].r_0[blade_idx];
+			immutable double release_r0 = r_0_nd*ac.rotors[rotor_idx].radius;
+			// Release radius of the tip vortex (non-dimensional), as before:
+			// r_0/16 inboard of the tip.
+			immutable double release_r = 1.0 - r_0_nd/16.0;
 			
 			// tip vortex is accessed here
 			static if(AC == ArrayContainer.none) {
@@ -1307,11 +1340,6 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 				auto blade_state = ac_state.rotor_states[rotor_idx].blade_states[blade_idx];
 				auto current_shed_filament = wake_history.history[0].rotor_wakes[rotor_idx].shed_vortices[blade_idx].shed_filaments[0];
 			}
-
-			auto new_vortex_pos = blade_geo.frame.global_matrix*inboard_factor; //back corrected!!
-			immutable x = new_vortex_pos[0];
-			immutable y = new_vortex_pos[1];
-			immutable z = new_vortex_pos[2];
 
 			immutable omega = std.math.abs(ac_input_state.rotor_inputs[rotor_idx].angular_velocity);
 
@@ -1462,12 +1490,16 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 			auto release = trailed_wake_release(r_elements, gamma_elements, r_c, num_inboard, centroid_release);
 			immutable double max_gamma = release.peak.gamma;
 
-			current_tip_filament.chunks[0].y[0] = y;
-			current_tip_filament.chunks[0].z[0] = z;
-			current_tip_filament.chunks[0].x[0] = x;
+			// Trail the tip vortex from the (possibly deformed) blade at the
+			// release radius, interpolating the blade state's positions. On an
+			// undeformed blade this is the point the blade frame gave before.
+			immutable double[3] tip_pos = blade_state_position_at(blade_geo, blade_state, r_elements, release_r);
+			current_tip_filament.chunks[0].x[0] = tip_pos[0];
+			current_tip_filament.chunks[0].y[0] = tip_pos[1];
+			current_tip_filament.chunks[0].z[0] = tip_pos[2];
 			current_tip_filament.chunks[0].gamma[0] = max_gamma;
 			current_tip_filament.chunks[0].l_0[0] = 0;
-			current_tip_filament.chunks[0].r_0[0] = ac_input_state.rotor_inputs[rotor_idx].r_0[blade_idx]*ac.rotors[rotor_idx].radius;
+			current_tip_filament.chunks[0].r_0[0] = release_r0;
 			current_tip_filament.chunks[0].r_c[0] = current_tip_filament.chunks[0].r_0[0];
 			current_tip_filament.chunks[0].x_e[0] = 0;
 			current_tip_filament.chunks[0].phi[0] = 0;
@@ -1782,4 +1814,25 @@ unittest {
 	else assert(moment_error[0] > 1.0e-2 && moment_error[$ - 1] < 1.0e-3);
 	assert(w_error[$ - 1] < 0.01*w_error[0]);
 	}
+}
+
+unittest {
+	// One chunk (chunk_size = 8) of evenly-spaced radial stations increasing
+	// toward the tip (r = 1.0 at the last element).
+	auto blade = BladeGeometry(8, 0.0, 1.0, null, 0.0);
+
+	double[] r_data = [0.2, 0.34, 0.48, 0.62, 0.76, 0.90, 0.97, 1.0];
+	set_geometry_array!"r"(blade, r_data);
+
+	// A release radius at the tip maps to the tip element.
+	assert(find_blade_release_element(blade, 1.0) == 7);
+
+	// Interior release radii map to their nearest station.
+	assert(find_blade_release_element(blade, 0.97) == 6);
+	assert(find_blade_release_element(blade, 0.30) == 1);
+	assert(find_blade_release_element(blade, 0.48) == 2);
+
+	// Out-of-range release radii clamp to the nearest end element.
+	assert(find_blade_release_element(blade, 0.0) == 0);
+	assert(find_blade_release_element(blade, 1.5) == 7);
 }
