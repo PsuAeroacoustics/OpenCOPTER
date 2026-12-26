@@ -900,13 +900,20 @@ def compute_aero(log_file, args, output_base, do_compute, case, result_queue):
 		
 		print("wing vortex geometry is set")
 
-	# Order (4, 2), or (2, 1) for a two-bladed rotor. The wake convects with
-	# this field, and with two blades the higher states are forced at the
-	# blade-passage frequency and give tip vortices off-disk kicks of 15-80 m/s:
-	# at mu 0.164 the 1/7-scale AH-1/OLS wake is smooth with (2, 1) but jumps
-	# by up to several chords with (2, 2), (4, 1), (4, 2) or (6, 4).
+	# Order (4, 2), or (2, 1) for a two-bladed rotor, unless inflow_order gives
+	# it. The wake convects with this field, and with two blades the higher
+	# states are forced at twice per revolution. At a shallow wake angle a few
+	# states resolve that poorly: at mu 0.164 the 1/7-scale AH-1/OLS wake is
+	# smooth with (2, 1) but kinks by a chord or more with (4, 2) or (6, 4).
+	inflow_order = flight_condition.get("inflow_order")
+	MAX_INFLOW_ORDER = 8	# some pairs above this are numerically unstable
 	def huang_peters(rotor_idx):
 		order = (2, 1) if num_blades[rotor_idx] == 2 else (4, 2)
+		if inflow_order is not None:
+			order = inflow_order[rotor_idx] if isinstance(inflow_order[0], list) else inflow_order
+			if len(order) != 2 or not all(isinstance(o, int) and 1 <= o <= MAX_INFLOW_ORDER for o in order):
+				raise ValueError(f"inflow_order must be two integers from 1 to {MAX_INFLOW_ORDER}, or one such pair per rotor; got {order}")
+			log_file.write(f"Rotor {rotor_idx}: Huang-Peters inflow of order ({order[0]}, {order[1]})\n")
 		return HuangPeters(*order, rotorcraft_system.rotors[rotor_idx], rotorcraft_input_state.rotor_inputs[rotor_idx], dt)
 
 	if "inflow_model" in flight_condition:

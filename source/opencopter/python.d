@@ -864,6 +864,26 @@ void set_blade_pitch(ref PyAircraftInputState ac_input, size_t rotor_idx, size_t
 	ac_input.rotor_inputs[rotor_idx].blade_pitches[blade_idx] = pitch;
 }
 
+/++
+ +	Set a blade's elastic twist, in radians, one value per spanwise element
+ +	from root to tip. It adds to the geometric twist of each section. The
+ +	first call allocates the blade's per-station twist input.
+ +/
+void set_blade_twist_deflection(ref PyAircraftInputState ac_input, size_t rotor_idx, size_t blade_idx, double[] twist) {
+	// The containers index by value; write through their backing slices.
+	auto blade_input = &ac_input.rotor_inputs.data[rotor_idx].blade_inputs.data[blade_idx];
+	immutable num_chunks = (twist.length + chunk_size - 1)/chunk_size;
+	if(blade_input.twist_deflection.length != num_chunks) {
+		blade_input.twist_deflection = new Chunk[num_chunks];
+	}
+	foreach(chunk_idx, ref chunk; blade_input.twist_deflection) {
+		foreach(i; 0..chunk_size) {
+			immutable idx = chunk_idx*chunk_size + i;
+			chunk[i] = idx < twist.length ? twist[idx] : 0.0;
+		}
+	}
+}
+
 double get_blade_pitch(ref PyAircraftInputState ac_input, size_t rotor_idx, size_t blade_idx) {
 	return ac_input.rotor_inputs[rotor_idx].blade_pitches[blade_idx];
 }
@@ -1064,6 +1084,7 @@ extern(C) void PydMain() {
 
 	def!set_blade_pitch;
 	def!get_blade_pitch;
+	def!set_blade_twist_deflection;
 	def!get_blade_azimuth;
 
 	def!(create_aircraft_from_vsp!(ArrayContainer.array));

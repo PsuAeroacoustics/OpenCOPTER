@@ -38,6 +38,17 @@ def flapping_at_azimuth(a: list[float], b: list[float], w: float, azimuth: float
 
 	return (h, h_star)
 
+def upward_flapping_at_azimuth(a: list[float], b: list[float], axis_y: float, azimuth: float):
+	"""The upward flapping angle of a blade, and its derivative by azimuth.
+
+	fourier_motion turns the hinge by the series in the blade's own azimuth,
+	the hinge's, about its axis. A blade lies along the x axis of its frame, so
+	a positive angle about +y flaps it down. The azimuth is 180 deg from the
+	standard one (0 downstream), which changes the sign of the odd harmonics.
+	"""
+	h, h_star = flapping_at_azimuth(a, b, 1.0, azimuth)
+	return (-axis_y*h, -axis_y*h_star)
+
 def elastic_twist_at_azimuth(a: list[float], b: list[float], azimuth: float):
 	h = 0
 
@@ -569,6 +580,7 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 
 	blade_flapping = None
 	elastic_twist = None
+	distributed_twist = {}
 
 	# for rotor_idx in range(num_rotors):
 	# 	#write_rotor_vtu(f"{vtu_output_path}/rotor", 1000000000, rotor_idx, vtk_rotors[rotor_idx], vehicle.ac_state.rotor_states[rotor_idx], vehicle.input_state.rotor_inputs[rotor_idx], vehicle.aircraft.rotors[rotor_idx])
@@ -588,9 +600,20 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 		for m in flight_condition["motion"]:
 			if 'blade_element_func' in m:
 				if m['blade_element_func'] == 'flapping':
-					blade_flapping = lambda az, a=m['cos'], b=m['sin']: flapping_at_azimuth(a, b, 1.0, az)
+					hinges = [name for name in wopwop_motion if m['frame'] in (name, name[0:-2])]
+					axis_y = wopwop_motion[hinges[0]]["vector"][1] if hinges else 1.0
+					blade_flapping = lambda az, a=m['cos'], b=m['sin'], axis_y=axis_y: upward_flapping_at_azimuth(a, b, axis_y, az)
 				elif m['blade_element_func'] == 'pitching':
 					elastic_twist = lambda az, a=m['cos'], b=m['sin']: elastic_twist_at_azimuth(a, b, az)
+
+		# Prescribed elastic twist of a rotor's blades, linear in r/R from
+		# zero at the centre: r/R times a Fourier series in the standard
+		# azimuth (0 downstream), radians at the tip.
+		rotor_names = [rotor.frame.name for rotor in vehicle.aircraft.rotors]
+		for twist in flight_condition.get('elastic_twist', []):
+			if twist['rotor'] not in rotor_names:
+				raise ValueError(f"elastic_twist rotor must name a rotor frame ({rotor_names}), not {twist['rotor']!r}")
+			distributed_twist[rotor_names.index(twist['rotor'])] = (list(twist['cos']), list(twist.get('sin', [])))
 
 		z_loading = np.zeros(elements, dtype=np.single)
 		x_loading = np.zeros(elements, dtype=np.single)
@@ -766,9 +789,14 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 						delta_3 = math.radians(flight_condition["delta_3"])
 						pitch += (1 if blade_idx == 0 else -1)*math.tan(delta_3)*betas[rotor_idx, 0, 0]
 					elif blade_flapping is not None:
-						_, flap_rate = blade_flapping(azimuth - math.pi)
-						rotor_input.blade_flapping_rate[blade_idx] = flap_rate
+						# rad/s, positive up.
+						_, flap_rate = blade_flapping(azimuth)
+						rotor_input.blade_flapping_rate[blade_idx] = rotor_input.angular_velocity*flap_rate
 					set_blade_pitch(vehicle.input_state, rotor_idx, blade_idx, pitch)
+					if rotor_idx in distributed_twist:
+						tip_twist = elastic_twist_at_azimuth(*distributed_twist[rotor_idx], azimuth - math.pi)
+						r_blade = np.asarray(get_r(vehicle.aircraft.rotors[rotor_idx].blades[blade_idx]), dtype=float)
+						set_blade_twist_deflection(vehicle.input_state, rotor_idx, blade_idx, (tip_twist*r_blade).tolist())
 
 			step_start = time.perf_counter_ns()
 
@@ -1121,7 +1149,7 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 							blade_dynamic_aoa_distribution[rotor_idx, blade_idx, :] = temp_buffer
 
 						if blade_flapping is not None:
-							(h, h_star) = blade_flapping(blade_azimuth - math.pi)
+							(h, h_star) = blade_flapping(blade_azimuth)
 							blade_flapping_array[rotor_idx, blade_idx, acoustic_iteration] = h
 							blade_flapping_der_array[rotor_idx, blade_idx, acoustic_iteration] = h_star
 
