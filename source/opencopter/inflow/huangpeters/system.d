@@ -6,6 +6,7 @@ import opencopter.inflow;
 import opencopter.inflow.huangpeters;
 import opencopter.inflow.huangpeters.iteration;
 import opencopter.inflow.huangpeters.math;
+import opencopter.inflow.huangpeters.streamtube;
 import opencopter.inflow.huangpeters.velocities;
 import opencopter.math;
 import opencopter.math.blas;
@@ -539,6 +540,41 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 	/// 2/pi of that. Set it before the first step.
 	bool thrust_scaled_loads = false;
 
+	/// Map the field below the disk into the streamtube that the rotor's own
+	/// tip vortices bound (see StreamtubeMap). Off by default.
+	///
+	/// The map needs the field at the strength the thrust calls for and the
+	/// in-plane velocities that contract the wake, and in a multi-rotor the
+	/// other rotors' through-flow. With the map on, thrust_scaled_loads and
+	/// in_plane_velocities that are off, and the other rotors' through-flow,
+	/// are applied with the map's weight (see hover_weight): fully in hover,
+	/// climb and slow descent, not at all past the map's skew, where the model
+	/// stays as it is without the map. The two settings, set on, apply at any
+	/// skew.
+	bool streamtube_mapping = false;
+	package StreamtubeMap streamtube;
+
+	/// The weight of the streamtube map, from the wake skew: 1 in hover,
+	/// climb and slow descent, 0 past StreamtubeMap.no_skew and without the
+	/// map.
+	package double hover_weight() const {
+		return streamtube_mapping ? streamtube.weight : 0.0;
+	}
+
+	/// How much of thrust_scaled_loads and in_plane_velocities applies: all of
+	/// a setting that is on, else hover_weight.
+	package double thrust_scale_weight() const { return thrust_scaled_loads ? 1.0 : hover_weight; }
+	/// ditto
+	package double in_plane_weight() const { return in_plane_velocities ? 1.0 : hover_weight; }
+
+	/// The other rotors' induced flow through this disk, in tip speeds, relaxed
+	/// by interference_relaxation each step towards interference_inflow's.
+	/// With the streamtube map it is added to the model's through-flow by
+	/// hover_weight, as in climb: it sets the model's mass flow and wake skew,
+	/// not its loads, since the blades see the other rotors' vortices directly.
+	package double interference_through_flow = 0;
+	private enum double interference_relaxation = 0.02;
+
 	/// The scale of the blade loads in the pressure coefficients. The disk
 	/// carries a pressure jump of twice the odd pressure field, so a
 	/// coefficient is half that of the jump: 1/4 of the integral of dC_T times
@@ -546,18 +582,24 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 	/// thrust_scaled_loads it is 2/pi of that, as it has always been, and
 	/// the induced velocities are that much too small for the thrust;
 	/// mean_inflow_scale nearly makes up for it in the mean inflow alone.
+	/// With the streamtube map, between the two by thrust_scale_weight.
 	package double load_scale(long m) const {
-		if(thrust_scaled_loads) {
-			return m == 0 ? 0.25 : 0.5;
-		}
-		return m == 0 ? 1.0/(2.0*PI) : 1.0/PI;
+		immutable double w = thrust_scale_weight;
+		immutable double scaled = m == 0 ? 0.25 : 0.5;
+		immutable double old = m == 0 ? 1.0/(2.0*PI) : 1.0/PI;
+		if(w == 1.0) return scaled;
+		if(w == 0.0) return old;
+		return old + w*(scaled - old);
 	}
 
 	/// The mean inflow over the first term of L^-1 M alpha: 2/sqrt(3), for
 	/// C_T/(2 V_T) in steady flow (Peters and He, 1989), with
 	/// thrust_scaled_loads; sqrt(3), the old scale, without.
 	package double mean_inflow_scale() const {
-		return thrust_scaled_loads ? 2.0/sqrt(3.0) : sqrt(3.0);
+		immutable double w = thrust_scale_weight;
+		if(w == 1.0) return 2.0/sqrt(3.0);
+		if(w == 0.0) return sqrt(3.0);
+		return sqrt(3.0) + w*(2.0/sqrt(3.0) - sqrt(3.0));
 	}
 
 	/// A point in the model's coordinates, normalised by the radius: past a
@@ -574,8 +616,27 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 
 	/// The axial induced velocity at a point in model_coordinates.
 	private Chunk axial_inflow_at(immutable Chunk[3] c) {
+		Chunk V = model_axial_inflow_at(c);
+		if(streamtube_mapping) map_axial(c, V);
+		return V;
+	}
+
+	/// ditto, of the model alone, without the streamtube map.
+	private Chunk model_axial_inflow_at(immutable Chunk[3] c) {
 		immutable Chunk V = abs(omega*rotor.radius)*inflow_at_impl(this, c[0], c[1], c[2])[];
 		return V;
+	}
+
+	/// Blend the streamtube map into the axial velocities V at c.
+	private void map_axial(immutable Chunk[3] c, ref Chunk V) const {
+		immutable double tip_speed = abs(omega*rotor.radius);
+		foreach(e; 0..chunk_size) {
+			immutable double z = c[2][e];
+			immutable double b = streamtube.blend(z);
+			if(b == 0.0) continue;
+			immutable double r = sqrt(c[0][e]*c[0][e] + c[1][e]*c[1][e]);
+			V[e] = (1.0 - b)*V[e] + b*tip_speed*streamtube.mapped_axial(r, z);
+		}
 	}
 
 	// Tables for the in-plane velocity: Q with one more column than Qmn_bar
@@ -1685,6 +1746,10 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 		immutable t_scale = abs(omega);
 
 		auto rotor_state = ac_state.rotor_states[].filter!(rs => rs.inflow_model.frame == this.frame).front;
+		size_t own_rotor = 0;
+		foreach(r_idx, ref rs; ac_state.rotor_states) {
+			if(rs.inflow_model.frame == this.frame) own_rotor = r_idx;
+		}
 
 		auto inflow_local_freestream = local_frame.inverse_global_matrix * ac_state.freestream;
 		
@@ -1710,13 +1775,53 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 		advance_ratio = abs(inflow_local_freestream[0])/abs(rotor_input.angular_velocity*rotor.radius);
 		axial_advance_ratio = inflow_local_freestream[2]/abs(rotor_input.angular_velocity*rotor.radius);
 
-		// advance_ratio = rotor_state.advance_ratio;
-		// axial_advance_ratio = -rotor_state.axial_advance_ratio;
+		immutable double w_coupling = hover_weight;
+		if(w_coupling > 0.0 && ac_state.rotor_states.length > 1) {
+			interference_through_flow += interference_relaxation*(interference_inflow(ac_state) - interference_through_flow);
+			axial_advance_ratio += w_coupling*interference_through_flow;
+		}
 
 		compute_loading(rotor_state);
 
 		advance_states(dt*t_scale);
 
+		if(streamtube_mapping) {
+			streamtube.update(this, wake.rotor_wakes[own_rotor], abs(omega)*dt);
+		}
+	}
+
+	/// The disk-area mean of the other rotors' axial induced velocity over
+	/// this disk (positive down through it, as the inflow), in this rotor's
+	/// tip speeds.
+	private double interference_inflow(AS)(auto ref AS ac_state) {
+		enum size_t n_r = 12, n_psi = 12, n = n_r*n_psi;
+		double sum = 0, weights = 0;
+		foreach(ref other; ac_state.rotor_states) {
+			if(other.inflow_model is null || other.inflow_model.frame == this.frame) continue;
+			for(size_t k0 = 0; k0 < n; k0 += chunk_size) {
+				auto p = Vector!(4, Chunk)(1);
+				Chunk w = 0;
+				foreach(e; 0..chunk_size) {
+					immutable size_t k = (k0 + e) % n;
+					immutable double r = ((k % n_r) + 0.5)/n_r, psi = 2.0*PI*(k/n_r)/n_psi;
+					p[0][e] = r*rotor.radius*cos(psi);
+					p[1][e] = r*rotor.radius*sin(psi);
+					p[2][e] = 0;
+					// Area weights; lanes past the last point count for nothing.
+					w[e] = k0 + e < n ? r : 0;
+				}
+				immutable there = other.inflow_model.frame.inverse_global_matrix*(local_frame.global_matrix*p);
+				auto v = other.inflow_model.induced_velocity_at(there);
+				v[3][] = 0;
+				immutable v_here = local_frame.inverse_global_matrix*(other.inflow_model.frame.global_matrix*v);
+				foreach(e; 0..chunk_size) {
+					if(!isFinite(v_here[2][e])) continue;
+					sum += w[e]*v_here[2][e];
+					weights += w[e];
+				}
+			}
+		}
+		return weights > 0 ? sum/weights/abs(omega*rotor.radius) : 0;
 	}
 
 	override void update_wing_circulation(WingStateT!AC wing_state){
@@ -1743,17 +1848,33 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 	}
 
 	/// With in_plane_velocities set, the in-plane components as well as the
-	/// axial one.
+	/// axial one; with the streamtube map, by in_plane_weight.
 	/// The components share one coordinate transform and, below the disk,
 	/// one interpolation of the delayed states.
 	override Vector!(4, Chunk) induced_velocity_at(immutable Vector!(4, Chunk) xyz) {
 		auto v = Vector!(4, Chunk)(0);
 		immutable Chunk[3] c = model_coordinates(xyz[0], xyz[1], xyz[2]);
-		v[2][] = axial_inflow_at(c)[];
-		if(in_plane_velocities) {
+		v[2][] = model_axial_inflow_at(c)[];
+		immutable double w_ip = in_plane_weight;
+		if(w_ip > 0.0) {
 			immutable Chunk[2] v_xy = in_plane_inflow_at(c, true);
-			v[0][] = v_xy[0][];
-			v[1][] = v_xy[1][];
+			v[0][] = w_ip*v_xy[0][];
+			v[1][] = w_ip*v_xy[1][];
+		}
+		if(streamtube_mapping) {
+			Chunk mapped = v[2][];
+			map_axial(c, mapped);
+			if(w_ip > 0.0) {
+				// Along the same streamlines, at the mapped speed.
+				immutable double tip_speed = abs(omega*rotor.radius);
+				foreach(e; 0..chunk_size) {
+					if(mapped[e] == v[2][e]) continue;
+					immutable double ratio = v[2][e] > 1.0e-3*tip_speed ? fmin(1.5, fmax(0.0, mapped[e]/v[2][e])) : 1.0;
+					v[0][e] *= ratio;
+					v[1][e] *= ratio;
+				}
+			}
+			v[2][] = mapped[];
 		}
 		return v;
 	}

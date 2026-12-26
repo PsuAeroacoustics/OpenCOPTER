@@ -247,6 +247,14 @@ class HuangPeters : Inflow {
 		return huang_peters.thrust_scaled_loads;
 	}
 
+	void set_streamtube_mapping(bool enabled) {
+		huang_peters.streamtube_mapping = enabled;
+	}
+
+	bool get_streamtube_mapping() {
+		return huang_peters.streamtube_mapping;
+	}
+
 	double[] in_plane_inflow_at(double x, double y, double z) {
 		auto xyz = Vector!(4, Chunk)(0);
 		xyz[0][] = x;
@@ -3019,6 +3027,19 @@ extern(C) void PydMain() {
 		}),
 		Def!(HuangPeters.get_thrust_scaled_loads, bool function(), Docstring!q{
 			:return: Whether the loads of the model are scaled to the thrust of the rotor.
+		}),
+		Def!(HuangPeters.set_streamtube_mapping, void function(bool), Docstring!q{
+			Map the induced velocity below the disk into the streamtube that the own tip
+			vortices of the rotor bound, keeping the flux through the disk. For hover, climb and slow
+			descent: it fades out between 5 and 15 deg of wake skew, and in fast axial flow, between
+			2 and 5 times the mean inflow. With it, thrust-scaled loads, in-plane velocities and
+			through-flow coupling that are off apply with the weight of the map, so in forward
+			flight the model is as without it. Off by default here; oc_fly turns it on.
+
+			:param enabled: Whether to map the field into the streamtube.
+		}),
+		Def!(HuangPeters.get_streamtube_mapping, bool function(), Docstring!q{
+			:return: Whether the field below the disk is mapped into the streamtube of the rotor.
 		}),
 		Def!(HuangPeters.in_plane_inflow_at, double[] function(double, double, double), Docstring!q{
 			The in-plane components of the induced velocity at one point.

@@ -1058,9 +1058,17 @@ def compute_aero(log_file, args, output_base, do_compute, case, result_queue):
 	#    Huang-Peters induced velocity as well as the axial one.
 	#  inflow_thrust_scaled_loads: scale the loads of the model to the rotor's
 	#    thrust.
+	#  inflow_streamtube: map the field below the disk into the streamtube the
+	#    rotor's own tip vortices bound (hover, climb, slow descent). On by
+	#    default for Huang-Peters rotors. With it, inflow_in_plane and
+	#    inflow_thrust_scaled_loads that are off, and the other rotors'
+	#    through-flow, apply with the map's weight: fully below 5 deg of wake
+	#    skew, not at all past 15 deg, so forward flight is as without the map.
 	all_off = [False]*num_rotors
+	on_for_huang_peters = [isinstance(inflow, HuangPeters) for inflow in rotorcraft_inflows]
 	in_plane = per_rotor_bools(flight_condition, "inflow_in_plane", num_rotors, all_off)
 	thrust_scaled_loads = per_rotor_bools(flight_condition, "inflow_thrust_scaled_loads", num_rotors, all_off)
+	streamtube = per_rotor_bools(flight_condition, "inflow_streamtube", num_rotors, on_for_huang_peters)
 
 	def huang_peters_only(name, r_idx, rotor_inflow):
 		if not isinstance(rotor_inflow, HuangPeters):
@@ -1076,6 +1084,11 @@ def compute_aero(log_file, args, output_base, do_compute, case, result_queue):
 			huang_peters_only("inflow_thrust_scaled_loads", r_idx, rotor_inflow)
 			rotor_inflow.set_thrust_scaled_loads(True)
 			log_file.write(f"Rotor {r_idx}: loads of the inflow model scaled to the thrust\n")
+
+		if streamtube[r_idx]:
+			huang_peters_only("inflow_streamtube", r_idx, rotor_inflow)
+			rotor_inflow.set_streamtube_mapping(True)
+			log_file.write(f"Rotor {r_idx}: field below the disk mapped into the streamtube of its tip vortices, with thrust-scaled loads, in-plane convection and through-flow coupling below 15 deg of wake skew\n")
 
 	wing_inflows = [WingInflow(rotorcraft_system.wings[w_idx], rotorcraft_input_state.wing_inputs[w_idx], wing_lift_surfaces[w_idx]) for w_idx in range(num_wings)]
 	#print(len(wing_inflows))
