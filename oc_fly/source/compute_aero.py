@@ -10,6 +10,7 @@ from libopencopter import *
 from libwopwopd import *
 import wopwop_input_files_generator
 import simulate_aircraft
+from fuselage import set_fuselage
 from simulated_vehicle import SimulatedVehicle
 import numpy as np
 import math
@@ -987,9 +988,11 @@ def compute_aero(log_file, args, output_base, do_compute, case, result_queue):
 	# the the individual blades. There is a series of functions provided
 	# to turn internal state data into a linear array.
 	rotorcraft_state = None
+	fuselage = None
 	if do_compute:
 		rotorcraft_state = CreateAircraftState(num_rotors, num_blades, elements, num_wings, num_wing_parts, span_elements, chord_elements, rotorcraft_system, rotorcraft_inflows, wing_inflows, [math.copysign(1.0, omega) for omega in omegas])
 		rotorcraft_state.freestream = Vec4([flight_condition["V_inf"], 0, 0, 0])
+		fuselage = set_fuselage(rotorcraft_state, rotorcraft_system, flight_condition, args.geom_directory, log_file)
 
 	print(f'num_blades: {num_blades}')
 	a1 = 6.5e-5
@@ -1040,7 +1043,8 @@ def compute_aero(log_file, args, output_base, do_compute, case, result_queue):
 			bwi_params,
 			args.geom_directory,
 			args.blades,
-			case.component_dict
+			case.component_dict,
+			fuselage
 		)
 
 		if do_compute:

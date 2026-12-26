@@ -2904,6 +2904,28 @@ extern(C) void PydMain() {
 		Member!("rotor_states", Docstring!q{An array of :class:`RotorState`, one for each rotor on the aircraft}),
 		Member!"freestream",
 		Member!"forces",
+		Def!(PyAircraftState.set_fuselage, void function(Frame*, const double[]), Docstring!q{
+			Put a fuselage in the flow: source panels on its surface that let no air through,
+			with the freestream and the velocity of the blades and wake of the rotors arriving at it.
+			Its velocity acts on the blades and moves the wake.
+
+			:param frame: The axes of the corners. Must outlive the state
+			:param corners: x, y and z of the four corners of each panel, m, in one list,
+				counter-clockwise seen from outside. A triangle repeats a corner. The panels
+				must close the surface
+		}),
+		Def!(PyAircraftState.set_fuselage_update, void function(size_t), Docstring!q{
+			Solve the flow around the fuselage every so many steps, 1 by default. It stays as it
+			is in between.
+		}),
+		Def!(PyAircraftState.fuselage_pressures, double[] function(), Docstring!q{
+			Pressure at the center of each panel of the fuselage less that far upstream, over
+			density, m^2/s^2.
+		}),
+		Def!(PyAircraftState.fuselage_velocities, double[] function(), Docstring!q{
+			Velocity of the air at the center of each panel of the fuselage, m/s: x, y and z in
+			the frame of the fuselage for each, in one list.
+		}),
 		Member!("wing_states", Docstring!q{An arrat of :class:`WingState`, one for each wing})
 	);
 

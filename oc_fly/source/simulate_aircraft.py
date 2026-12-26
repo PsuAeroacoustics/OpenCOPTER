@@ -66,7 +66,7 @@ def elastic_twist_at_azimuth(a: list[float], b: list[float], azimuth: float):
 	h, _ = fourier_series(a, b, 1.0, azimuth)
 	return h
 
-def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write_wake, output_base, vtu_output_path, wopwop_output_path, do_compute, flight_condition, computational_parameters, observer, acoustics, wake_lengths, results, wopwop_motion, bwi_params, geom_directory, blade_output = "both", component_dict = {}):
+def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write_wake, output_base, vtu_output_path, wopwop_output_path, do_compute, flight_condition, computational_parameters, observer, acoustics, wake_lengths, results, wopwop_motion, bwi_params, geom_directory, blade_output = "both", component_dict = {}, fuselage = None):
 	if not path.isdir(wopwop_output_path):
 		makedirs(wopwop_output_path, exist_ok=True)
 
@@ -423,6 +423,9 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 	# revolutions, for hub loads such as the in-plane force and the flap
 	# hinge moment.
 	track_blade_loads = bool(results.get('blade_load_history', False))
+	track_fuselage = fuselage is not None and (write_wake or bool(results.get('fuselage_pressure_history', False)))
+	if fuselage is not None:
+		vehicle.ac_state.set_fuselage_update(max(1, round(fuselage.update_angle/float(np.max(d_psi)))))
 
 	start_recording = False
 	done_recording = False
@@ -810,6 +813,10 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 						r_blade = np.asarray(get_r(vehicle.aircraft.rotors[rotor_idx].blades[blade_idx]), dtype=float)
 						set_blade_twist_deflection(vehicle.input_state, rotor_idx, blade_idx, (tip_twist*r_blade).tolist())
 
+			if converged and fuselage is not None and acoustic_iteration == 0:
+				# Smooth loads for the acoustics, and pressures at every step.
+				vehicle.ac_state.set_fuselage_update(1)
+
 			step_start = time.perf_counter_ns()
 
 			# print('before step iteration:', iteration)
@@ -1015,7 +1022,10 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 				collective_pitch_array[:len(applied_collective), acoustic_iteration] = applied_collective
 
 				# print('converged: acoustic_iteration:', acoustic_iteration);
-				if write_wake and (converged_revolutions >= (post_conv_revolutions - 1)):
+				write_vtu = write_wake and (converged_revolutions >= (post_conv_revolutions - 1))
+				if track_fuselage:
+					fuselage.save(vehicle.ac_state, acoustic_iteration if write_vtu else None)
+				if write_vtu:
 					for rotor_idx in range(num_rotors):
 						print("writing rotor and wake vtu")
 						if blade_output != "surface":
@@ -1596,6 +1606,17 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 	result_dictionary["blade_induced_drag_distribution"] = blade_induced_drag_distribution
 	result_dictionary["blade_profile_drag_distribution"] = blade_profile_drag_distribution
 	result_dictionary["blade_dynamic_aoa_distribution"] = blade_dynamic_aoa_distribution
+
+	if track_fuselage and fuselage.pressure:
+		fuselage.write_vtp(f"{vtu_output_path}/fuselage", vehicle.aircraft.root_frame)
+		force = fuselage.forces(atmo.density)
+		# Steps x panels, steps x 3 (N, in the aircraft's frame), and the panels.
+		result_dictionary["fuselage_c_p"] = fuselage.pressure_coefficients()
+		result_dictionary["fuselage_force"] = force
+		result_dictionary["fuselage_panel_center"] = fuselage.center
+		result_dictionary["fuselage_panel_normal"] = fuselage.normal
+		result_dictionary["fuselage_panel_area"] = fuselage.area
+		log_file.write(f"Fuselage force from its pressures, mean over the saved steps: {', '.join(f'{f:.1f}' for f in force.mean(axis=0))} N\n")
 
 	if track_blade_loads:
 		# The normal (dC_T) and in-plane (dC_Db, positive against the rotation)

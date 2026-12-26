@@ -395,6 +395,34 @@ void oc_aircraft_state_destroy(OC_AircraftState* state);
 void oc_aircraft_state_set_freestream(OC_AircraftState* state, const OC_Vec4* freestream);
 void oc_aircraft_state_get_freestream(const OC_AircraftState* state, OC_Vec4* result_out);
 
+/*
+ * A fuselage, in potential flow: source panels on its surface that let no air
+ * through, with the freestream and the velocity of the rotors' blades and wake
+ * arriving at it. Its velocity acts on the blades and moves the wake. There is
+ * none by default.
+ *
+ * set_fuselage: corners holds x, y and z of the four corners of each panel, m,
+ * in the axes of frame, counter-clockwise seen from outside (12*num_panels
+ * values; a triangle repeats a corner). The panels must close the surface. The
+ * frame must outlive the state.
+ *
+ * set_fuselage_update: the flow around the fuselage is solved every `steps`
+ * steps, 1 by default, and stays as it is in between.
+ *
+ * get_fuselage_pressures: the pressure at the center of each panel less that
+ * far upstream, over density, m^2/s^2 (num_panels values).
+ * get_fuselage_velocities: the velocity of the air there, x, y and z in the
+ * axes of frame for each panel, m/s (3*num_panels values).
+ *
+ * These return 0, or -1 for a null argument, invalid values or no fuselage.
+ * fuselage_panels returns the number of panels, 0 without a fuselage.
+ */
+int oc_aircraft_state_set_fuselage(OC_AircraftState* state, OC_Frame* frame, const double* corners, size_t num_panels);
+int oc_aircraft_state_set_fuselage_update(OC_AircraftState* state, size_t steps);
+size_t oc_aircraft_state_fuselage_panels(const OC_AircraftState* state);
+int oc_aircraft_state_get_fuselage_pressures(const OC_AircraftState* state, double* pressures_out);
+int oc_aircraft_state_get_fuselage_velocities(const OC_AircraftState* state, double* velocities_out);
+
 // ========================================================================
 //  State accessors
 // ========================================================================

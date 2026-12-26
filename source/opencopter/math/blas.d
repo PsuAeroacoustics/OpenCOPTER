@@ -90,9 +90,21 @@ extern(C)
     void cblas_zsymm(const(CBLAS_ORDER), const(CBLAS_SIDE), const(CBLAS_UPLO), const(int), const(int), const(void)*, const(void)*, const(int), const(void)*, const(int), const(void)*, void*, const(int)) @nogc nothrow;
     void cblas_csymm(const(CBLAS_ORDER), const(CBLAS_SIDE), const(CBLAS_UPLO), const(int), const(int), const(void)*, const(void)*, const(int), const(void)*, const(int), const(void)*, void*, const(int)) @nogc nothrow;
     void cblas_dsymm(const(CBLAS_ORDER), const(CBLAS_SIDE), const(CBLAS_UPLO), const(int), const(int), const(double), const(double)*, const(int), const(double)*, const(int), const(double), double*, const(int)) @nogc nothrow;
-    // macOS Accelerate has no OpenBLAS-style thread-count control; no-op there.
     version(OSX) {
-        extern(D) void openblas_set_num_threads(int) @nogc nothrow {}
+        // Accelerate has one thread or its own choice. Its threads crash in a
+        // forked process, as oc_fly's cases are, once a matrix is large enough
+        // for it to use them.
+        extern(D) void openblas_set_num_threads(int threads) @nogc nothrow {
+            import core.sys.posix.dlfcn : dlopen, dlsym, RTLD_LAZY;
+            import core.sys.posix.stdlib : setenv;
+            if(threads != 1) return;
+            // Only macOS 15 and later have the function. Accelerate reads the
+            // variable once, at its first use.
+            alias Set = extern(C) int function(uint) @nogc nothrow;
+            enum uint BLAS_THREADING_SINGLE_THREADED = 1;
+            if(auto set = cast(Set)dlsym(dlopen(null, RTLD_LAZY), "BLASSetThreading")) set(BLAS_THREADING_SINGLE_THREADED);
+            else setenv("VECLIB_MAXIMUM_THREADS", "1", 0);
+        }
     } else {
         void openblas_set_num_threads(int) @nogc nothrow;
     }
