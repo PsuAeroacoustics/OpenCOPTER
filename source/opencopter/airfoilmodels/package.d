@@ -94,17 +94,6 @@ class AirfoilModel {
 	}
 
 	/++
-	 +	The section's linear lift-curve slope at a given Mach number. The default
-	 +	is Mach-independent; CompressibleAirfoil includes the Prandtl-Glauert
-	 +	factor. Note that the blade-element solution does not use it: the
-	 +	Weissinger-L circulation carries its own 2 pi, and lift_curve_slope()
-	 +	converts the circulation back to an effective angle.
-	 +/
-	double lift_curve_slope_at(double mach) {
-		return lift_curve_slope();
-	}
-
-	/++
 	 +	True when the model's data already carries its Mach dependence (a C81
 	 +	deck), so a Prandtl-Glauert correction must not be layered on top.
 	 +/

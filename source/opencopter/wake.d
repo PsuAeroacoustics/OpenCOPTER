@@ -175,6 +175,13 @@ template is_wake(A) {
 
 alias Wake = WakeT!(ArrayContainer.none);
 
+/// The same value for each of num_rotors rotors.
+private size_t[] per_rotor(size_t num_rotors, size_t value) {
+	auto values = new size_t[num_rotors];
+	values[] = value;
+	return values;
+}
+
 /++
  +	Holds the wake data for the specified number of rotors. This represents a single timestep
  +/
@@ -182,87 +189,19 @@ struct WakeT(ArrayContainer AC) {
 
 	mixin ArrayDeclMixin!(AC, RotorWakeT!(AC), "rotor_wakes");
 
-	double[][] smoothing_buffer;
-	double[][] raw_buffer;
-	// Nitya: WHAT ARE THESE BUFFERS FOR?
-
+	// The scalar forms give every rotor the same blade count or wake length.
 	this(size_t num_rotors, size_t num_blades, size_t wake_history, size_t radial_elements, const(size_t[]) shed_history, const(size_t[]) shed_release) {
-
-		immutable actual_wake_history = wake_history%chunk_size == 0 ? wake_history : wake_history + (chunk_size - wake_history%chunk_size);
-		immutable actual_radial_elements = radial_elements%chunk_size == 0 ? radial_elements : radial_elements + (chunk_size - radial_elements%chunk_size);
-
-		mixin(array_ctor_mixin!(AC, "RotorWakeT!(AC)", "rotor_wakes", "num_rotors"));
-		foreach(r_idx, ref rotor_wake; rotor_wakes) {
-			rotor_wake = RotorWakeT!AC(num_blades, actual_radial_elements, shed_release[r_idx], num_rotors);
-			foreach(ref filament; rotor_wake.tip_vortices) {
-				filament = VortexFilamentT!AC(actual_wake_history);
-			}
-
-			foreach(ref shed_vortex; rotor_wake.shed_vortices) {
-				shed_vortex = ShedVortexT!AC(actual_radial_elements, shed_history[r_idx]);
-			}
-			// 09/02: Nitya
-			
-			foreach(ref interaction; rotor_wake.interaction_perRotor) {
-			 	interaction = VortexInteraction_multiRotorT!AC(num_blades, num_blades, actual_wake_history, actual_radial_elements);
-			}
-
-			smoothing_buffer ~= new double[actual_wake_history];
-			raw_buffer ~= new double[actual_wake_history];
-		}
+		this(num_rotors, per_rotor(num_rotors, num_blades), per_rotor(num_rotors, wake_history), radial_elements, shed_history, shed_release);
 	}
 
+	/// ditto
 	this(size_t num_rotors, size_t num_blades, const(size_t[]) wake_history, size_t radial_elements, const(size_t[]) shed_history, const(size_t[]) shed_release) {
-
-		auto actual_wake_history = wake_history.map!(w => w%chunk_size == 0 ? w : w + (chunk_size - w%chunk_size)).array;
-		// Nitya: WHAT IS wake_history.map??
-
-		immutable actual_radial_elements = radial_elements%chunk_size == 0 ? radial_elements : radial_elements + (chunk_size - radial_elements%chunk_size);
-
-		mixin(array_ctor_mixin!(AC, "RotorWakeT!(AC)", "rotor_wakes", "num_rotors"));
-		foreach(r_idx, ref rotor_wake; rotor_wakes) {
-
-			rotor_wake = RotorWakeT!AC(num_blades, actual_radial_elements, shed_release[r_idx], num_rotors);
-			foreach(ref filament; rotor_wake.tip_vortices) {
-				filament = VortexFilamentT!AC(actual_wake_history[r_idx]);
-			}
-
-			foreach(ref shed_vortex; rotor_wake.shed_vortices) {
-				shed_vortex = ShedVortexT!AC(actual_radial_elements, shed_history[r_idx]);
-			}
-			// 09/02: Nitya
-			foreach(ref interaction; rotor_wake.interaction_perRotor) {
-			 	interaction = VortexInteraction_multiRotorT!AC(num_blades, num_blades, actual_wake_history[r_idx], actual_radial_elements);
-			}
-
-			smoothing_buffer ~= new double[actual_wake_history[r_idx]];
-			raw_buffer ~= new double[actual_wake_history[r_idx]];
-		}
+		this(num_rotors, per_rotor(num_rotors, num_blades), wake_history, radial_elements, shed_history, shed_release);
 	}
 
+	/// ditto
 	this(size_t num_rotors, const(size_t[]) num_blades, size_t wake_history, size_t radial_elements, const(size_t[]) shed_history, const(size_t[]) shed_release) {
-
-		immutable actual_wake_history = wake_history%chunk_size == 0 ? wake_history : wake_history + (chunk_size - wake_history%chunk_size);
-		immutable actual_radial_elements = radial_elements%chunk_size == 0 ? radial_elements : radial_elements + (chunk_size - radial_elements%chunk_size);
-
-		mixin(array_ctor_mixin!(AC, "RotorWakeT!(AC)", "rotor_wakes", "num_rotors"));
-		foreach(r_idx, ref rotor_wake; rotor_wakes) {
-			rotor_wake = RotorWakeT!AC(num_blades[r_idx], actual_radial_elements, shed_release[r_idx], num_rotors);
-			foreach(ref filament; rotor_wake.tip_vortices) {
-				filament = VortexFilamentT!AC(actual_wake_history);
-			}
-
-			foreach(ref shed_vortex; rotor_wake.shed_vortices) {
-				shed_vortex = ShedVortexT!AC(actual_radial_elements, shed_history[r_idx]);
-			}
-			// 09/02: Nitya
-			foreach(r_idx2, ref interaction; rotor_wake.interaction_perRotor) {
-			 	interaction = VortexInteraction_multiRotorT!AC(num_blades[r_idx], num_blades[r_idx2], actual_wake_history, actual_radial_elements);
-			}
-
-			smoothing_buffer ~= new double[actual_wake_history];
-			raw_buffer ~= new double[actual_wake_history];
-		}
+		this(num_rotors, num_blades, per_rotor(num_rotors, wake_history), radial_elements, shed_history, shed_release);
 	}
 
 	this(size_t num_rotors, const(size_t[]) num_blades, const(size_t[]) wake_history, size_t radial_elements, const(size_t[]) shed_history, const(size_t[]) shed_release) {
@@ -276,7 +215,6 @@ struct WakeT(ArrayContainer AC) {
 
 			rotor_wake = RotorWakeT!AC(num_blades[r_idx], actual_radial_elements, shed_release[r_idx], num_rotors);
 			foreach(ref filament; rotor_wake.tip_vortices) {
-				debug writeln("filament:", filament);
 				filament = VortexFilamentT!AC(actual_wake_history[r_idx]);
 			}
 
@@ -289,8 +227,6 @@ struct WakeT(ArrayContainer AC) {
 			 	interaction = VortexInteraction_multiRotorT!AC(num_blades[r_idx], num_blades[r_idx2], actual_wake_history[r_idx], actual_radial_elements);
 			}
 
-			smoothing_buffer ~= new double[actual_wake_history[r_idx]];
-			raw_buffer ~= new double[actual_wake_history[r_idx]];
 		}
 	}
 }
@@ -320,42 +256,6 @@ struct WakeHistoryT(ArrayContainer AC) {
 	immutable double a1 =  6.5e-5;
 	bool hybrid = false;
 
-	this(size_t num_rotors, size_t num_blades, size_t wake_history, size_t time_history, size_t radial_elements, const(size_t[]) shed_history, const(size_t[]) shed_release, double _a1 = 6.5e-5, bool hybrid = false) {
-
-		this.hybrid = hybrid;
-		a1 = _a1;
-
-		mixin(array_ctor_mixin!(AC, "WakeT!(AC)", "history", "time_history"));
-
-		foreach(ref wake; history) {
-			wake = WakeT!AC(num_rotors, num_blades, wake_history, radial_elements, shed_history, shed_release);
-		}
-	}
-
-	this(size_t num_rotors, size_t num_blades, const(size_t[]) wake_history, size_t time_history, size_t radial_elements, const(size_t[]) shed_history, const(size_t[]) shed_release, double _a1 = 6.5e-5, bool hybrid = false) {
-
-		this.hybrid = hybrid;
-		a1 = _a1;
-
-		mixin(array_ctor_mixin!(AC, "WakeT!(AC)", "history", "time_history"));
-
-		foreach(ref wake; history) {
-			wake = WakeT!AC(num_rotors, num_blades, wake_history, radial_elements, shed_history, shed_release);
-		}
-	}
-
-	this(size_t num_rotors, const(size_t[]) num_blades, size_t wake_history, size_t time_history, size_t radial_elements, const(size_t[]) shed_history, const(size_t[]) shed_release, double _a1 = 6.5e-5, bool hybrid = false) {
-
-		this.hybrid = hybrid;
-		a1 = _a1;
-
-		mixin(array_ctor_mixin!(AC, "WakeT!(AC)", "history", "time_history"));
-
-		foreach(ref wake; history) {
-			wake = WakeT!AC(num_rotors, num_blades, wake_history, radial_elements, shed_history, shed_release);
-		}
-	}
-
 	this(size_t num_rotors, const(size_t[]) num_blades, const(size_t[]) wake_history, size_t time_history, size_t radial_elements, const(size_t[]) shed_history, const(size_t[]) shed_release, double _a1 = 6.5e-5, bool hybrid = false) {
 
 		this.hybrid = hybrid;
@@ -366,6 +266,21 @@ struct WakeHistoryT(ArrayContainer AC) {
 		foreach(ref wake; history) {
 			wake = WakeT!AC(num_rotors, num_blades, wake_history, radial_elements, shed_history, shed_release);
 		}
+	}
+
+	// The scalar forms give every rotor the same blade count or wake length.
+	this(size_t num_rotors, size_t num_blades, size_t wake_history, size_t time_history, size_t radial_elements, const(size_t[]) shed_history, const(size_t[]) shed_release, double _a1 = 6.5e-5, bool hybrid = false) {
+		this(num_rotors, per_rotor(num_rotors, num_blades), per_rotor(num_rotors, wake_history), time_history, radial_elements, shed_history, shed_release, _a1, hybrid);
+	}
+
+	/// ditto
+	this(size_t num_rotors, size_t num_blades, const(size_t[]) wake_history, size_t time_history, size_t radial_elements, const(size_t[]) shed_history, const(size_t[]) shed_release, double _a1 = 6.5e-5, bool hybrid = false) {
+		this(num_rotors, per_rotor(num_rotors, num_blades), wake_history, time_history, radial_elements, shed_history, shed_release, _a1, hybrid);
+	}
+
+	/// ditto
+	this(size_t num_rotors, const(size_t[]) num_blades, size_t wake_history, size_t time_history, size_t radial_elements, const(size_t[]) shed_history, const(size_t[]) shed_release, double _a1 = 6.5e-5, bool hybrid = false) {
+		this(num_rotors, num_blades, per_rotor(num_rotors, wake_history), time_history, radial_elements, shed_history, shed_release, _a1, hybrid);
 	}
 
 	void push_back_wake() {
@@ -411,19 +326,6 @@ double[] get_wake_component(string value, VF)(auto ref VF filament) {
 		mixin("d[out_start_idx..out_end_idx] = chunk."~value~"[0..in_end_idx];");
 	}
 	return d;
-}
-
-void set_wake_component(string value, VF)(auto ref VF filament, double[] data) {
-	foreach(c_idx, ref chunk; filament.chunks) {
-		immutable out_start_idx = c_idx*chunk_size;
-
-		immutable remaining = data.length - out_start_idx;
-		
-		immutable out_end_idx = remaining > chunk_size ? (c_idx + 1)*chunk_size : out_start_idx + remaining;
-		immutable in_end_idx = remaining > chunk_size ? chunk_size : remaining;
-
-		mixin("chunk."~value~"[0..in_end_idx] = data[out_start_idx..out_end_idx];");
-	}
 }
 
 void get_wake_component(string value, VF)(auto ref VF filament, double[] d) {
@@ -1134,15 +1036,14 @@ struct TrailedWakeRelease {
  +	The trailed-wake release of a blade with element radii r (increasing)
  +	and bound circulation gamma: the tip vortex carries the signed peak
  +	circulation, and num_inboard trailers return it between the root r_root
- +	and the same peak element. With centroid_release the tip vortex leaves
- +	from the centroid of the outboard circulation drop, otherwise from the
- +	tip.
+ +	and the same peak element. The tip vortex leaves from the centroid of
+ +	the outboard circulation drop.
  +/
-TrailedWakeRelease trailed_wake_release(const double[] r, const double[] gamma, double r_root, size_t num_inboard, bool centroid_release) {
+TrailedWakeRelease trailed_wake_release(const double[] r, const double[] gamma, double r_root, size_t num_inboard) {
 	assert(r.length == gamma.length && r.length > 0);
 	TrailedWakeRelease release;
 	release.peak = find_circulation_peak(gamma);
-	release.tip_r = centroid_release ? outboard_release_radius(r, gamma, release.peak.index) : 1.0;
+	release.tip_r = outboard_release_radius(r, gamma, release.peak.index);
 	if(num_inboard > 0) {
 		release.inboard = inboard_trailer_releases(r, gamma, release.peak.index, r_root, num_inboard);
 	}
@@ -1167,7 +1068,7 @@ unittest {
 					g[e] = sign*(e <= pk ? (r[e] - r_root)/(r[pk] - r_root) : 1.0 - 0.5*(r[e] - r[pk])/(1.0 - r[pk]));
 				}
 				foreach(n_in; [0UL, 1, 2, 4]) {
-					auto rel = trailed_wake_release(r, g, r_root, n_in, true);
+					auto rel = trailed_wake_release(r, g, r_root, n_in);
 					assert(rel.peak.index == pk && !rel.peak.unloaded);
 					assert(rel.peak.gamma == g[pk], "signed peak");
 					assert(rel.tip_r >= r[pk] && rel.tip_r <= 1.0);
@@ -1178,15 +1079,12 @@ unittest {
 					}
 					if(n_in > 0) assert(abs(total) < 1.0e-12, "zero net trailed circulation");
 				}
-				// Legacy releases the tip vortex at the tip, with the same peak.
-				auto legacy = trailed_wake_release(r, g, r_root, 0, false);
-				assert(legacy.tip_r == 1.0 && legacy.peak.gamma == g[pk]);
 			}
 		}
 		// No loading: no circulation anywhere, the tip vortex at the tip.
 		auto zero = new double[ne];
 		zero[] = 0;
-		auto rel0 = trailed_wake_release(r, zero, r_root, 2, true);
+		auto rel0 = trailed_wake_release(r, zero, r_root, 2);
 		assert(rel0.peak.unloaded && rel0.peak.gamma == 0 && rel0.tip_r == 1.0);
 		foreach(t; rel0.inboard) assert(t.gamma == 0 && t.r >= r_root && t.r <= 1.0);
 	}
@@ -1202,7 +1100,7 @@ unittest {
 			immutable double x = (r[e] - r_root)/(1.0 - r_root);
 			g[e] = sin(PI*x)*(1.0 + 1.5*x);
 		}
-		auto rel = trailed_wake_release(r, g, r_root, 1, true);
+		auto rel = trailed_wake_release(r, g, r_root, 1);
 		tip_r ~= rel.tip_r;
 		tip_g ~= rel.peak.gamma;
 		in_r ~= rel.inboard[0].r;
@@ -1216,9 +1114,8 @@ unittest {
 /++
  +	Global position of the blade state at radius r_query, linear between
  +	elements. Outboard of the last element the position is extrapolated
- +	along the last two, so a release near the tip (the legacy tip vortex at
- +	1 - r_0/16) stays at its radius on grids whose last element lies further
- +	inboard; on a straight blade this is the blade-frame point. Inboard of
+ +	along the last two, so a release near the tip stays at its radius on
+ +	grids whose last element lies further inboard; on a straight blade this is the blade-frame point. Inboard of
  +	the first element the first element's position is returned.
  +/
 double[3] blade_state_position_at(BS)(auto ref BS blade_state, const double[] r_elements, double r_query) {
@@ -1255,30 +1152,6 @@ immutable double alpha_l = 1.25643;
 import core.thread;
 import core.sync.barrier;
 
-void smooth_wake_component(string component, VF)(auto ref VF filament, double[] raw_buffer, double[] smooth_buffer, long window_size) {
-	get_wake_component!component(filament, raw_buffer);
-
-	foreach(idx; 0..window_size/2) {
-		smooth_buffer[idx] = raw_buffer[idx];
-	}
-
-	foreach(idx; window_size/2..raw_buffer.length - window_size/2) {
-		double ave = 0;
-		foreach(sub_idx; -window_size/2..window_size/2) {
-			if(!raw_buffer[idx + sub_idx].isNaN) {
-				ave += raw_buffer[idx + sub_idx];
-			}
-		}
-		smooth_buffer[idx] = ave/window_size.to!double;
-	}
-
-	foreach(idx; raw_buffer.length - window_size/2..raw_buffer.length) {
-		smooth_buffer[idx] = raw_buffer[idx];
-	}
-
-	set_wake_component!component(filament, smooth_buffer);
-}
-
 void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, ref AircraftStateT!AC ac_state, ref AircraftInputStateT!AC ac_input_state, ref WakeHistoryT!AC wake_history, immutable Atmosphere atmo, size_t time_step, double dt) {
 
 	static import std.math;
@@ -1299,9 +1172,6 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 			// overrides the rotor's value for its blade.
 			immutable double r_0_nd = ac_input_state.rotor_inputs[rotor_idx].effective_r_0(blade_idx);
 			immutable double release_r0 = r_0_nd*ac.rotors[rotor_idx].radius;
-			// Release radius of the tip vortex (non-dimensional), as before:
-			// r_0/16 inboard of the tip.
-			immutable double release_r = 1.0 - r_0_nd/16.0;
 			
 			// tip vortex is accessed here
 			static if(AC == ArrayContainer.none) {
@@ -1357,104 +1227,71 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 					wake_history.history[0].rotor_wakes[rotor_idx].last_gammas[blade_idx][c_idx][] = blade_state.chunks[c_idx].gamma[];
 				}
 
-				foreach(shed_idx, ref shed_filament; wake_history.history[0].rotor_wakes[rotor_idx].shed_vortices[blade_idx].shed_filaments[1..$]) {
+			}
 
-					auto last_shed_filament = wake_history.history[1].rotor_wakes[rotor_idx].shed_vortices[blade_idx].shed_filaments.ptr_at_idx(shed_idx);
+			// Convect the shed filaments. On a release step each moves one place
+			// down the history, from where the previous step left it, and the
+			// oldest is dropped; otherwise they move in place.
+			immutable bool released = time_step % wake_history.history[0].rotor_wakes[rotor_idx].shed_update_rate == 0;
+			auto shed_filaments = wake_history.history[0].rotor_wakes[rotor_idx].shed_vortices[blade_idx].shed_filaments[released ? 1 : 0..$];
+			foreach(shed_idx, ref shed_filament; shed_filaments) {
 
-					foreach(c_idx, ref chunk; last_shed_filament.chunks) {
+				auto source_filament = released
+					? wake_history.history[1].rotor_wakes[rotor_idx].shed_vortices[blade_idx].shed_filaments.ptr_at_idx(shed_idx)
+					: wake_history.history[0].rotor_wakes[rotor_idx].shed_vortices[blade_idx].shed_filaments.ptr_at_idx(shed_idx);
 
-						auto global_infow = Vector!(4, Chunk)(0);
+				foreach(c_idx, ref chunk; source_filament.chunks) {
 
-						foreach(i_rotor_idx, ref interacting_rotor; ac_state.rotor_states) {
-							auto xyz_chunk = Vector!(4, Chunk)(1);
+					auto global_infow = Vector!(4, Chunk)(0);
 
-							xyz_chunk.mData[0][] = chunk.x[];
-							xyz_chunk.mData[1][] = chunk.y[];
-							xyz_chunk.mData[2][] = chunk.z[];
+					foreach(i_rotor_idx, ref interacting_rotor; ac_state.rotor_states) {
+						auto xyz_chunk = Vector!(4, Chunk)(1);
 
-							auto xyz_tpp = interacting_rotor.inflow_model.frame.inverse_global_matrix * xyz_chunk;  //back corrected!!
+						xyz_chunk.mData[0][] = chunk.x[];
+						xyz_chunk.mData[1][] = chunk.y[];
+						xyz_chunk.mData[2][] = chunk.z[];
 
-							immutable local_inflow = interacting_rotor.inflow_model.induced_velocity_at(xyz_tpp);
+						auto xyz_tpp = interacting_rotor.inflow_model.frame.inverse_global_matrix * xyz_chunk;  //back corrected!!
 
-							global_infow += interacting_rotor.inflow_model.frame.global_matrix * local_inflow;  //back corrected!!
-						}
+						immutable local_inflow = interacting_rotor.inflow_model.induced_velocity_at(xyz_tpp);
 
-						if(ac_state.fuselage !is null) {
-							global_infow += ac_state.fuselage.velocity_at(chunk.x, chunk.y, chunk.z);
-						}
+						global_infow += interacting_rotor.inflow_model.frame.global_matrix * local_inflow;  //back corrected!!
+					}
 
-						immutable Chunk v_x = freestream[0] + global_infow[0][];
-						immutable Chunk v_y = freestream[1] + global_infow[1][];
-						immutable Chunk v_z = freestream[2] + global_infow[2][];
+					if(ac_state.fuselage !is null) {
+						global_infow += ac_state.fuselage.velocity_at(chunk.x, chunk.y, chunk.z);
+					}
 
+					immutable Chunk v_x = freestream[0] + global_infow[0][];
+					immutable Chunk v_y = freestream[1] + global_infow[1][];
+					immutable Chunk v_z = freestream[2] + global_infow[2][];
+
+					if(released) {
 						shed_filament.chunks[c_idx].gamma[] = chunk.gamma[];
 						shed_filament.chunks[c_idx].l_0[] = chunk.l_0[];
 						shed_filament.chunks[c_idx].phi[] = chunk.phi[];
 						shed_filament.chunks[c_idx].r_0[] = chunk.r_0[];
 						shed_filament.chunks[c_idx].r_c[] = chunk.r_c[];
-						shed_filament.chunks[c_idx].x[] = chunk.x[] + dt*v_x[];
-						shed_filament.chunks[c_idx].y[] = chunk.y[] + dt*v_y[];
-						shed_filament.chunks[c_idx].z[] = chunk.z[] + dt*v_z[];
-						shed_filament.chunks[c_idx].v_z[] = v_z[];
-
-						shed_filament.chunks[c_idx].dx[0..$-1] = shed_filament.chunks[c_idx].x[1..$] - shed_filament.chunks[c_idx].x[0..$-1];
-						shed_filament.chunks[c_idx].dy[0..$-1] = shed_filament.chunks[c_idx].y[1..$] - shed_filament.chunks[c_idx].y[0..$-1];
-						shed_filament.chunks[c_idx].dz[0..$-1] = shed_filament.chunks[c_idx].z[1..$] - shed_filament.chunks[c_idx].z[0..$-1];
-
-						if(c_idx > 0) {
-							shed_filament.chunks[c_idx - 1].dx[$-1] = shed_filament.chunks[c_idx].x[0] - shed_filament.chunks[c_idx - 1].x[$-1];
-							shed_filament.chunks[c_idx - 1].dy[$-1] = shed_filament.chunks[c_idx].y[0] - shed_filament.chunks[c_idx - 1].y[$-1];
-							shed_filament.chunks[c_idx - 1].dz[$-1] = shed_filament.chunks[c_idx].z[0] - shed_filament.chunks[c_idx - 1].z[$-1];
-						}
 					}
+					shed_filament.chunks[c_idx].x[] = chunk.x[] + dt*v_x[];
+					shed_filament.chunks[c_idx].y[] = chunk.y[] + dt*v_y[];
+					shed_filament.chunks[c_idx].z[] = chunk.z[] + dt*v_z[];
+					shed_filament.chunks[c_idx].v_z[] = v_z[];
 
-					shed_filament.chunks[$-1].r_c[$-1] = 1.5*ac.rotors[rotor_idx].blades[blade_idx].average_chord;
-					shed_filament.chunks[$-1].phi[$-1] = 0;
+					shed_filament.chunks[c_idx].dx[0..$-1] = shed_filament.chunks[c_idx].x[1..$] - shed_filament.chunks[c_idx].x[0..$-1];
+					shed_filament.chunks[c_idx].dy[0..$-1] = shed_filament.chunks[c_idx].y[1..$] - shed_filament.chunks[c_idx].y[0..$-1];
+					shed_filament.chunks[c_idx].dz[0..$-1] = shed_filament.chunks[c_idx].z[1..$] - shed_filament.chunks[c_idx].z[0..$-1];
+
+					if(c_idx > 0) {
+						shed_filament.chunks[c_idx - 1].dx[$-1] = shed_filament.chunks[c_idx].x[0] - shed_filament.chunks[c_idx - 1].x[$-1];
+						shed_filament.chunks[c_idx - 1].dy[$-1] = shed_filament.chunks[c_idx].y[0] - shed_filament.chunks[c_idx - 1].y[$-1];
+						shed_filament.chunks[c_idx - 1].dz[$-1] = shed_filament.chunks[c_idx].z[0] - shed_filament.chunks[c_idx - 1].z[$-1];
+					}
 				}
 
-			} else {
-				foreach(shed_idx, ref shed_filament; wake_history.history[0].rotor_wakes[rotor_idx].shed_vortices[blade_idx].shed_filaments) {
-
-					foreach(c_idx, ref chunk; shed_filament.chunks) {
-
-						auto global_infow = Vector!(4, Chunk)(0);
-
-						foreach(i_rotor_idx, ref interacting_rotor; ac_state.rotor_states) {
-							auto xyz_chunk = Vector!(4, Chunk)(1);
-							xyz_chunk.mData[0][] = chunk.x[];
-							xyz_chunk.mData[1][] = chunk.y[];
-							xyz_chunk.mData[2][] = chunk.z[];
-
-							auto xyz_tpp = interacting_rotor.inflow_model.frame.inverse_global_matrix * xyz_chunk; //back corrected!!
-
-							immutable local_inflow = interacting_rotor.inflow_model.induced_velocity_at(xyz_tpp);
-
-							global_infow += interacting_rotor.inflow_model.frame.global_matrix * local_inflow; //back corrected!!
-						}
-
-						if(ac_state.fuselage !is null) {
-							global_infow += ac_state.fuselage.velocity_at(chunk.x, chunk.y, chunk.z);
-						}
-
-						immutable Chunk v_x = freestream[0] + global_infow[0][];
-						immutable Chunk v_y = freestream[1] + global_infow[1][];
-						immutable Chunk v_z = freestream[2] + global_infow[2][];
-
-						shed_filament.chunks[c_idx].x[] = chunk.x[] + dt*v_x[];
-						shed_filament.chunks[c_idx].y[] = chunk.y[] + dt*v_y[];
-						shed_filament.chunks[c_idx].z[] = chunk.z[] + dt*v_z[];
-						shed_filament.chunks[c_idx].v_z[] = v_z[];
-
-						shed_filament.chunks[c_idx].dx[0..$-1] = shed_filament.chunks[c_idx].x[1..$] - shed_filament.chunks[c_idx].x[0..$-1];
-						shed_filament.chunks[c_idx].dy[0..$-1] = shed_filament.chunks[c_idx].y[1..$] - shed_filament.chunks[c_idx].y[0..$-1];
-						shed_filament.chunks[c_idx].dz[0..$-1] = shed_filament.chunks[c_idx].z[1..$] - shed_filament.chunks[c_idx].z[0..$-1];
-
-						if(c_idx > 0) {
-							shed_filament.chunks[c_idx - 1].dx[$-1] = shed_filament.chunks[c_idx].x[0] - shed_filament.chunks[c_idx - 1].x[$-1];
-							shed_filament.chunks[c_idx - 1].dy[$-1] = shed_filament.chunks[c_idx].y[0] - shed_filament.chunks[c_idx - 1].y[$-1];
-							shed_filament.chunks[c_idx - 1].dz[$-1] = shed_filament.chunks[c_idx].z[0] - shed_filament.chunks[c_idx - 1].z[$-1];
-						}
-					}
+				if(released) {
+					shed_filament.chunks[$-1].r_c[$-1] = 1.5*ac.rotors[rotor_idx].blades[blade_idx].average_chord;
+					shed_filament.chunks[$-1].phi[$-1] = 0;
 				}
 			}
 
@@ -1469,20 +1306,17 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 				gamma_elements[e] = blade_state.chunks[e/chunk_size].gamma[e%chunk_size];
 			}
 			immutable size_t num_inboard = blade_geo.near_wake.trailers() > 1 ? blade_geo.near_wake.trailers() - 1 : 0;
-			immutable bool centroid_release = blade_geo.near_wake.model == BoundCirculationModel.near_wake;
-			auto release = trailed_wake_release(r_elements, gamma_elements, r_c, num_inboard, centroid_release);
+			auto release = trailed_wake_release(r_elements, gamma_elements, r_c, num_inboard);
 			immutable double max_gamma = release.peak.gamma;
 
 			// Trail the tip vortex from the (possibly deformed) blade,
-			// interpolating the blade state's positions. With the near_wake
-			// model it leaves from the |dGamma|-weighted centroid of the
-			// outboard circulation drop, from the peak to the tip, the rule the
-			// inboard trailers follow: its first moment, and so the far-wake
-			// impulse, then matches the outboard loading; releasing the peak
-			// circulation at the tip overstates it. The legacy model releases
-			// it at 1 - r_0/16, which on an undeformed blade is the point the
-			// blade frame gave before.
-			immutable double[3] tip_pos = blade_state_position_at(blade_state, r_elements, centroid_release ? release.tip_r : release_r);
+			// interpolating the blade state's positions. It leaves from the
+			// |dGamma|-weighted centroid of the outboard circulation drop, from
+			// the peak to the tip, the rule the inboard trailers follow: its
+			// first moment, and so the far-wake impulse, then matches the
+			// outboard loading; releasing the peak circulation at the tip
+			// overstates it.
+			immutable double[3] tip_pos = blade_state_position_at(blade_state, r_elements, release.tip_r);
 			current_tip_filament.chunks[0].x[0] = tip_pos[0];
 			current_tip_filament.chunks[0].y[0] = tip_pos[1];
 			current_tip_filament.chunks[0].z[0] = tip_pos[2];
@@ -1798,8 +1632,7 @@ unittest {
 
 unittest {
 	// Positions on a straight blade are reproduced at any radius, including
-	// outboard of the last element (the legacy tip-vortex release at
-	// 1 - r_0/16 on a coarse grid) and are held at the first element inboard.
+	// outboard of the last element and are held at the first element inboard.
 	import std.math : isClose;
 	static struct PositionChunk { Chunk x, y, z; }
 	static struct PositionState { PositionChunk[] chunks; }

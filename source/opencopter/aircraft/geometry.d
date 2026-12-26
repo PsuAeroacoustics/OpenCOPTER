@@ -634,17 +634,10 @@ template is_blade_geometry_chunk(A) {
 
 /++
  +	How a blade's bound circulation is found from its section angles of attack.
+ +	Value 0 was the original (legacy) model, removed after the tag
+ +	last-legacy-circulation; it is not reused.
  +/
 enum BoundCirculationModel : int {
-	/++
-	 +	The original model: the Weissinger-L circulation of a 2 pi, uncambered
-	 +	section with semi-infinite trailers, scaled by 0.5, converted back to an
-	 +	effective angle with the airfoil's Mach-independent slope. Kept to
-	 +	reproduce earlier results. Its circulation is about twice the lifting-line
-	 +	value and its trailers duplicate the blade's own near wake in the free
-	 +	wake; the two errors partly cancel.
-	 +/
-	legacy = 0,
 	/++
 	 +	Weissinger-L for the near wake only: trailers truncated after
 	 +	NearWakeSettings.angle of rotation, where the free-wake trailers of the
@@ -693,8 +686,8 @@ extern (C++) struct NearWakeSettings {
 	/++
 	 +	Trailed vortices released by each blade: the tip vortex plus
 	 +	num_trailers - 1 trailers representing the inboard vortex sheet. 0 picks
-	 +	the model default: 1 for legacy (tip vortex only), 2 for near_wake (tip
-	 +	and root vortex, so the trailed circulation sums to zero).
+	 +	the default, 2: the tip and root vortex, so the trailed circulation sums
+	 +	to zero.
 	 +/
 	size_t num_trailers = 0;
 	/// Initial core radius of the inboard trailers, in average chords.
@@ -704,16 +697,15 @@ extern (C++) struct NearWakeSettings {
 	/// Iteration limit of the near_wake solve.
 	size_t max_iterations = 50;
 
-	/// The number of trailers per blade after applying the model default.
+	/// The number of trailers per blade after applying the default.
 	size_t trailers() const {
-		if(num_trailers > 0) return num_trailers;
-		return model == BoundCirculationModel.legacy ? 1 : 2;
+		return num_trailers > 0 ? num_trailers : 2;
 	}
 
 	/// True when the settings are usable: a known model, a finite
 	/// non-negative angle, and positive core radius, tolerance and iteration limit.
 	bool valid() const {
-		return (model == BoundCirculationModel.legacy || model == BoundCirculationModel.near_wake)
+		return model == BoundCirculationModel.near_wake
 			&& isFinite(angle) && angle >= 0.0 && inboard_core_radius > 0.0 && tolerance > 0.0 && max_iterations > 0;
 	}
 }
@@ -816,11 +808,11 @@ extern (C++) struct BladeGeometryT(ArrayContainer AC) {
 	}
 
 	/++
-	 +	Set near_wake, checking the settings. model is "near_wake" or
-	 +	"legacy"; the other parameters are the NearWakeSettings fields.
+	 +	Set near_wake, checking the settings. model is "near_wake"; the
+	 +	other parameters are the NearWakeSettings fields.
 	 +/
 	extern(D) void set_near_wake(string model = "near_wake", double angle = 40.0*PI/180.0, size_t num_trailers = 0, double inboard_core_radius = 1.5, double tolerance = 1.0e-8, size_t max_iterations = 50) {
-		enforce(model == "near_wake" || model == "legacy", "set_near_wake: model must be \"near_wake\" or \"legacy\", not \""~model~"\"");
+		enforce(model == "near_wake", "set_near_wake: model must be \"near_wake\" (the legacy model was removed), not \""~model~"\"");
 		immutable settings = NearWakeSettings(model.to!BoundCirculationModel, angle, num_trailers, inboard_core_radius, tolerance, max_iterations);
 		enforce(settings.valid(), "set_near_wake: invalid settings");
 		near_wake = settings;
@@ -839,7 +831,8 @@ extern (C++) struct BladeGeometryT(ArrayContainer AC) {
 		this.r_c = r_c;
 	}
 
-	this(ref typeof(this) blade) {
+	// Every way of copying a blade copies the same fields.
+	private void copy_from(B)(auto ref B blade) {
 		this.airfoil = blade.airfoil;
 		this.chunks = blade.chunks;
 		this.azimuth_offset = blade.azimuth_offset;
@@ -851,56 +844,15 @@ extern (C++) struct BladeGeometryT(ArrayContainer AC) {
 		this.root_drag = blade.root_drag;
 	}
 
-	this(typeof(this)* blade) {
-		this.airfoil = blade.airfoil;
-		this.chunks = blade.chunks;
-		this.azimuth_offset = blade.azimuth_offset;
-		this.average_chord = blade.average_chord;
-		this.blade_length = blade.blade_length;
-		this.frame = blade.frame;
-		this.r_c = blade.r_c;
-		this.near_wake = blade.near_wake;
-		this.root_drag = blade.root_drag;
-	}
+	this(ref typeof(this) blade) { copy_from(blade); }
 
-	ref typeof(this) opAssign(typeof(this) blade) {
-		this.airfoil = blade.airfoil;
-		this.chunks = blade.chunks;
-		this.azimuth_offset = blade.azimuth_offset;
-		this.average_chord = blade.average_chord;
-		this.blade_length = blade.blade_length;
-		this.frame = blade.frame;
-		this.r_c = blade.r_c;
-		this.near_wake = blade.near_wake;
-		this.root_drag = blade.root_drag;
-		return this;
-	}
+	this(typeof(this)* blade) { copy_from(blade); }
 
-	ref typeof(this) opAssign(ref typeof(this) blade) {
-		this.airfoil = blade.airfoil;
-		this.chunks = blade.chunks;
-		this.azimuth_offset = blade.azimuth_offset;
-		this.average_chord = blade.average_chord;
-		this.blade_length = blade.blade_length;
-		this.frame = blade.frame;
-		this.r_c = blade.r_c;
-		this.near_wake = blade.near_wake;
-		this.root_drag = blade.root_drag;
-		return this;
-	}
+	ref typeof(this) opAssign(typeof(this) blade) { copy_from(blade); return this; }
 
-	ref typeof(this) opAssign(typeof(this)* blade) {
-		this.airfoil = blade.airfoil;
-		this.chunks = blade.chunks;
-		this.azimuth_offset = blade.azimuth_offset;
-		this.average_chord = blade.average_chord;
-		this.blade_length = blade.blade_length;
-		this.frame = blade.frame;
-		this.r_c = blade.r_c;
-		this.near_wake = blade.near_wake;
-		this.root_drag = blade.root_drag;
-		return this;
-	}
+	ref typeof(this) opAssign(ref typeof(this) blade) { copy_from(blade); return this; }
+
+	ref typeof(this) opAssign(typeof(this)* blade) { copy_from(blade); return this; }
 }
 
 

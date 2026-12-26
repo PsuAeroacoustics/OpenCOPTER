@@ -388,13 +388,6 @@ class CompressibleAirfoil : AirfoilModel {
 		return base.lift_curve_slope();
 	}
 
-	/// The wrapped model's slope with the linear Prandtl-Glauert factor
-	/// applied, held at the zero-lift divergence Mach number.
-	override double lift_curve_slope_at(double mach) {
-		immutable limit = divergence_model().divergence_mach(alpha_0, alpha_0);
-		return base.lift_curve_slope_at(mach)*linear_lift_scale(mach, limit);
-	}
-
 	override double zero_lift_aoa() {
 		return base.zero_lift_aoa();
 	}
@@ -455,7 +448,6 @@ unittest {
 
 	auto pg = new CompressibleAirfoil(thin);
 	assert(isClose(pg.get_Cl(alpha, 0.6), thin.get_Cl(alpha, 0.6)/0.8));
-	assert(isClose(pg.lift_curve_slope_at(0.6), 2.0*PI/0.8));
 	assert(pg.lift_curve_slope() == thin.lift_curve_slope());
 	assert(pg.get_Cd(alpha, 0.9) == 0.0);  // no drag model installed
 
@@ -470,7 +462,6 @@ unittest {
 	off.enabled = false;
 	auto none = new CompressibleAirfoil(thin, off);
 	assert(none.get_Cl(alpha, 0.6) == thin.get_Cl(alpha, 0.6));
-	assert(none.lift_curve_slope_at(0.6) == thin.lift_curve_slope());
 
 	// A reference Mach scales from the data's Mach, not from zero.
 	PrandtlGlauertOptions ref_mach;
@@ -526,7 +517,6 @@ unittest {
 		assert(isClose(pg.get_Cl(alpha, m), held));
 	}
 	assert(pg.get_Cl(alpha, std_limit - 0.01) < held);
-	assert(isClose(pg.lift_curve_slope_at(1.0), 2.0*PI/sqrt(1.0 - 0.76^^2)));
 
 	// A configured drag model sets the limit.
 	auto dd = CompressibleDragModel(0.70, 0.0, 30.0, 0.3);

@@ -42,9 +42,7 @@ TEST(NeuralFoil, OptionDefaults) {
     EXPECT_DOUBLE_EQ(o.n_crit, 9.0);
     EXPECT_EQ(o.cst_weights_per_side, 8);
     EXPECT_DOUBLE_EQ(o.reference_reynolds, 1.0e6);
-    EXPECT_EQ(o.tabulate, 1);
     EXPECT_EQ(o.table_n_re, 48);
-    EXPECT_EQ(o.table_viterna_post_stall, 1);
     oc_neuralfoil_options_default(nullptr);  // must not crash
 }
 
@@ -153,7 +151,6 @@ TEST(Compressibility, WrapThinAirfoil) {
     const double a = 4.0 * PI / 180.0;
     // Prandtl-Glauert: 1/beta = 1/0.8 at M = 0.6.
     EXPECT_NEAR(oc_airfoil_get_Cl(af, a, 0.6), 2.0 * PI * a / 0.8, 1e-12);
-    EXPECT_NEAR(oc_airfoil_lift_curve_slope_at(af, 0.6), 2.0 * PI / 0.8, 1e-12);
     EXPECT_NEAR(oc_airfoil_lift_curve_slope(af), 2.0 * PI, 1e-12);
     // Drag divergence: 30 (0.86 - 0.76)^3 at zero incidence; tip relief lowers M_eff.
     EXPECT_NEAR(oc_airfoil_get_Cd_at(af, 0.0, 0.86, NAN, 0.0), 30.0 * 0.001, 1e-12);
@@ -291,7 +288,6 @@ TEST(NeuralFoil, InvalidAngleGridsAreRejected) {
     REQUIRE_NEURALFOIL();
     for (double spacing : {200.0, 1e-20, HUGE_VAL}) {
         auto options = quick_options();
-        options.table_viterna_post_stall = 0;
         options.table_alpha_step_deg = spacing;
         EXPECT_EQ(oc_neuralfoil_create_naca4("0012", &options), nullptr);
         EXPECT_NE(std::string(oc_airfoil_last_error()).find("table"), std::string::npos);

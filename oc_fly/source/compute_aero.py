@@ -52,7 +52,7 @@ def _create_neuralfoil(airfoil_desc, geom_directory):
 
 	The section comes from 'coordinates' (a Selig-format file) or 'naca'
 	(a 4-digit code). Optional keys: model_size, n_crit, xtr (both surfaces),
-	xtr_upper, xtr_lower, reference_reynolds, tabulate, table_alpha_step_deg,
+	xtr_upper, xtr_lower, reference_reynolds, table_alpha_step_deg,
 	table_n_re.
 	"""
 	if not neuralfoil_available():
@@ -62,7 +62,6 @@ def _create_neuralfoil(airfoil_desc, geom_directory):
 	options = dict(
 		model_size = airfoil_desc.get('model_size', 'xlarge'),
 		reference_reynolds = float(airfoil_desc.get('reference_reynolds', 1.0e6)),
-		tabulate = bool(airfoil_desc.get('tabulate', True)),
 		n_crit = float(airfoil_desc.get('n_crit', 9.0)),
 		xtr_upper = float(airfoil_desc.get('xtr_upper', xtr)),
 		xtr_lower = float(airfoil_desc.get('xtr_lower', xtr)),
@@ -175,10 +174,10 @@ def apply_root_drag(blade, settings):
 def apply_near_wake(blade, settings):
 	"""Set a blade's bound-circulation and trailed-wake model from its "near_wake" object.
 
-	Keys, all optional: model ("near_wake", the default, or "legacy"),
+	Keys, all optional: model ("near_wake", the only one),
 	angle_deg (near-wake length in degrees of rotation, default 40),
-	num_trailers (tip vortex plus inboard trailers; 0 or absent for the model
-	default: 1 legacy, 2 near_wake), inboard_core_radius (inboard trailer core
+	num_trailers (tip vortex plus inboard trailers; 0 or absent for the
+	default, 2), inboard_core_radius (inboard trailer core
 	in average chords, default 1.5), tolerance and max_iterations.
 	"""
 	if settings is None:

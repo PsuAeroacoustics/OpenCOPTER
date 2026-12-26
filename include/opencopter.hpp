@@ -57,20 +57,18 @@ struct NeuralFoilOptions {
     double xtr_lower = 1.0;
     int cst_weights_per_side = 8;
     double reference_reynolds = 1.0e6;   ///< for queries without Re, and for the slope / zero-lift angle
-    bool tabulate = true;                ///< precompute the (alpha, Re) table
     double table_alpha_min_deg = -20.0;
     double table_alpha_max_deg = 100.0;
     double table_alpha_step_deg = 0.10;
     double table_re_min = 1.0e4;
     double table_re_max = 2.0e7;
     int table_n_re = 48;
-    bool table_viterna_post_stall = true;
     double table_viterna_cd_max = 2.01;
 };
 
 /** @brief Bound-circulation and trailed-wake model of a blade (see OC_NearWakeSettings). */
 struct NearWakeSettings {
-    enum class Model : int { legacy = 0, near_wake = 1 };  // OC_BOUND_CIRCULATION_*
+    enum class Model : int { near_wake = 1 };  // OC_BOUND_CIRCULATION_*
     Model model = Model::near_wake;
     double angle = 40.0*3.14159265358979323846/180.0;   ///< near-wake length, rad of rotation
     size_t num_trailers = 0;          ///< tip + inboard trailers; 0 = model default
@@ -316,9 +314,6 @@ public:
      *  number selects the model's reference value. */
     double get_Cl_at(double alpha, double mach, double reynolds, double tip_relief_dmach = 0.0) const;
     double get_Cd_at(double alpha, double mach, double reynolds, double tip_relief_dmach = 0.0) const;
-    /** @brief Linear lift-curve slope at a section Mach number (Prandtl-Glauert
-     *  included for a compressible model). Informational; the solver does not use it. */
-    double lift_curve_slope_at(double mach) const;
 
     operator bool() const { return ptr_ != nullptr; }
 };

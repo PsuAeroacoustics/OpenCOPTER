@@ -75,8 +75,7 @@ private double f_n(size_t m, double psi_n, double psi_v) {
 
 struct WeissingerL(ArrayContainer AC) {
 
-	private Chunk[][] influence_inv;
-	/// The same inverse, row-major and unchunked, for solve().
+	/// Inverse of the influence matrix, row-major, for solve().
 	private double[][] influence_inv_dense;
 	private size_t elements;
 	private double radius;
@@ -121,13 +120,9 @@ struct WeissingerL(ArrayContainer AC) {
 	double near_wake_angle;
 
 	this(size_t _elements, ref BladeGeometryT!AC blade, double _radius, double _direction) {
-		import std.stdio : writeln;
-		
 		elements = _elements;
 		radius = _radius;
 		direction = _direction;
-		writeln("elements going in WL model: ", elements);
-		writeln("num_chunks going in WL model: ", elements/chunk_size);
 
 		solved_gamma = new double[elements];
 		solved_gamma[] = 0;
@@ -246,16 +241,13 @@ struct WeissingerL(ArrayContainer AC) {
 	private void build(ref BladeGeometryT!AC blade, BoundCirculationModel _model, double angle) {
 		model = _model;
 		near_wake_angle = angle;
-		immutable bool legacy = model == BoundCirculationModel.legacy;
 
 		immutable chunks = elements/chunk_size;
 		immutable integration_elements = elements;
 
 		auto influence = allocate_dense(elements, elements);
-		//writeln("influence matrix initialized");
 		double[][] _influence_inv = allocate_dense(elements, elements);
 
-		//writeln("defined influence_inv");
 
 		immutable m = integration_elements;
 		// The collocation stations are psi_v = v*PI/(m + 1) for v = 1 .. m, which
@@ -350,9 +342,8 @@ struct WeissingerL(ArrayContainer AC) {
 
 				// Near-wake trailer length from station eta, in chords of this
 				// collocation section: the arc the station sweeps in
-				// near_wake_angle of rotation. Semi-infinite for legacy.
+				// near_wake_angle of rotation.
 				double trailer_length(double eta) {
-					if(legacy) return double.infinity;
 					immutable r_eta = blade.r_c*radius + 0.5*(eta + 1.0)*blade.blade_length;
 					return r_eta*near_wake_angle/true_chord;
 				}
@@ -386,10 +377,8 @@ struct WeissingerL(ArrayContainer AC) {
 
 						// The bracket is the downwash angle per unit
 						// circulation normalised by (blade_length/2)*U, so a
-						// long blade tends to the 2 pi section. The legacy
-						// model's 0.5 doubles the circulation; it is kept only
-						// to reproduce earlier results.
-						influence[v][n] = (legacy ? 0.5 : 1.0)*(first - second + third);
+						// long blade tends to the 2 pi section.
+						influence[v][n] = first - second + third;
 					}
 				}
 			}
@@ -404,37 +393,10 @@ struct WeissingerL(ArrayContainer AC) {
 
 		invert_checked(_influence_inv, influence, "Weissinger-L influence matrix");
 
-		influence_inv = allocate_dense_chunk_aliased(elements, elements);
 		influence_inv_dense = new double[][](elements, elements);
 		foreach(r; 0..elements) {
 			influence_inv_dense[r][] = _influence_inv[r][0..elements];
 		}
-
-		foreach(r; 0..elements) {
-			foreach(ch; 0..chunks) {
-				influence_inv[r][ch][] = _influence_inv[r][ch*chunk_size..ch*chunk_size+chunk_size];
-			}
-		}
-		
-		//writeln("calculated influence_inv matrix");
-	}
-
-	Chunk compute_bound_circulation_band(BS)(auto ref BS blade_state, size_t chunk_idx, double direction_multiplier, Chunk Cl_alpha, Chunk alpha_zero) {
-		Chunk gamma = 0;
-		import std.stdio : writeln;
-
-
-		foreach(c1; 0..chunk_size) {
-			immutable r = chunk_idx*chunk_size + c1;
-			foreach(ch, ref inf; influence_inv[r]) {
-				Chunk tmp = inf[]*sin(blade_state.chunks[ch].aoa)[];
-				
-				gamma[c1] += tmp.sum;
-			}
-
-			gamma[c1] *= sgn(direction_multiplier);
-		}
-		return gamma;
 	}
 }
 
@@ -549,10 +511,6 @@ version(unittest) {
 
 unittest {
 	import std.math : PI, isClose;
-
-	// The legacy model reproduces the original matrix, twice the lifting-line value.
-	immutable legacy = wl_uniform_alpha(12.87, BoundCirculationModel.legacy, double.infinity);
-	assert(isClose(legacy[0], 1.8075, 1.0e-3), "legacy mid-span");
 
 	// With semi-infinite trailers the near_wake matrix is the textbook
 	// Weissinger-L: below the 2D value, tending to it as the blade gets long.
