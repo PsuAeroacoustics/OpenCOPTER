@@ -82,7 +82,8 @@ struct StreamtubeMap {
 	double[depths] tube_radius = 1.0;  /// R(z), over the rotor's radius.
 	double[depths] peak_radius = 1.0;  /// The radius in the model's field that maps to the edge.
 	double[depths] flux_scale = 1.0;
-	double[depths][radii] mean_axial = 0.0; /// Azimuthal mean of the model's axial velocity, in tip speeds.
+	private enum double[depths] no_flow = 0.0;
+	double[depths][radii] mean_axial = no_flow; /// Azimuthal mean of the model's axial velocity, in tip speeds.
 	double peak = 1.0;                 /// The radius of the far wake's peak velocity.
 
 	/// How much of the map is used, from the wake skew.
