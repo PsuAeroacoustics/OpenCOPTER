@@ -9,7 +9,7 @@ from libwopwopd import *
 import numpy as np
 
 
-def compute_acoustics(case_list, rank):
+def compute_acoustics(case_list, rank, comm=None):
 	"""Run PSU-WOPWOP on cases whose decks compute_aero has already written.
 
 	The parent process only knows each case's name and folder: the namelists
@@ -17,7 +17,24 @@ def compute_acoustics(case_list, rank):
 	case.nam from the in-memory namelist, which here is empty, so it would
 	replace the deck with one WOPWOP rejects. Write only the case list and
 	run wopwop3 on it.
+
+	A failure raises. If comm has more than one rank it aborts the whole MPI
+	job instead, after printing the error: the other ranks would otherwise
+	wait for this one at the barrier that follows the acoustics.
 	"""
+	try:
+		_run_wopwop3(case_list, rank)
+	except Exception as error:
+		if comm is None or comm.Get_size() <= 1:
+			raise
+
+		import traceback
+		traceback.print_exc()
+		print(f"Rank {rank}: acoustics failed: {error}", file=sys.stderr, flush=True)
+		sys.stdout.flush()
+		comm.Abort(1)
+
+def _run_wopwop3(case_list, rank):
 	import subprocess
 	case_list_name = f'cases_{rank}_0.nam'
 	write_caselist_custom_name(case_list, './', case_list_name)

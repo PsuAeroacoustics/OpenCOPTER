@@ -241,6 +241,14 @@ class HuangPeters : Inflow {
 		return huang_peters.in_plane_velocities;
 	}
 
+	void set_thrust_scaled_loads(bool enabled) {
+		huang_peters.thrust_scaled_loads = enabled;
+	}
+
+	bool get_thrust_scaled_loads() {
+		return huang_peters.thrust_scaled_loads;
+	}
+
 	double[] in_plane_inflow_at(double x, double y, double z) {
 		auto xyz = Vector!(4, Chunk)(0);
 		xyz[0][] = x;
@@ -2930,6 +2938,16 @@ extern(C) void PydMain() {
 		}),
 		Def!(HuangPeters.get_in_plane_velocities, bool function(), Docstring!q{
 			:return: Whether the wake is convected with the in-plane components of the induced velocity.
+		}),
+		Def!(HuangPeters.set_thrust_scaled_loads, void function(bool), Docstring!q{
+			Scale the loads of the model to the thrust of the rotor, so that the induced
+			velocities are those momentum theory asks of the thrust. Off by default, which
+			keeps the old scale, 2/pi of that. Set it before the first step.
+
+			:param enabled: Whether to scale the loads to the thrust.
+		}),
+		Def!(HuangPeters.get_thrust_scaled_loads, bool function(), Docstring!q{
+			:return: Whether the loads of the model are scaled to the thrust of the rotor.
 		}),
 		Def!(HuangPeters.in_plane_inflow_at, double[] function(double, double, double), Docstring!q{
 			The in-plane components of the induced velocity at one point.
