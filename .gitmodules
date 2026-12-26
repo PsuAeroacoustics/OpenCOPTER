@@ -10,3 +10,6 @@
 [submodule "oc_fly/dependencies/wopwopd"]
 	path = oc_fly/dependencies/wopwopd
 	url = ../wopwopd.git
+[submodule "dependencies/libNeuralFoil"]
+	path = dependencies/libNeuralFoil
+	url = https://github.com/ramcdona/libNeuralFoil

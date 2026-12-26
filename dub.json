@@ -28,7 +28,7 @@
 	],
 	"lflags-osx": ["-framework","Accelerate", "-Wl,-rpath,@loader_path/", "-lc++"],
 	"lflags-osx-x86_64": ["/usr/local/lib/libsleef.a"],
-	"sourceFiles": ["build/CMakeFiles/cppbindings.dir/source/opencopter/cppbindings.cpp.o"],
+	"sourceFiles": ["build/opencopter_native.o"],
 	"configurations": [
 		{
 			"name": "library",

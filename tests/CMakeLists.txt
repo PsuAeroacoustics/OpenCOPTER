@@ -74,6 +74,8 @@ set(TEST_SOURCES
   src/test_api_children.cpp
   # Phase 9: C++ RAII wrapper tests
   src/test_cpp_api.cpp
+  # libNeuralFoil and compressibility corrections
+  src/test_api_neuralfoil.cpp
 )
 
 # Create single test executable

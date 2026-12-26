@@ -1,6 +1,7 @@
 module opencopter.bladeelement;
 
 import opencopter.aircraft;
+import opencopter.airfoilmodels : ChunkFlowConditions;
 import opencopter.atmosphere;
 import opencopter.inflow;
 import opencopter.liftmodels;
@@ -204,12 +205,14 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 		immutable Chunk M_inf = dimensional_u_inf[]/atmo.speed_of_sound;
 	}
 
+	// C callers fill Atmosphere field by field, and the bundled examples leave
+	// kinematic_viscosity at zero; only the D constructor derives it. Fall back
+	// to mu/rho so the section Reynolds number is still right.
+	immutable double kinematic_viscosity = (atmo.kinematic_viscosity > 0.0 && isFinite(atmo.kinematic_viscosity))
+		? atmo.kinematic_viscosity
+		: ((atmo.density > 0.0 && atmo.dynamic_viscosity > 0.0) ? atmo.dynamic_viscosity/atmo.density : 0.0);
+
 	foreach(chunk_idx; 0..blade.chunks.length) {
-		//writeln("blade sec u_squared = ", u_squared);
-		auto gamma = blade_state.circulation_model.compute_bound_circulation_band(blade_state, chunk_idx, rotor_input.angular_velocity, blade.airfoil.lift_curve_slope(chunk_idx), blade.airfoil.zero_lift_aoa(chunk_idx));
-
-		debug writeln("gamma_hat: ", gamma);
-
 		immutable Chunk u_p = blade_state.chunks[chunk_idx].u_p[];
 		immutable Chunk u_t = blade_state.chunks[chunk_idx].u_t[];
 
@@ -217,6 +220,33 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 		immutable Chunk u_inf = sqrt(u_squared);
 		immutable Chunk dimensional_u_inf = u_inf[] * rotor.radius * abs(rotor_input.angular_velocity);
 		immutable Chunk M_inf = dimensional_u_inf[]/atmo.speed_of_sound;
+
+		// Section conditions for the airfoil model. chord and r are normalized
+		// by the rotor radius.
+		ChunkFlowConditions section_conditions;
+		section_conditions.mach[] = M_inf[];
+		if(kinematic_viscosity > 0.0) {
+			section_conditions.reynolds[] = dimensional_u_inf[]*blade.chunks[chunk_idx].chord[]*(rotor.radius/kinematic_viscosity);
+		} else {
+			// No viscosity given: Reynolds-dependent models use their reference value.
+			section_conditions.reynolds[] = double.nan;
+		}
+		section_conditions.tip_relief_dmach = blade.airfoil.tip_relief_dmach(blade.chunks[chunk_idx].r, blade.chunks[chunk_idx].chord);
+
+		// Deliberately the Mach-independent slope. The Weissinger-L circulation
+		// does not use it (its 2 pi is in the influence matrix), so it only
+		// converts the bound circulation back to an effective angle. Passing a
+		// Prandtl-Glauert-scaled slope here would shrink that angle by beta and
+		// cancel the 1/beta the airfoil model applies to cl, while inflating the
+		// inferred inflow angle and with it the induced torque. Compressibility
+		// therefore enters the sectional loads through the airfoil's cl and cd;
+		// the circulation, and so the wake, does not see it.
+		immutable Chunk C_l_alpha = blade.airfoil.lift_curve_slope(chunk_idx);
+
+		//writeln("blade sec u_squared = ", u_squared);
+		auto gamma = blade_state.circulation_model.compute_bound_circulation_band(blade_state, chunk_idx, rotor_input.angular_velocity, C_l_alpha, blade.airfoil.zero_lift_aoa(chunk_idx));
+
+		debug writeln("gamma_hat: ", gamma);
 
 		//writeln("balde gamma = ", gamma);
 		// Denormalize gamma
@@ -227,13 +257,13 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 
 		blade_state.chunks[chunk_idx].aoa_eff[] = 2.0*std.math.sgn(rotor_input.angular_velocity)*gamma[];
 
-		blade_state.chunks[chunk_idx].aoa_eff[] /= (u_inf[]*blade.airfoil.lift_curve_slope(chunk_idx)[]*blade.chunks[chunk_idx].chord[]*std.math.abs(rotor_input.angular_velocity)*rotor.radius*rotor.radius);
+		blade_state.chunks[chunk_idx].aoa_eff[] /= (u_inf[]*C_l_alpha[]*blade.chunks[chunk_idx].chord[]*std.math.abs(rotor_input.angular_velocity)*rotor.radius*rotor.radius);
 		blade_state.chunks[chunk_idx].aoa_eff[] += blade.airfoil.zero_lift_aoa(chunk_idx)[];
 
 		debug writeln("aoa_eff: ", blade_state.chunks[chunk_idx].aoa_eff);
 		debug writeln("aoa_0: ", blade.airfoil.zero_lift_aoa(chunk_idx)[]);
 
-		auto af_coefficients = blade.airfoil.compute_coeffiecients(chunk_idx, blade_state.chunks[chunk_idx].aoa_eff, M_inf);
+		auto af_coefficients = blade.airfoil.compute_coefficients(chunk_idx, blade_state.chunks[chunk_idx].aoa_eff, section_conditions);
 
 		blade_state.chunks[chunk_idx].d_gamma[] = blade_state.chunks[chunk_idx].gamma[] - gamma[];
 		blade_state.chunks[chunk_idx].gamma[] = gamma[];

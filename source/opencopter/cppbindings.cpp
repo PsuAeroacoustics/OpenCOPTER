@@ -478,6 +478,85 @@ double AirfoilModel::get_Cd(double a, double m) const { return ptr_ ? oc_airfoil
 double AirfoilModel::lift_curve_slope() const { return ptr_ ? oc_airfoil_lift_curve_slope(amp(*this)) : 0.0; }
 double AirfoilModel::zero_lift_aoa() const { return ptr_ ? oc_airfoil_zero_lift_aoa(amp(*this)) : 0.0; }
 
+double AirfoilModel::get_Cl_at(double a, double m, double re, double dm) const {
+    return ptr_ ? oc_airfoil_get_Cl_at(amp(*this), a, m, re, dm) : 0.0;
+}
+double AirfoilModel::get_Cd_at(double a, double m, double re, double dm) const {
+    return ptr_ ? oc_airfoil_get_Cd_at(amp(*this), a, m, re, dm) : 0.0;
+}
+double AirfoilModel::lift_curve_slope_at(double m) const {
+    return ptr_ ? oc_airfoil_lift_curve_slope_at(amp(*this), m) : 0.0;
+}
+
+namespace {
+// The C structs borrow the strings' storage; `options` must outlive the call.
+OC_NeuralFoilOptions to_oc(const NeuralFoilOptions& o) {
+    OC_NeuralFoilOptions c;
+    oc_neuralfoil_options_default(&c);
+    c.model_size = o.model_size.empty() ? nullptr : o.model_size.c_str();
+    c.data_file = o.data_file.empty() ? nullptr : o.data_file.c_str();
+    c.scale_file = o.scale_file.empty() ? nullptr : o.scale_file.c_str();
+    c.n_crit = o.n_crit;
+    c.xtr_upper = o.xtr_upper;
+    c.xtr_lower = o.xtr_lower;
+    c.cst_weights_per_side = o.cst_weights_per_side;
+    c.reference_reynolds = o.reference_reynolds;
+    c.tabulate = o.tabulate ? 1 : 0;
+    c.table_alpha_min_deg = o.table_alpha_min_deg;
+    c.table_alpha_max_deg = o.table_alpha_max_deg;
+    c.table_alpha_step_deg = o.table_alpha_step_deg;
+    c.table_re_min = o.table_re_min;
+    c.table_re_max = o.table_re_max;
+    c.table_n_re = o.table_n_re;
+    c.table_viterna_post_stall = o.table_viterna_post_stall ? 1 : 0;
+    c.table_viterna_cd_max = o.table_viterna_cd_max;
+    return c;
+}
+}  // namespace
+
+bool AirfoilModel::neuralfoil_available() { return oc_neuralfoil_available() != 0; }
+
+AirfoilModel AirfoilModel::neuralfoil(const std::vector<double>& x, const std::vector<double>& y,
+                                      const NeuralFoilOptions& options) {
+    if (x.size() != y.size())
+        throw std::runtime_error("OpenCOPTER: AirfoilModel::neuralfoil: x and y differ in length");
+    const OC_NeuralFoilOptions c = to_oc(options);
+    OC_AirfoilModel* raw = oc_neuralfoil_create(x.data(), y.data(), x.size(), &c);
+    if (!raw) throw std::runtime_error(std::string("OpenCOPTER: AirfoilModel::neuralfoil: ") + oc_airfoil_last_error());
+    return AirfoilModel(raw);
+}
+
+AirfoilModel AirfoilModel::neuralfoil_naca4(std::string_view code, const NeuralFoilOptions& options) {
+    const OC_NeuralFoilOptions c = to_oc(options);
+    OC_AirfoilModel* raw = oc_neuralfoil_create_naca4(std::string(code).c_str(), &c);
+    if (!raw) throw std::runtime_error(std::string("OpenCOPTER: AirfoilModel::neuralfoil_naca4: ") + oc_airfoil_last_error());
+    return AirfoilModel(raw);
+}
+
+AirfoilModel AirfoilModel::neuralfoil_from_selig_file(std::string_view filename, const NeuralFoilOptions& options) {
+    const OC_NeuralFoilOptions c = to_oc(options);
+    OC_AirfoilModel* raw = oc_neuralfoil_create_from_selig_file(std::string(filename).c_str(), &c);
+    if (!raw) throw std::runtime_error(std::string("OpenCOPTER: AirfoilModel::neuralfoil_from_selig_file: ") + oc_airfoil_last_error());
+    return AirfoilModel(raw);
+}
+
+AirfoilModel AirfoilModel::compressible(const AirfoilModel& base, const CompressibilityOptions& o) {
+    OC_CHECK(base.ptr_, "AirfoilModel::compressible: base model is null");
+    OC_CompressibilityOptions c;
+    c.prandtl_glauert = o.prandtl_glauert ? 1 : 0;
+    c.reference_mach = o.reference_mach;
+    c.stall_taper_deg = o.stall_taper_deg;
+    c.stall_pos_deg = o.stall_pos_deg;
+    c.stall_neg_deg = o.stall_neg_deg;
+    c.m_dd0 = o.m_dd0;
+    c.k_alpha = o.k_alpha;
+    c.k_dd = o.k_dd;
+    c.m_dd_floor = o.m_dd_floor;
+    OC_AirfoilModel* raw = oc_compressible_airfoil_create(amp(base), &c);
+    if (!raw) throw std::runtime_error(std::string("OpenCOPTER: AirfoilModel::compressible: ") + oc_airfoil_last_error());
+    return AirfoilModel(raw);
+}
+
 // ========================================================================
 //  BladeAirfoil
 // ========================================================================
@@ -507,6 +586,17 @@ double BladeAirfoil::get_Cl(size_t ci, double a, double m) const { return ptr_ ?
 double BladeAirfoil::get_Cd(size_t ci, double a, double m) const { return ptr_ ? oc_blade_airfoil_get_Cd(bap(*this), ci, a, m) : 0.0; }
 double BladeAirfoil::lift_curve_slope(size_t ci) const { return ptr_ ? oc_blade_airfoil_lift_curve_slope(bap(*this), ci) : 0.0; }
 double BladeAirfoil::zero_lift_aoa(size_t ci) const { return ptr_ ? oc_blade_airfoil_zero_lift_aoa(bap(*this), ci) : 0.0; }
+
+void BladeAirfoil::set_tip_relief(double dmach, double chords) {
+    OC_CHECK(ptr_, "BladeAirfoil::set_tip_relief called on null object");
+    oc_blade_airfoil_set_tip_relief(bap(*this), dmach, chords);
+}
+
+std::pair<double, double> BladeAirfoil::tip_relief() const {
+    double dmach = 0.0, chords = 0.0;
+    if (ptr_) oc_blade_airfoil_get_tip_relief(bap(*this), &dmach, &chords);
+    return {dmach, chords};
+}
 
 std::vector<double> BladeAirfoil::fill_lift_curve_slope(size_t ci) const {
     std::vector<double> r(8);

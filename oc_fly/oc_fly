@@ -98,19 +98,9 @@ def build_flight_case(aircraft, flight_condition, computational_parameters, resu
 
 							for airfoil_desc in airfoil_def["airfoils"]:
 								
-								type = airfoil_desc['type']
 								extent = [0, 0]
 								af_extent = airfoil_desc['extent']
-								airfoil = None
-								if type == 'aerodas':
-									airfoil = create_aerodas_from_xfoil_polar(path.join(geom_directory, airfoil_desc['xfoil_polar']), airfoil_desc['thickness'])
-								elif type == 'thinaf': # ;)
-									airfoil = ThinAirfoil(0)
-								elif type == "C81":
-									airfoil = load_c81_file(airfoil_desc['filename'])
-								else:
-									print(f"Unsupported airfoil type: {type}. Defaulting to ThinAirfoil theory")
-									airfoil = ThinAirfoil(0)
+								airfoil = compute_aero.create_airfoil(airfoil_desc, geom_directory)
 
 								extent[0] = int(round((1.0 - (1.0/math.pi)*math.acos((2.0*(af_extent[0] - r_c)/non_dim_length) - 1.0))*elements))
 								extent[1] = int(round((1.0 - (1.0/math.pi)*math.acos((2.0*(af_extent[1] - r_c)/non_dim_length) - 1.0))*elements)) - 1
@@ -118,13 +108,14 @@ def build_flight_case(aircraft, flight_condition, computational_parameters, resu
 								extents.append(extent)
 								airfoils.append(airfoil)
 								af_thickness.append(airfoil_desc['thickness'])
-								af_r.append(0.5*(extent[0] + extent[1])/extent)
+								af_r.append(0.5*(extent[0] + extent[1])/elements)
 
 							if len(af_r) == 1:
 								af_r.append(extent[1]/elements)
 								af_thickness.append(af_thickness[0])
 								
 							blade_airfoil = BladeAirfoil(airfoils, extents)
+							compute_aero.apply_tip_relief(blade_airfoil, airfoil_def.get("tip_relief"))
 
 							f_thickness = interp1d(af_r, af_thickness, bounds_error=False, fill_value='extrapolate')
 
