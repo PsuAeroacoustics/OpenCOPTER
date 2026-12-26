@@ -179,7 +179,10 @@ def generate_wopwop_namelist(atmo, dt, V_inf, iterations, aoa, t_min, t_max, nt,
 	aircraft_cob.Title = "Forward Velocity"
 	aircraft_cob.TranslationType = TranslationType_known_function()
 	aircraft_cob.AH = FVec3([0, 0, 0])
-	aircraft_cob.VH = FVec3([V_inf, 0, 0])
+	# OpenCOPTER's freestream is +x (the wake convects in +x), so the aircraft
+	# flies in -x through the still medium. Flying in +x would carry the loads
+	# tail-first: WOPWOP would see the advancing blade as retreating.
+	aircraft_cob.VH = FVec3([-V_inf, 0, 0])
 	aircraft_cob.Y0 = FVec3([0, 0, 0])
 
 	aircraft_frame_change = CB()
@@ -345,7 +348,16 @@ def generate_wopwop_namelist(atmo, dt, V_inf, iterations, aoa, t_min, t_max, nt,
 		else:
 			observer.highPassFrequency = observer_config["high_pass_cutoff"]
 
-	observer.cobs = wopwop_aircraft.cobs
+	# "body" (the default): the observers move and rotate with the aircraft,
+	# angle of attack included. "wind": they move with the aircraft but stay
+	# level in the wind axes, like a wind-tunnel microphone traverse.
+	observer_frame = observer_config.get("frame", "body")
+	if observer_frame == "body":
+		observer.cobs = wopwop_aircraft.cobs
+	elif observer_frame == "wind":
+		observer.cobs = [aircraft_cob, aircraft_frame_change]
+	else:
+		raise ValueError(f'Unrecognized observer frame: {observer_frame!r}; expected "body" or "wind"')
 
 	if ("attached_to_aircraft" in observer_config) and observer_config["attached_to_aircraft"]:
 		observer.cobs = []
@@ -399,7 +411,8 @@ def write_wopwop_geometry(airfoil_xsection, output_path, rotor, blade, include_t
 	else:
 		twist = [-t for t in get_twist(blade)]
 
-	real_chord = [c*R*(1.0 - blade.r_c) for c in get_chord(blade)]
+	# The blade chord is stored over the rotor radius, as in the aerodynamics.
+	real_chord = [c*R for c in get_chord(blade)]
 	thickness = get_thickness(blade)
 
 	if omega > 0:
