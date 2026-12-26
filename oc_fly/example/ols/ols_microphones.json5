@@ -1,0 +1,23 @@
+{
+	// In-flow microphones of DNW run 3017 (DFVLR IB 129-83/13), on a 3.296 m
+	// sphere about the hub, in the geometry's frame (x downstream, y to the
+	// advancing side, z up), in the order of ols_trim.py's MICROPHONES:
+	//   2 upstream in the rotor plane; 3, 4 upstream, 30 and 45 deg down;
+	//   6, 8 in the rotor plane, 30 deg to the advancing (6) and retreating
+	//   (8) side; 7, 9 the same azimuths, 30 deg down; 10 retreating side,
+	//   45 deg down.
+	// The advancing side comes from the data: the advancing-side microphone
+	// hears the thickness pulse first, and the measured order is 6, 2, 8.
+	observer: {
+		cutoff_units: "bpf",
+		low_pass_cutoff: 60,
+		high_pass_cutoff: 0,
+		type: "points",
+		radii_relative: false,
+		layout: [8, 1, 1],
+		x: [-3.296, -2.8544197308735098, -2.330623950790861, -2.8544197308735098, -2.472, -2.8544197308735098, -2.472, -2.018379548053339],
+		y: [0, 0, 0, 1.648, 1.4272098654367549, -1.648, -1.4272098654367549, -1.1653119753954304],
+		z: [0, -1.648, -2.330623950790861, 0, -1.648, 0, -1.648, -2.330623950790861],
+		reference_rotor: 0
+	}
+}
