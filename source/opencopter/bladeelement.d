@@ -355,6 +355,17 @@ enum double near_wake_max_cl_offset = 8.0*std.math.PI;
 enum double near_wake_slow_fraction = 0.1;
 
 /++
+ +	How a false solution of the near-wake equations is told (see
+ +	leave_false_solution in solve_near_wake_circulation): a section that meets
+ +	the air at less than near_wake_attached_angle turned by the near wake by
+ +	more than near_wake_largest_turn, radians. The near wake turns an attached
+ +	section by a few degrees.
+ +/
+enum double near_wake_attached_angle = 15.0*std.math.PI/180.0;
+/// ditto
+enum double near_wake_largest_turn = 20.0*std.math.PI/180.0;
+
+/++
  +	Bound circulation and effective angle of attack of every section of a
  +	blade with the near_wake model.
  +
@@ -458,6 +469,7 @@ NearWakeSolveStatus solve_near_wake_circulation(BG, BS, RG, RIS)(auto ref BG bla
 			// Publish one consistent state: the circulation, effective angle
 			// and offset of the same evaluation.
 			foreach(i; 0..n) wl.solved_gamma[i] = gamma_scale*g[i];
+			wl.set_quarter_chord_wash(g, u, active);
 			foreach(chunk_idx; 0..num_chunks) {
 				foreach(k; 0..chunk_size) {
 					immutable size_t i = chunk_idx*chunk_size + k;
@@ -586,6 +598,111 @@ NearWakeSolveStatus solve_near_wake_circulation(BG, BS, RG, RIS)(auto ref BG bla
 		}
 	}
 
+	size_t total_iterations = 0;
+	double last_worst_residual = double.nan;
+	size_t last_worst = 0;
+
+	// Newton iteration from the offsets in delta, for the stations not decoupled.
+	NearWakeSolveStatus iterate() {
+		size_t m = 0;
+		foreach(i; 0..n) if(active[i] && !fixed[i]) work.index[m++] = i;
+		const size_t[] index = work.index[0..m];
+		auto J = work.jacobian(m);
+		auto pivot = work.pivot[0..m];
+		auto step = work.step[0..m];
+
+		// The loop leaves residual, slope and the table lift describing the
+		// final offsets, for the next round's selection: the last iteration
+		// stops right after evaluating them.
+		foreach(iteration; 0..blade.near_wake.max_iterations) {
+			total_iterations++;
+			// The decoupled stations' residuals are not driven to zero.
+			immutable double sum_sq = evaluate(delta, true);
+			if(!isFinite(sum_sq)) return NearWakeSolveStatus.nonfinite;
+
+			double worst_residual = 0;
+			size_t worst = m > 0 ? index[0] : 0;
+			foreach(i; index) {
+				if(abs(residual[i]) > worst_residual) {
+					worst_residual = abs(residual[i]);
+					worst = i;
+				}
+			}
+			last_worst_residual = worst_residual;
+			last_worst = worst;
+			if(worst_residual <= blade.near_wake.tolerance) return NearWakeSolveStatus.converged;
+			if(iteration + 1 == blade.near_wake.max_iterations) break;
+
+			// The plain update delta <- cl_table - 2 pi (alpha_eff - alpha_0),
+			// kept for when the Newton step cannot be used.
+			foreach(i; 0..n) fallback[i] = active[i] ? cl_table[i] - two_pi*(aoa_eff_lin[i] - lin_alpha_0[i]) - delta[i] : 0.0;
+
+			foreach(r, i; index) {
+				foreach(c, j; index) {
+					immutable double M_ij = M[i*n + j];
+					J[r][c] = slope[i]*(M_ij - (i == j ? 1.0 : 0.0))/two_pi - M_ij;
+				}
+				step[r] = -residual[i];
+			}
+			lu_factor(J, pivot);
+			lu_solve(J, pivot, step);
+			immutable bool newton_ok = step.all!(v => isFinite(v));
+
+			// Backtracking on the sum of squared residuals; the plain update if
+			// no Newton step reduces it.
+			bool accepted = false;
+			if(newton_ok) {
+				double t = 1.0;
+				foreach(attempt; 0..8) {
+					trial[] = delta[];
+					foreach(r, i; index) trial[i] = fmax(-offset_bound[i], fmin(offset_bound[i], delta[i] + t*step[r]));
+					immutable double trial_sq = evaluate(trial, false);
+					if(isFinite(trial_sq) && trial_sq < (1.0 - 1.0e-4*t)*sum_sq) {
+						delta[] = trial[];
+						accepted = true;
+						break;
+					}
+					t *= 0.5;
+				}
+			}
+			if(!accepted) {
+				foreach(i; index) delta[i] = fmax(-offset_bound[i], fmin(offset_bound[i], delta[i] + 0.5*fallback[i]));
+			}
+		}
+		return NearWakeSolveStatus.iteration_limit;
+	}
+
+	// The coupled equations can also have a false solution, on the far side of
+	// the polar: the near wake turns a section that meets the air at a few
+	// degrees by tens of degrees, past stall, and the lift there holds the
+	// circulation that turns it. The last step's offsets then keep the blade
+	// on it. This is the largest turn of a section that meets the air at less
+	// than near_wake_attached_angle.
+	double largest_turn() {
+		double turn = 0;
+		foreach(i; 0..n) {
+			if(!active[i] || u[i] < near_wake_slow_fraction*u_max || abs(lin_aoa[i]) > near_wake_attached_angle) continue;
+			turn = fmax(turn, abs(aoa_eff_lin[i] - lin_aoa[i]));
+		}
+		return turn;
+	}
+	// Given such a solution, looks for another from the sections' own polar
+	// offsets and from none, and takes one that turns them half as much.
+	void leave_false_solution() {
+		immutable double turn = largest_turn();
+		if(turn <= near_wake_largest_turn) return;
+		auto found = work.kept;
+		found[] = delta[];
+		compute_polar_offsets();
+		foreach(start; 0..2) {
+			if(start == 0) delta[] = polar_offset[];
+			else delta[] = 0;
+			if(iterate() == NearWakeSolveStatus.converged && largest_turn() < 0.5*turn) return;
+		}
+		delta[] = found[];
+		iterate();
+	}
+
 	// Past stall, with negative slopes, the solve can have more than one
 	// solution and the iteration can stall in a local minimum of the
 	// residual: a station settling on a different branch of the polar from
@@ -627,10 +744,7 @@ NearWakeSolveStatus solve_near_wake_circulation(BG, BS, RG, RIS)(auto ref BG bla
 	// by up to 16% of the mean).
 	enum size_t num_coupled_starts = 2;
 	enum size_t num_decoupling_rounds = 8;
-	size_t total_iterations = 0;
-	double last_worst_residual = double.nan;
 	bool restarted_free = false;
-	size_t last_worst = 0;
 	enum size_t num_stages = num_coupled_starts + num_decoupling_rounds;
 	// Each round past num_stages decouples at least one station, so there are
 	// at most n of them.
@@ -696,72 +810,11 @@ NearWakeSolveStatus solve_near_wake_circulation(BG, BS, RG, RIS)(auto ref BG bla
 			if(!changed) break;
 		}
 
-		size_t m = 0;
-		foreach(i; 0..n) if(active[i] && !fixed[i]) work.index[m++] = i;
-		const size_t[] index = work.index[0..m];
-		auto J = work.jacobian(m);
-		auto pivot = work.pivot[0..m];
-		auto step = work.step[0..m];
-
-		// The loop leaves residual, slope and the table lift describing the
-		// final offsets, for the next round's selection: the last iteration
-		// stops right after evaluating them.
-		foreach(iteration; 0..blade.near_wake.max_iterations) {
-			total_iterations++;
-			// The decoupled stations' residuals are not driven to zero.
-			immutable double sum_sq = evaluate(delta, true);
-			if(!isFinite(sum_sq)) return finish(NearWakeSolveStatus.nonfinite, total_iterations, double.nan, nonfinite_station);
-
-			double worst_residual = 0;
-			size_t worst = m > 0 ? index[0] : 0;
-			foreach(i; index) {
-				if(abs(residual[i]) > worst_residual) {
-					worst_residual = abs(residual[i]);
-					worst = i;
-				}
-			}
-			last_worst_residual = worst_residual;
-			last_worst = worst;
-			if(worst_residual <= blade.near_wake.tolerance) {
-				return finish(NearWakeSolveStatus.converged, total_iterations, worst_residual, worst);
-			}
-			if(iteration + 1 == blade.near_wake.max_iterations) break;
-
-			// The plain update delta <- cl_table - 2 pi (alpha_eff - alpha_0),
-			// kept for when the Newton step cannot be used.
-			foreach(i; 0..n) fallback[i] = active[i] ? cl_table[i] - two_pi*(aoa_eff_lin[i] - lin_alpha_0[i]) - delta[i] : 0.0;
-
-			foreach(r, i; index) {
-				foreach(c, j; index) {
-					immutable double M_ij = M[i*n + j];
-					J[r][c] = slope[i]*(M_ij - (i == j ? 1.0 : 0.0))/two_pi - M_ij;
-				}
-				step[r] = -residual[i];
-			}
-			lu_factor(J, pivot);
-			lu_solve(J, pivot, step);
-			immutable bool newton_ok = step.all!(v => isFinite(v));
-
-			// Backtracking on the sum of squared residuals; the plain update if
-			// no Newton step reduces it.
-			bool accepted = false;
-			if(newton_ok) {
-				double t = 1.0;
-				foreach(attempt; 0..8) {
-					trial[] = delta[];
-					foreach(r, i; index) trial[i] = fmax(-offset_bound[i], fmin(offset_bound[i], delta[i] + t*step[r]));
-					immutable double trial_sq = evaluate(trial, false);
-					if(isFinite(trial_sq) && trial_sq < (1.0 - 1.0e-4*t)*sum_sq) {
-						delta[] = trial[];
-						accepted = true;
-						break;
-					}
-					t *= 0.5;
-				}
-			}
-			if(!accepted) {
-				foreach(i; index) delta[i] = fmax(-offset_bound[i], fmin(offset_bound[i], delta[i] + 0.5*fallback[i]));
-			}
+		immutable status = iterate();
+		if(status == NearWakeSolveStatus.nonfinite) return finish(status, total_iterations, double.nan, nonfinite_station);
+		if(status == NearWakeSolveStatus.converged) {
+			if(stage == 0) leave_false_solution();
+			return finish(status, total_iterations, last_worst_residual, last_worst);
 		}
 	}
 	return finish(NearWakeSolveStatus.iteration_limit, total_iterations, last_worst_residual, last_worst);
@@ -802,9 +855,9 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 	static import std.math;
 
 	import std.stdio : writeln;
-
 	// The interactions are read in the converged revolutions only (below).
 	immutable bool track_interactions = trackBWIevents && converged;
+
 	debug writeln("SOS: ", atmo.speed_of_sound);
 	debug writeln("density: ", atmo.density);
 	debug writeln("dynamic_viscosity: ", atmo.dynamic_viscosity);
@@ -1012,9 +1065,14 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 		immutable Chunk C_d0 = blade.airfoil.yawed_flow == YawedFlow.friction ? blade.airfoil.zero_lift_drag(chunk_idx, section_conditions[chunk_idx]) : af_coefficients.C_d;
 		immutable YawedFlowTerms yawed = yawed_flow_terms(blade.airfoil.yawed_flow, af_coefficients.C_d, C_d0, u_p, u_t, blade_state.chunks[chunk_idx].u_r, blade.chunks[chunk_idx].chord);
 		blade_state.chunks[chunk_idx].dC_R[] = yawed.dC_R[];
-		// The pitch rate changes the circulation, not the direction of the
-		// wind at the quarter chord, so its angle does not turn the force.
-		immutable Chunk aoa_wind = blade_state.chunks[chunk_idx].aoa_eff[] - blade_state.chunks[chunk_idx].aoa_rate[];
+		// The lift is normal to the wind at the bound vortex, which the
+		// near wake turns by its downwash at the quarter chord. aoa_eff is
+		// not that angle: it has the downwash at the three-quarter chord,
+		// where the circulation is set and the trailers act more strongly,
+		// and the pitch rate, which changes the circulation but not the
+		// direction of the wind.
+		immutable Chunk near_wake_wash = blade_state.circulation_model.quarter_chord_wash[chunk_idx*chunk_size..(chunk_idx + 1)*chunk_size];
+		immutable Chunk aoa_wind = blade_state.chunks[chunk_idx].aoa[] - near_wake_wash[];
 		immutable SectionForces forces = section_forces(u_p, u_t, af_coefficients.C_l, yawed.C_d, blade.chunks[chunk_idx].chord, blade_state.chunks[chunk_idx].theta, aoa_wind);
 		immutable Chunk dC_L = forces.dC_L;
 		immutable Chunk dC_D = forces.dC_D;
@@ -1817,4 +1875,24 @@ unittest {
 	fx.set(e => -(fx.r[e] + 0.2), e => -0.03, e => 0.0, e => 0.2);
 	assert(fx.solve() == NearWakeSolveStatus.converged);
 	assert(fx.lift_mismatch() <= fx.blade.near_wake.tolerance);
+}
+
+unittest {
+	// A solve started on a false solution, where the near wake turns sections
+	// that meet the air at 2 deg to the far side of the polar, leaves it for
+	// the one found from no offsets.
+	auto fx = NearWakeFixture(48);
+	foreach(full_circle; [false, true]) {
+		fx.airfoil.full_circle = full_circle;
+		fx.set(e => fx.r[e] + 0.3, e => 0.0, e => 0.0, e => 2.0*PI/180.0);
+		foreach(ref chunk; fx.state.chunks) chunk.cl_offset[] = 0;
+		assert(fx.solve() == NearWakeSolveStatus.converged);
+		auto expected = fx.state.circulation_model.solved_gamma.dup;
+		foreach(double seed; [-20, -12, -8, -4, -2, 2, 4, 8, 12, 20]) foreach(tip; [false, true]) {
+			foreach(ref chunk; fx.state.chunks) chunk.cl_offset[] = 0;
+			foreach(e; 0..48) if(tip ? e > 36 : e < 12) fx.state.chunks[e/chunk_size].cl_offset[e%chunk_size] = seed;
+			assert(fx.solve() == NearWakeSolveStatus.converged);
+			foreach(e; 0..48) assert(isClose(fx.state.circulation_model.solved_gamma[e], expected[e], 1.0e-4));
+		}
+	}
 }

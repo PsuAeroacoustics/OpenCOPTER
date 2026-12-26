@@ -239,21 +239,25 @@ TEST(BladeDeflections, LagVelocityAddsToTangentialFlow) {
 
 TEST(BladeLoads, NormalAndChordwiseForces) {
     // dC_N is normal to the chord and dC_c along it, positive toward the
-    // trailing edge: lift tilted forward by aoa_eff pulls toward the
-    // leading edge, drag pushes aft.
+    // trailing edge: lift tilted forward pulls toward the leading edge, drag
+    // pushes aft. The tilt is the angle of the wind at the quarter chord: the
+    // near wake's downwash there is less than at the three-quarter chord,
+    // where aoa_eff is found, and more than none, as in aoa.
     SmallRotor rotor(0.0, false, 50, true);
     ASSERT_EQ(rotor.step(0), 0) << oc_simulation_last_error();
     auto L = blade_vector(rotor, 0, oc_blade_state_fill_dC_L);
     auto D = blade_vector(rotor, 0, oc_blade_state_fill_dC_D);
-    auto a = blade_vector(rotor, 0, oc_blade_state_fill_aoa_eff);
+    auto aoa = blade_vector(rotor, 0, oc_blade_state_fill_aoa);
+    auto aoa_eff = blade_vector(rotor, 0, oc_blade_state_fill_aoa_eff);
     auto N = blade_vector(rotor, 0, oc_blade_state_fill_dC_N);
     auto c = blade_vector(rotor, 0, oc_blade_state_fill_dC_c);
     size_t checked = 0;
     for (size_t i = 0; i < L.size(); i++) {
-        EXPECT_NEAR(N[i], L[i]*std::cos(a[i]) + D[i]*std::sin(a[i]), 1e-14);
-        EXPECT_NEAR(c[i], D[i]*std::cos(a[i]) - L[i]*std::sin(a[i]), 1e-14);
         EXPECT_NEAR(N[i]*N[i] + c[i]*c[i], L[i]*L[i] + D[i]*D[i], 1e-14);
-        if (L[i] > 0 && a[i] > 0 && D[i] > 0) {
+        if (L[i] > 0 && aoa_eff[i] > 0 && D[i] > 0) {
+            const double tilt = std::atan2(N[i]*D[i] - c[i]*L[i], N[i]*L[i] + c[i]*D[i]);
+            EXPECT_GT(tilt, aoa_eff[i]);
+            EXPECT_LT(tilt, aoa[i]);
             EXPECT_LT(c[i], D[i]);
             checked++;
         }

@@ -104,6 +104,12 @@ struct WeissingerL(ArrayContainer AC) {
 	/// reverse flow, where the offset is taken about the reversed section.
 	bool[] seed_reversed;
 
+	/// Angle by which the near wake turns the wind at each station's quarter
+	/// chord in the last near_wake solve, positive for downwash.
+	double[] quarter_chord_wash;
+	/// The downwash there over the unit of the onset speed, per unit g, row-major.
+	private double[][] quarter_chord_dense;
+
 	/// The influence matrix itself, for solves with inactive elements.
 	private double[][] influence_dense;
 	/// LU factors of the active-element submatrix last used by solve_active.
@@ -126,6 +132,8 @@ struct WeissingerL(ArrayContainer AC) {
 
 		solved_gamma = new double[elements];
 		solved_gamma[] = 0;
+		quarter_chord_wash = new double[elements];
+		quarter_chord_wash[] = 0;
 		scratch_rhs = new double[elements];
 		scratch_g = new double[elements];
 		seed_reversed = new bool[elements];
@@ -200,6 +208,15 @@ struct WeissingerL(ArrayContainer AC) {
 		return active_inverse_dense;
 	}
 
+	/// Set quarter_chord_wash from the circulation g and the stations' speeds; zero at the inactive ones.
+	void set_quarter_chord_wash(const double[] g, const double[] speed, const bool[] active) {
+		foreach(row; 0..elements) {
+			double w = 0;
+			if(active[row]) foreach(col; 0..elements) w += quarter_chord_dense[row][col]*g[col];
+			quarter_chord_wash[row] = active[row] ? w/speed[row] : 0.0;
+		}
+	}
+
 	/// The influence matrix A, row-major.
 	const(double[][]) influence_matrix() const {
 		return influence_dense;
@@ -243,13 +260,12 @@ struct WeissingerL(ArrayContainer AC) {
 		near_wake_angle = angle;
 
 		immutable chunks = elements/chunk_size;
-		immutable integration_elements = elements;
 
 		auto influence = allocate_dense(elements, elements);
 		double[][] _influence_inv = allocate_dense(elements, elements);
 
 
-		immutable m = integration_elements;
+		immutable m = elements;
 		// The collocation stations are psi_v = v*PI/(m + 1) for v = 1 .. m, which
 		// is exactly m points. Build them by integer index: a floating-point iota
 		// with an upper bound of m*PI/(m + 1) excludes the last station, and its
@@ -258,13 +274,14 @@ struct WeissingerL(ArrayContainer AC) {
 		// bounds (NaN) and poisoned the whole influence matrix.
 		immutable psi_vs = iota(1, cast(int)m + 1).map!(v => v*PI/(m + 1.0)).retro.array;
 		immutable y_array = psi_vs.map!(psi_mu => cos(psi_mu)).array;
-		immutable M = integration_elements.to!double - 1.0;
 
-		// Interior stations psi_mu = k*PI/(M + 1), k = 1 .. M (the end points are
-		// P0 and Pend), built by integer index as psi_vs is.
-		immutable psi_mu_step = 1.0*PI/(M + 1.0);
-		immutable size_t num_mu = integration_elements - 1;
-		auto psi_mus = iota(0, num_mu).map!(i => psi_mu_step + psi_mu_step*i).array;
+		// The integrals over the trailers, by the midpoint rule in psi, eta =
+		// cos(psi), with twice as many points as there are stations: with as
+		// many the lift still changed by a few percent with the grid. Every
+		// station lies halfway between two of the points.
+		immutable size_t num_mu = 2*(elements + 1);
+		immutable double quadrature_weight = 1.0/(4.0*num_mu);
+		auto psi_mus = iota(0, num_mu).map!(i => (i + 0.5L)*PI/num_mu).array;
 
 		// Quantities that depend only on the station psi_mu, evaluated once here
 		// rather than for every (v, n) pair below. PI is a real, so psi_mu,
@@ -277,7 +294,10 @@ struct WeissingerL(ArrayContainer AC) {
 		foreach(mu_idx, psi_mu; psi_mus) {
 			immutable eta_mu = cos(psi_mu);
 
-			immutable eta_idx2 = y_array.countUntil!("a > b")(eta_mu);
+			// The stations on either side, or the end one outside of them.
+			immutable ptrdiff_t above = y_array.countUntil!("a > b")(eta_mu);
+			immutable bool inboard = above == 0, outboard = above < 0;
+			immutable size_t eta_idx2 = inboard ? 1 : outboard ? m - 1 : above;
 			immutable eta_idx1 = eta_idx2 - 1;
 
 			immutable eta_ch_idx1 = eta_idx1/chunk_size;
@@ -296,8 +316,9 @@ struct WeissingerL(ArrayContainer AC) {
 
 			immutable d = y_array[eta_idx2] - y_array[eta_idx1];
 
-			immutable w2 = abs(y_array[eta_idx2] - eta_mu)/d;
-			immutable w1 = abs(y_array[eta_idx1] - eta_mu)/d;
+			// Weights of eta_idx1 and eta_idx2, in that order.
+			immutable w2 = inboard ? 1.0 : outboard ? 0.0 : abs(y_array[eta_idx2] - eta_mu)/d;
+			immutable w1 = inboard ? 0.0 : outboard ? 1.0 : abs(y_array[eta_idx1] - eta_mu)/d;
 
 			immutable x = w2*x_eta1 + w1*x_eta2;
 			immutable true_chord_eta = w2*true_chord_eta1 + w1*true_chord_eta2;
@@ -310,14 +331,10 @@ struct WeissingerL(ArrayContainer AC) {
 		}
 
 		// Quantities that depend only on the circulation mode n.
-		auto h_n_first = new double[elements];
-		auto h_n_last = new double[elements];
 		auto h_n_mu = allocate_dense(elements, num_mu);
 		auto f_n_mu = allocate_dense(elements, num_mu);
 		foreach(n; 0..elements) {
 			immutable psi_n = ((elements - n).to!double)*PI/(elements.to!double + 1.0);
-			h_n_first[n] = h_n(elements, psi_n, 0);
-			h_n_last[n] = h_n(elements, psi_n, PI);
 			foreach(mu_idx, psi_mu; psi_mus) {
 				h_n_mu[n][mu_idx] = h_n(elements, psi_n, psi_mu);
 				f_n_mu[n][mu_idx] = f_n(elements, psi_n, psi_mu);
@@ -326,6 +343,8 @@ struct WeissingerL(ArrayContainer AC) {
 
 		auto Ps = new double[num_mu];
 		auto Rs = new double[num_mu];
+		auto Qs = new double[num_mu];
+		quarter_chord_dense = new double[][](elements, elements);
 
 		foreach(ch1; 0..chunks) {
 			foreach(c1; 0..chunk_size) {
@@ -342,16 +361,29 @@ struct WeissingerL(ArrayContainer AC) {
 
 				// Near-wake trailer length from station eta, in chords of this
 				// collocation section: the arc the station sweeps in
-				// near_wake_angle of rotation.
+				// near_wake_angle of rotation. A chord at least: a trailer that
+				// ends ahead of the control point leaves a kernel that no
+				// longer fixes the circulation. A near wake that short is the
+				// root's, or a few degrees long.
 				double trailer_length(double eta) {
 					immutable r_eta = blade.r_c*radius + 0.5*(eta + 1.0)*blade.blade_length;
-					return r_eta*near_wake_angle/true_chord;
+					return fmax(1.0, r_eta*near_wake_angle/true_chord);
 				}
 
-				// P and R depend on the collocation point and station, not on n.
-				immutable P0_v = P(xi_y, -direction*blade.chunks[0].xi[0], y, -1.0, local_aspect, trailer_length(-1.0));
-				immutable Pend_v = P(xi_y, -direction*blade.chunks[$-1].xi[$-1], y, 1.0, local_aspect, trailer_length(1.0));
+				// P, Q and R depend on the collocation point and station, not on n.
+				//
+				// At the quarter chord a semi-infinite trailer induces half of
+				// what it does far downstream, which "first" below integrates
+				// exactly; the kernel left over is the missing far end's,
+				// L/sqrt(L^2 + A^2 (y - eta)^2) - 1. The bound vortex, straight
+				// here, adds nothing: a swept blade's own is left out.
+				double far_end(double eta) {
+					immutable double L = trailer_length(eta);
+					if(L == double.infinity) return 0;
+					return (L/sqrt(L*L + local_aspect*local_aspect*(y - eta)^^2.0) - 1.0)/(y - eta);
+				}
 				foreach(mu_idx; 0..num_mu) {
+					Qs[mu_idx] = far_end(eta_mus[mu_idx]);
 					Ps[mu_idx] = P(xi_y, xi_etas[mu_idx], y, eta_mus[mu_idx], local_aspect, trailer_length(eta_mus[mu_idx]));
 					Rs[mu_idx] = R(xi_y, xi_etas[mu_idx], xi_p_etas[mu_idx], y, eta_mus[mu_idx], local_aspect);
 				}
@@ -364,21 +396,15 @@ struct WeissingerL(ArrayContainer AC) {
 
 						immutable first = 1.0/(elements.to!double + 1.0)*iota(1.0, elements.to!double + 1.0).map!(mu => mu*sin(mu*psi_n)*sin(mu*psi_v)/sin(psi_v)).sum;
 
-						immutable P0 = P0_v*h_n_first[n];
-						immutable Pend = Pend_v*h_n_last[n];
-
-						immutable Psum = iota(num_mu).map!(i => Ps[i]*h_n_mu[n][i]).sum;
-						immutable second = 1.0/(4.0*(M + 1.0))*(
-							0.5*(P0 + Pend) + Psum //tehehehehehe
-						);
-
-						immutable Rsum = iota(num_mu).map!(i => Rs[i]*f_n_mu[n][i]*sin_psi_mus[i]).sum;
-						immutable third = 1.0/(4.0*(M + 1.0))*local_aspect*local_aspect*Rsum;
+						immutable second = quadrature_weight*iota(num_mu).map!(i => Ps[i]*h_n_mu[n][i]).sum;
+						immutable third = quadrature_weight*local_aspect*local_aspect*iota(num_mu).map!(i => Rs[i]*f_n_mu[n][i]*sin_psi_mus[i]).sum;
 
 						// The bracket is the downwash angle per unit
 						// circulation normalised by (blade_length/2)*U, so a
 						// long blade tends to the 2 pi section.
 						influence[v][n] = first - second + third;
+
+						quarter_chord_dense[v][n] = 0.5*first - quadrature_weight*iota(num_mu).map!(i => Qs[i]*h_n_mu[n][i]).sum;
 					}
 				}
 			}
@@ -420,7 +446,7 @@ enum NearWakeSolveStatus : int {
 struct NearWakeWork {
 	double[] seed, u, k_lift, aoa, alpha_0, lin_aoa, lin_alpha_0, delta;
 	double[] aoa_eff, aoa_eff_lin, cl_kj, cl_table, slope, residual;
-	double[] offset_bound, trial, fallback, polar_offset, step;
+	double[] offset_bound, trial, fallback, polar_offset, step, kept;
 	bool[] reversed, active, fixed, kinematic_separated;
 	size_t[] index, pivot;
 	/// The Newton system's fixed part M, n x n row-major, and its matrix.
@@ -447,10 +473,10 @@ struct NearWakeWork {
 		return J_rows[0..m];
 	}
 
-	private double[]*[19] double_arrays() return {
+	private double[]*[20] double_arrays() return {
 		return [&seed, &u, &k_lift, &aoa, &alpha_0, &lin_aoa, &lin_alpha_0, &delta,
 			&aoa_eff, &aoa_eff_lin, &cl_kj, &cl_table, &slope, &residual,
-			&offset_bound, &trial, &fallback, &polar_offset, &step];
+			&offset_bound, &trial, &fallback, &polar_offset, &step, &kept];
 	}
 
 	private bool[]*[4] bool_arrays() return {
@@ -488,9 +514,8 @@ void lu_solve(const double[][] a, const size_t[] pivot, double[] x) {
 version(unittest) {
 	// Mid-span and near-tip cl/(2 pi alpha) of a straight blade at a uniform
 	// angle, for a given aspect ratio blade_length/chord and model.
-	private double[2] wl_uniform_alpha(double aspect_ratio, BoundCirculationModel model, double angle) {
+	private double[2] wl_uniform_alpha(double aspect_ratio, BoundCirculationModel model, double angle, size_t N = 48) {
 		import std.math : PI;
-		enum size_t N = 48;
 		immutable double R = 2.0, r_c = 0.22;
 		immutable double c = R*(1.0 - r_c)/aspect_ratio/R;
 		auto blade = BladeGeometryT!(ArrayContainer.none)(N, 0.0, c, null, r_c);
@@ -505,7 +530,7 @@ version(unittest) {
 		rhs[] = alpha;
 		wl.solve(rhs, g);
 		immutable scale = blade.blade_length/(c*R)/(2.0*PI*alpha);
-		return [g[N/2]*scale, g[N - 3]*scale];
+		return [0.5*(g[N/2 - 1] + g[N/2])*scale, g[N - 3]*scale];
 	}
 }
 
@@ -517,19 +542,67 @@ unittest {
 	immutable ar13 = wl_uniform_alpha(12.87, BoundCirculationModel.near_wake, double.infinity);
 	// (48 elements resolve the bound vortex for aspect ratios up to about 15.)
 	immutable ar6 = wl_uniform_alpha(6.0, BoundCirculationModel.near_wake, double.infinity);
-	assert(isClose(ar13[0], 0.9037, 1.0e-3), "near_wake mid-span, AR 12.9");
+	// It converges with the grid: 0.9056, 0.9082 and 0.9083 at 24, 48 and 96 elements.
+	double mid_span(size_t elements) { return wl_uniform_alpha(12.87, BoundCirculationModel.near_wake, double.infinity, elements)[0]; }
+	assert(isClose(mid_span(24), ar13[0], 5.0e-3) && isClose(mid_span(96), ar13[0], 5.0e-4), "near_wake mid-span against the grid");
 	assert(ar6[0] < ar13[0] && ar13[0] < 1.0, "approaches 2D from below as the blade gets longer");
 	assert(ar13[1] < ar13[0], "lift falls off toward the tip");
 
 	// Shorter trailers induce less, so lift rises toward the 2D value.
 	immutable nw40 = wl_uniform_alpha(12.87, BoundCirculationModel.near_wake, 40.0*PI/180.0);
-	immutable nw0 = wl_uniform_alpha(12.87, BoundCirculationModel.near_wake, 1.0e-9);
 	assert(nw40[0] > ar13[0] && nw40[1] > ar13[1], "a truncated near wake induces less");
-	// A vanishing near wake recovers the 2D section away from the ends. The
-	// Multhopp sine series always takes the circulation to zero at the blade
-	// ends, so the tip stays loaded only as much as its trailers allow.
-	assert(isClose(nw0[0], 1.0, 2.0e-2), "no near wake is two-dimensional at mid-span");
+	immutable nw8 = wl_uniform_alpha(12.87, BoundCirculationModel.near_wake, 8.0*PI/180.0);
+	assert(nw8[0] > nw40[0] && isClose(nw8[0], 1.0, 4.0e-2), "a short near wake is nearly two-dimensional at mid-span");
+	// The Multhopp sine series always takes the circulation to zero at the
+	// blade ends, so the tip stays loaded only as much as its trailers allow.
 	assert(isClose(nw40[1], ar13[1], 5.0e-2), "the tip is set by the trailers nearest the blade");
+	// None is too short to solve for, on any grid.
+	foreach(aspect_ratio; [6.0, 12.87, 20.0]) foreach(angle; [0.0, 2.0*PI/180.0, 8.0*PI/180.0]) {
+		immutable coarse = wl_uniform_alpha(aspect_ratio, BoundCirculationModel.near_wake, angle, 48);
+		immutable fine = wl_uniform_alpha(aspect_ratio, BoundCirculationModel.near_wake, angle, 96);
+		assert(isClose(coarse[0], fine[0], 5.0e-3) && fine[0] < 1.0 && fine[1] > 0.0 && fine[1] < fine[0], "short near wake");
+	}
+}
+
+unittest {
+	// The downwash at the quarter chord under an elliptic circulation, g0
+	// sqrt(1 - y^2): g0/4 everywhere with semi-infinite trailers, the lifting
+	// line's, whose drag is the whole induced drag. With finite ones the far
+	// ends' part is integrated here, over eta = cos(psi).
+	import std.math : PI, cos, isClose, sqrt;
+	immutable double R = 2.0, r_c = 0.22, c = 0.06, b = R*(1.0 - r_c);
+	foreach(size_t N; [24, 48]) foreach(angle; [double.infinity, 40.0*PI/180.0]) {
+		auto blade = BladeGeometryT!(ArrayContainer.none)(N, 0.0, c, null, r_c);
+		blade.blade_length = b;
+		blade.near_wake.model = BoundCirculationModel.near_wake;
+		blade.near_wake.angle = angle;
+		foreach(ref ch; blade.chunks) { ch.chord[] = c; ch.xi[] = 0; ch.xi_p[] = 0; ch.twist[] = 0; }
+		auto wl = WeissingerL!(ArrayContainer.none)(N, blade, R, 1.0);
+		auto g = new double[N], speed = new double[N], y = new double[N];
+		auto active = new bool[N];
+		active[] = true;
+		speed[] = 0.5;
+		foreach(i; 0..N) {
+			y[i] = cos((N - i)*PI/(N + 1.0));
+			g[i] = 0.3*sqrt(1.0 - y[i]*y[i]);
+		}
+		wl.set_quarter_chord_wash(g, speed, active);
+		foreach(i; 0..N) {
+			double w = 0.25*0.3;
+			if(angle < double.infinity) {
+				enum size_t points = 4001;
+				foreach(k; 0..points) {
+					immutable double psi = (k + 0.5)*PI/points, eta = cos(psi);
+					immutable double L = (r_c*R + 0.5*(eta + 1.0)*b)*angle, d = 0.5*b*(y[i] - eta);
+					w -= 0.3*eta/(4*PI)*(L/sqrt(L*L + d*d) - 1.0)/(y[i] - eta)*PI/points;
+				}
+			}
+			assert(isClose(wl.quarter_chord_wash[i], w/0.5, 5.0e-3), "quarter-chord downwash");
+		}
+		active[3] = false;
+		wl.set_quarter_chord_wash(g, speed, active);
+		assert(wl.quarter_chord_wash[3] == 0.0);
+	}
 }
 
 unittest {
