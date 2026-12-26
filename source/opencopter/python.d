@@ -96,6 +96,11 @@ CompressibleAirfoil create_compressible_airfoil_prandtl_glauert_drag_divergence(
 	return new CompressibleAirfoil(base, PrandtlGlauertOptions(), CompressibleDragModel.standard);
 }
 
+void set_yawed_flow(BladeAirfoil blade_airfoil, string model) {
+	import std.conv : to;
+	blade_airfoil.yawed_flow = model.to!YawedFlow;
+}
+
 void set_tip_relief(BladeAirfoil blade_airfoil, double dmach, double chords = 1.0) {
 	blade_airfoil.tip_relief = TipRelief(dmach, chords);
 }
@@ -583,6 +588,14 @@ void fill_aoa_effd(ref PyBladeState blade, double[] data) {
 
 void fill_aoaf(ref PyBladeState blade, float[] data) {
 	return blade.get_state_array!"aoa"(data);
+}
+
+void fill_u_rd(ref PyBladeState blade, double[] data) {
+	return blade.get_state_array!"u_r"(data);
+}
+
+void fill_dC_R(ref PyBladeState blade, double[] data) {
+	return blade.get_state_array!"dC_R"(data);
 }
 
 void fill_u_td(ref PyBladeState blade, double[] data) {
@@ -1607,6 +1620,19 @@ extern(C) void PydMain() {
 		:param data: numpy slice to fill with :math:`dC_T` values
 	});
 
+	def!(fill_u_rd, void function(ref PyBladeState, double[]), Docstring!q{
+		Extract the spanwise (radial) air velocity of the blade, outward, over the tip speed.
+
+		:param blade_state: the :class:`BladeState` to extract it from
+		:param data: numpy slice to fill
+	});
+	def!(fill_dC_R, void function(ref PyBladeState, double[]), Docstring!q{
+		Extract the spanwise in-plane force of the blade, outward, normalised as :math:`dC_T`: the
+		force of the flow along the span (zero unless yawed flow is set).
+
+		:param blade_state: the :class:`BladeState` to extract it from
+		:param data: numpy slice to fill
+	});
 	def!(fill_u_td, void function(ref PyBladeState, double[]), Docstring!q{
 		Extract blade spanwise tangential velocity component to a linear double precision floating point array.
 
@@ -2127,6 +2153,15 @@ extern(C) void PydMain() {
 	def!(create_neuralfoil_from_selig_file);
 	def!(create_compressible_airfoil);
 	def!(create_compressible_airfoil_prandtl_glauert_drag_divergence);
+	def!(set_yawed_flow, Docstring!q{
+		Set how the flow along the span acts on the sections of a :class:`BladeAirfoil`. Lift and the
+		table drag come from the flow normal to the span in both models.
+
+		:param blade_airfoil: :class:`BladeAirfoil` to configure.
+		:param model: "off" (the default), or "friction", skin friction with the zero-lift drag as its
+			coefficient along the whole in-plane velocity (a spanwise drag, and chordwise drag at the
+			whole speed).
+	});
 	def!(set_tip_relief, Docstring!q{
 		Set the transonic tip relief of a :class:`BladeAirfoil`: an effective-Mach decrement for drag,
 		ramping from zero, `chords` local chords inboard of the tip, to `dmach` at the tip. Drag is
@@ -2541,6 +2576,15 @@ extern(C) void PydMain() {
 			:param tolerance: Convergence tolerance of the section lift coefficient.
 			:param max_iterations: Iteration limit of the near-wake solve.
 		}),
+		Def!(PyBladeGeometry.set_root_drag, void function(double, double, double), Docstring!q{
+			Set the drag of the non-lifting root end of a :class:`BladeGeometry`, from r_start out to the
+			first section: drag only, on the velocity normal to the span, with no circulation or wake. Its
+			loads are in the blade loads of :class:`BladeState`.
+
+			:param r_start: Inner end, over the rotor radius.
+			:param c_d: Drag coefficient on the chord; 0 disables it.
+			:param chord: Reference chord over the rotor radius; 0 for the chord of the first section.
+		}),
 		Member!("blade_length", Docstring!q{The dimensional actual length of the blade not accounting for root cutout}),
 		Member!"frame"
 	);
@@ -2694,7 +2738,9 @@ extern(C) void PydMain() {
 		Member!("C_L", Docstring!q{The current lift coefficient contribution from this blade}),
 		Member!("C_D", Docstring!q{The current drag coefficient contribution from this blade}),
 		Member!("C_Mz", Docstring!q{The current z moment coefficient contribution from this blade in the blade frame of reference}),
-		Member!("C_My", Docstring!q{The current y moment coefficient contribution from this blade in the blade frame of reference})
+		Member!("C_My", Docstring!q{The current y moment coefficient contribution from this blade in the blade frame of reference}),
+		Member!("C_Db", Docstring!q{The in-plane force of this blade, against the rotation, root end included}),
+		Member!("C_R", Docstring!q{The spanwise in-plane force of this blade, outward (zero without yawed flow)})
 	);
 
 	wrap_struct!(

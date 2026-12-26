@@ -399,6 +399,10 @@ void BladeGeometry::set_near_wake(const NearWakeSettings& s) {
     OC_NearWakeSettings c{static_cast<int>(s.model), s.angle, s.num_trailers, s.inboard_core_radius, s.tolerance, s.max_iterations};
     if (oc_blade_geometry_set_near_wake(bgp(*this), &c) != 0) throw std::invalid_argument("BladeGeometry::set_near_wake: invalid settings");
 }
+void BladeGeometry::set_root_drag(double r_start, double c_d, double chord) {
+    OC_CHECK(ptr_, "BladeGeometry::set_root_drag called on null object");
+    if (oc_blade_geometry_set_root_drag(bgp(*this), r_start, c_d, chord) != 0) throw std::invalid_argument("BladeGeometry::set_root_drag: invalid settings");
+}
 NearWakeSettings BladeGeometry::near_wake() const {
     OC_NearWakeSettings c = ptr_ ? oc_blade_geometry_get_near_wake(bgp(*this)) : oc_near_wake_settings_default();
     NearWakeSettings s;
@@ -607,6 +611,15 @@ double BladeAirfoil::zero_lift_aoa(size_t ci) const { return ptr_ ? oc_blade_air
 void BladeAirfoil::set_tip_relief(double dmach, double chords) {
     OC_CHECK(ptr_, "BladeAirfoil::set_tip_relief called on null object");
     oc_blade_airfoil_set_tip_relief(bap(*this), dmach, chords);
+}
+
+void BladeAirfoil::set_yawed_flow(YawedFlow model) {
+    OC_CHECK(ptr_, "BladeAirfoil::set_yawed_flow called on null object");
+    oc_blade_airfoil_set_yawed_flow(bap(*this), static_cast<int>(model));
+}
+
+BladeAirfoil::YawedFlow BladeAirfoil::yawed_flow() const {
+    return static_cast<YawedFlow>(ptr_ ? oc_blade_airfoil_get_yawed_flow(bap(*this)) : 0);
 }
 
 std::pair<double, double> BladeAirfoil::tip_relief() const {
@@ -837,6 +850,8 @@ double BladeState::C_T() const { return ptr_ ? oc_blade_state_get_C_T(bst(*this)
 double BladeState::C_Q() const { return ptr_ ? oc_blade_state_get_C_Q(bst(*this)) : 0; }
 double BladeState::C_L() const { return ptr_ ? oc_blade_state_get_C_L(bst(*this)) : 0; }
 double BladeState::C_D() const { return ptr_ ? oc_blade_state_get_C_D(bst(*this)) : 0; }
+double BladeState::C_Db() const { return ptr_ ? oc_blade_state_get_C_Db(bst(*this)) : 0; }
+double BladeState::C_R() const { return ptr_ ? oc_blade_state_get_C_R(bst(*this)) : 0; }
 
 #define BS_VEC(name) std::vector<double> BladeState::name(size_t len) const { \
     std::vector<double> d(len); if(ptr_) oc_blade_state_fill_##name(bst(*this),d.data(),len); return d; }
@@ -844,7 +859,7 @@ BS_VEC(dC_T); BS_VEC(dC_Db); BS_VEC(dC_Db_profile); BS_VEC(dC_Db_induced);
 BS_VEC(dynamic_dC_Db_profile); BS_VEC(dynamic_dC_Db_induced); BS_VEC(dC_N);
 BS_VEC(dC_c); BS_VEC(dC_D); BS_VEC(dC_T_dot); BS_VEC(dC_Q); BS_VEC(dC_L);
 BS_VEC(dC_l); BS_VEC(dC_Mz); BS_VEC(dC_My); BS_VEC(u_p); BS_VEC(dynamic_u_p);
-BS_VEC(u_t); BS_VEC(aoa); BS_VEC(aoa_eff); BS_VEC(gamma); BS_VEC(r_c);
+BS_VEC(u_t); BS_VEC(u_r); BS_VEC(dC_R); BS_VEC(aoa); BS_VEC(aoa_eff); BS_VEC(gamma); BS_VEC(r_c);
 BS_VEC(x); BS_VEC(y); BS_VEC(z);
 #undef BS_VEC
 
@@ -857,7 +872,7 @@ BS_VECF(dC_Df); BS_VECF(dC_Nf); BS_VECF(dC_cf); BS_VECF(dC_Tf); BS_VECF(dC_Qf);
     OC_CHECK(ptr_, "BladeState::fill_" #name " called on null object"); \
     oc_blade_state_fill_##name(bst(*this),data,len); }
 BS_FILL(dC_T); BS_FILL(dC_Db); BS_FILL(dC_N); BS_FILL(dC_D); BS_FILL(dC_L);
-BS_FILL(dC_Q); BS_FILL(u_p); BS_FILL(u_t); BS_FILL(aoa); BS_FILL(gamma);
+BS_FILL(dC_Q); BS_FILL(u_p); BS_FILL(u_t); BS_FILL(u_r); BS_FILL(dC_R); BS_FILL(aoa); BS_FILL(gamma);
 BS_FILL(x); BS_FILL(y); BS_FILL(z); BS_FILL(r_c);
 #undef BS_FILL
 

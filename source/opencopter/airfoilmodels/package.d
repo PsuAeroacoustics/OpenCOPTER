@@ -162,6 +162,9 @@ unittest {
     }
 }
 
+/// How the flow along the span acts on a blade section (see BladeAirfoil.yawed_flow).
+enum YawedFlow { off, friction }
+
 class BladeAirfoil {
     alias AirfoilModels = AirfoilModel[];
     AirfoilModels[] airfoil_models;
@@ -243,6 +246,24 @@ class BladeAirfoil {
         return state;
     }
 
+    /++
+     +	Drag coefficient at the zero-lift angle under the section conditions:
+     +	the friction coefficient of yawed flow. Only drag is evaluated.
+     +/
+    Chunk zero_lift_drag(size_t chunk_idx, ref const ChunkFlowConditions conditions) {
+        Chunk C_d;
+        immutable Chunk aoa = zero_lift_aoa(chunk_idx);
+        auto chunk_models = airfoil_models[chunk_idx];
+        if(chunk_models.length == 1) {
+            C_d[] = chunk_models[0].get_Cd_at(aoa, conditions)[];
+        } else {
+            foreach(c_idx; 0..chunk_size) {
+                C_d[c_idx] = chunk_models[c_idx].get_Cd_at(aoa[c_idx], conditions[c_idx]);
+            }
+        }
+        return C_d;
+    }
+
     Chunk lift_curve_slope(size_t chunk_idx) {
         Chunk Cl_alpha;
         auto chunk_models = airfoil_models[chunk_idx];
@@ -264,6 +285,20 @@ class BladeAirfoil {
      +	use it; lift is unaffected. Zero dmach (the default) disables it.
      +/
     TipRelief tip_relief;
+
+    /++
+     +	Yawed flow: how the flow along the span acts on the section, which the
+     +	tables, for flow normal to the span, leave out. Lift and the table drag
+     +	come from the flow normal to the span (the independence principle) in
+     +	both.
+     +
+     +	off: no spanwise force.
+     +	friction: skin friction acts along the whole in-plane velocity, with
+     +	the zero-lift drag coefficient as its friction coefficient. It adds a
+     +	spanwise drag and raises the chordwise drag to the whole speed.
+     +/
+    YawedFlow yawed_flow = YawedFlow.off;
+
 
     /++
      +	Tip-relief Mach decrement for each element of a chunk.

@@ -642,6 +642,22 @@ enum BoundCirculationModel : int {
 }
 
 /++
+ +	A blade's non-lifting root end, from the attachment to the first section:
+ +	a bluff body (a spar, cuff or shank) with drag only, no circulation or
+ +	wake. Off while its drag coefficient is zero.
+ +/
+extern (C++) struct RootDrag {
+	/// Inner end of the root end, over the rotor radius; it reaches out to the first section.
+	double r_start = 0.0;
+	/// Drag coefficient on the chord, on the velocity normal to the span.
+	double c_d = 0.0;
+	/// Reference chord over the rotor radius; zero for the first section's chord.
+	double chord = 0.0;
+
+	bool active() const { return c_d > 0.0; }
+}
+
+/++
  +	Settings of the bound-circulation and trailed-wake model of a blade.
  +/
 extern (C++) struct NearWakeSettings {
@@ -760,6 +776,18 @@ extern (C++) struct BladeGeometryT(ArrayContainer AC) {
 	/// How the bound circulation, its near wake and the trailed wake are modelled.
 	NearWakeSettings near_wake;
 
+	/// Drag of the blade's non-lifting root end; off by default.
+	RootDrag root_drag;
+
+	/++
+	 +	Set root_drag, checking the settings: the RootDrag fields, c_d 0 to
+	 +	disable it.
+	 +/
+	extern(D) void set_root_drag(double r_start, double c_d, double chord = 0.0) {
+		enforce(isFinite(r_start) && r_start >= 0.0 && isFinite(c_d) && c_d >= 0.0 && isFinite(chord) && chord >= 0.0, "set_root_drag: invalid settings");
+		root_drag = RootDrag(r_start, c_d, chord);
+	}
+
 	/++
 	 +	Set near_wake, checking the settings. model is "near_wake" or
 	 +	"legacy"; the other parameters are the NearWakeSettings fields.
@@ -797,6 +825,7 @@ extern (C++) struct BladeGeometryT(ArrayContainer AC) {
 		this.frame = blade.frame;
 		this.r_c = blade.r_c;
 		this.near_wake = blade.near_wake;
+		this.root_drag = blade.root_drag;
 	}
 
 	this(typeof(this)* blade) {
@@ -808,6 +837,7 @@ extern (C++) struct BladeGeometryT(ArrayContainer AC) {
 		this.frame = blade.frame;
 		this.r_c = blade.r_c;
 		this.near_wake = blade.near_wake;
+		this.root_drag = blade.root_drag;
 	}
 
 	ref typeof(this) opAssign(typeof(this) blade) {
@@ -819,6 +849,7 @@ extern (C++) struct BladeGeometryT(ArrayContainer AC) {
 		this.frame = blade.frame;
 		this.r_c = blade.r_c;
 		this.near_wake = blade.near_wake;
+		this.root_drag = blade.root_drag;
 		return this;
 	}
 
@@ -831,6 +862,7 @@ extern (C++) struct BladeGeometryT(ArrayContainer AC) {
 		this.frame = blade.frame;
 		this.r_c = blade.r_c;
 		this.near_wake = blade.near_wake;
+		this.root_drag = blade.root_drag;
 		return this;
 	}
 
@@ -843,6 +875,7 @@ extern (C++) struct BladeGeometryT(ArrayContainer AC) {
 		this.frame = blade.frame;
 		this.r_c = blade.r_c;
 		this.near_wake = blade.near_wake;
+		this.root_drag = blade.root_drag;
 		return this;
 	}
 }

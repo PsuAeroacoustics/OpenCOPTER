@@ -274,6 +274,12 @@ extern (C++) struct BladeStateChunk {
 	 +/
 	Chunk dC_Db;
 	/++
+	 +	Spanwise in-plane force, along the blade's span axis and positive
+	 +	outward, normalised as dC_T: the force of the flow along the span
+	 +	(see BladeAirfoil.yawed_flow). Zero without yawed flow.
+	 +/
+	Chunk dC_R;
+	/++
 	 +  Spanwise drag coefficient distribution in blade frame
 	 +/
 	Chunk dC_Db_induced;
@@ -333,6 +339,11 @@ extern (C++) struct BladeStateChunk {
 	Chunk dynamic_u_p;
 	Chunk shed_u_p;
 	Chunk u_t;
+	/++
+	 +	Spanwise (radial) velocity of the air past the section, along the
+	 +	blade's span axis, positive outward, over the tip speed.
+	 +/
+	Chunk u_r;
 	/++
 	 +	Spanwise angle of attack
 	 +/
@@ -453,6 +464,8 @@ extern (C++) struct BladeStateT(ArrayContainer AC) {
 		this.C_D = blade.C_D;
 		this.C_Mz = blade.C_Mz;
 		this.C_My = blade.C_My;
+		this.C_Db = blade.C_Db;
+		this.C_R = blade.C_R;
 		this.circulation_model = blade.circulation_model;
 		return this;
 	}
@@ -466,6 +479,8 @@ extern (C++) struct BladeStateT(ArrayContainer AC) {
 		this.C_D = blade.C_D;
 		this.C_Mz = blade.C_Mz;
 		this.C_My = blade.C_My;
+		this.C_Db = blade.C_Db;
+		this.C_R = blade.C_R;
 		this.circulation_model = blade.circulation_model;
 		return this;
 	}
@@ -479,6 +494,8 @@ extern (C++) struct BladeStateT(ArrayContainer AC) {
 		this.C_D = blade.C_D;
 		this.C_Mz = blade.C_Mz;
 		this.C_My = blade.C_My;
+		this.C_Db = blade.C_Db;
+		this.C_R = blade.C_R;
 		this.circulation_model = blade.circulation_model;
 		return this;
 	}
@@ -503,6 +520,13 @@ extern (C++) struct BladeStateT(ArrayContainer AC) {
 	double C_D;
 	double C_Mz;
 	double C_My;
+	/++
+	 +	In-plane forces of the blade: against the rotation (the integral of
+	 +	dC_Db) and spanwise, outward (of dC_R). With C_T, C_My and C_Mz they
+	 +	include the non-lifting root end (BladeGeometry.root_drag).
+	 +/
+	double C_Db = 0.0;
+	double C_R = 0.0;
 }
 
 //Adding wing states 

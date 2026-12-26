@@ -382,6 +382,12 @@ public:
     void set_tip_relief(double dmach, double chords = 1.0);
     /** @brief Current (dmach, chords). */
     std::pair<double, double> tip_relief() const;
+    /** @brief Yawed flow, how the flow along the span acts on the sections:
+     *  off (the default), or friction, skin friction with the zero-lift drag
+     *  as its coefficient along the whole in-plane velocity. */
+    enum class YawedFlow { off = 0, friction = 1 };
+    void set_yawed_flow(YawedFlow model);
+    YawedFlow yawed_flow() const;
 
     operator bool() const { return ptr_ != nullptr; }
 };
@@ -448,6 +454,11 @@ public:
     /// Bound-circulation and trailed-wake model; throws std::invalid_argument for invalid settings.
     void set_near_wake(const NearWakeSettings& settings);
     NearWakeSettings near_wake() const;
+    /** @brief Drag of the non-lifting root end, from r_start (over R) out to
+     *  the first section, coefficient c_d on the normal velocity and on chord
+     *  (over R; 0 for the first section's). c_d = 0 disables it. Throws
+     *  std::invalid_argument for invalid settings. */
+    void set_root_drag(double r_start, double c_d, double chord = 0.0);
 
     operator bool() const { return ptr_ != nullptr; }
 };
@@ -787,6 +798,9 @@ public:
     double C_Q() const;
     double C_L() const;
     double C_D() const;
+    /** @brief In-plane forces, against the rotation and spanwise outward; root end included. */
+    double C_Db() const;
+    double C_R() const;
 
     std::vector<double> dC_T(size_t len) const;
     std::vector<double> dC_Db(size_t len) const;
@@ -806,6 +820,10 @@ public:
     std::vector<double> u_p(size_t len) const;
     std::vector<double> dynamic_u_p(size_t len) const;
     std::vector<double> u_t(size_t len) const;
+    /** @brief Spanwise air velocity, outward, over the tip speed. */
+    std::vector<double> u_r(size_t len) const;
+    /** @brief Spanwise in-plane force, outward, normalised as dC_T (zero without yawed flow). */
+    std::vector<double> dC_R(size_t len) const;
     std::vector<double> aoa(size_t len) const;
     std::vector<double> aoa_eff(size_t len) const;
     std::vector<double> gamma(size_t len) const;
@@ -828,6 +846,8 @@ public:
     void fill_dC_Q(double* data, size_t len) const;
     void fill_u_p(double* data, size_t len) const;
     void fill_u_t(double* data, size_t len) const;
+    void fill_u_r(double* data, size_t len) const;
+    void fill_dC_R(double* data, size_t len) const;
     void fill_aoa(double* data, size_t len) const;
     void fill_gamma(double* data, size_t len) const;
     void fill_x(double* data, size_t len) const;

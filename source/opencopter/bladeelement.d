@@ -1,7 +1,7 @@
 module opencopter.bladeelement;
 
 import opencopter.aircraft;
-import opencopter.airfoilmodels : ChunkFlowConditions;
+import opencopter.airfoilmodels : ChunkFlowConditions, YawedFlow;
 import opencopter.atmosphere;
 import opencopter.inflow;
 import opencopter.liftmodels;
@@ -148,6 +148,133 @@ struct SectionForces {
 	Chunk cos_inflow, sin_inflow;
 	/// Normal (thrust) and in-plane (drag, torque) components.
 	Chunk dC_T, dC_Db;
+}
+
+// Direction of rotation along the aerodynamic frame's chordwise axis.
+double chordwise_rotation_sign(const AerodynamicFrame frame, const Mat4 rotor_to_global, const Mat4 global_to_rotor, double omega) {
+	immutable span = global_to_rotor*(frame.to_global*Vec4(1, 0, 0, 0));
+	immutable tangent = frame.to_local*(rotor_to_global*Vec4(-span[1], span[0], 0, 0));
+	return omega*tangent[1] < 0.0 ? -1.0 : 1.0;
+}
+
+/// The section drag coefficient and spanwise force of yawed flow (see yawed_flow_terms).
+struct YawedFlowTerms {
+	/// Drag coefficient to resolve with the flow normal to the span.
+	Chunk C_d;
+	/// Spanwise force, outward, normalised as dC_T.
+	Chunk dC_R;
+}
+
+/++
+ +	Yawed flow (see BladeAirfoil.yawed_flow) for a section with table drag
+ +	C_d. With U_n = sqrt(u_t^2 + u_p^2) the speed normal to the span and
+ +	U = sqrt(U_n^2 + u_r^2) the whole speed:
+ +
+ +	friction: friction with coefficient C_d0 acts along the whole velocity,
+ +	so the drag along the normal flow is (1/2)(c/pi) C_d0 (U - U_n) U_n more
+ +	than the table's, whose friction is at U_n (C_d gains C_d0 (U - U_n)/U_n),
+ +	and dC_R = (1/2)(c/pi) C_d0 U u_r.
+ +	off: C_d unchanged and no spanwise force.
+ +
+ +	C_d0 is read only for friction.
+ +/
+YawedFlowTerms yawed_flow_terms(YawedFlow model, const Chunk C_d, const Chunk C_d0, const Chunk u_p, const Chunk u_t, const Chunk u_r, const Chunk chord) {
+	YawedFlowTerms terms;
+	terms.C_d[] = C_d[];
+	terms.dC_R[] = 0.0;
+	if(model == YawedFlow.off) return terms;
+	foreach(k; 0..chunk_size) {
+		immutable double U_n = sqrt(u_t[k]*u_t[k] + u_p[k]*u_p[k]);
+		immutable double q = 0.5*(chord[k]/PI);
+		immutable double U = sqrt(U_n*U_n + u_r[k]*u_r[k]);
+		if(U_n > 0.0) terms.C_d[k] += C_d0[k]*(U - U_n)/U_n;
+		terms.dC_R[k] = q*C_d0[k]*U*u_r[k];
+	}
+	return terms;
+}
+
+unittest {
+	immutable Chunk u_t = 0.6, u_p = 0.05, chord = 0.05, C_d0 = 0.008, theta = 0.1, aoa = 0.04;
+	immutable Chunk C_l = 0.4, C_d = 0.01;
+	immutable double U_n = sqrt(0.6*0.6 + 0.05*0.05);
+	immutable double q = 0.5*0.05/PI;
+	immutable base = section_forces(u_p, u_t, C_l, C_d, chord, theta, aoa);
+
+	// Off, or no spanwise flow: no change.
+	immutable Chunk none = 0.0, u_r = -0.3;
+	foreach(model; [YawedFlow.off, YawedFlow.friction]) {
+		immutable t = yawed_flow_terms(model, C_d, C_d0, u_p, u_t, model == YawedFlow.off ? u_r : none, chord);
+		foreach(k; 0..chunk_size) assert(t.C_d[k] == C_d[k] && t.dC_R[k] == 0.0);
+	}
+
+	// Friction: the friction vector q C_d0 U (U_n, u_r) is along the whole
+	// in-plane velocity, its normal part the table friction plus the increment.
+	immutable double U = sqrt(U_n*U_n + 0.09);
+	immutable fr = yawed_flow_terms(YawedFlow.friction, C_d, C_d0, u_p, u_t, u_r, chord);
+	immutable f = section_forces(u_p, u_t, C_l, fr.C_d, chord, theta, aoa);
+	foreach(k; 0..chunk_size) {
+		assert(isClose(fr.dC_R[k], q*0.008*U*-0.3));
+		immutable double dD = f.dC_D[k] - base.dC_D[k];
+		assert(isClose(dD + q*0.008*U_n*U_n, q*0.008*U*U_n));
+		assert(isClose(f.dC_Db[k] - base.dC_Db[k], dD*base.cos_inflow[k]));
+		assert(f.dC_L[k] == base.dC_L[k]);
+	}
+}
+
+/// Loads of a blade's non-lifting root end (see root_end_loads).
+struct RootEndLoads {
+	double C_T = 0.0;
+	double C_Db = 0.0;
+	double C_My = 0.0;
+	double C_Mz = 0.0;
+}
+
+/++
+ +	Loads of a blade's non-lifting root end, from root.r_start out to the
+ +	first section at r0: drag only, on the velocity normal to the span
+ +	(cross-flow principle), dD = (1/2)(c/pi) c_d U_n (u_t, u_p), resolved
+ +	into a normal force -dD_p and an in-plane force dD_t against the rotation,
+ +	normalised as dC_T. Along the root end u_t changes with radius as the
+ +	rotation does, u_t0 + (r - r0) cos_sweep, and u_p is the first section's.
+ +/
+RootEndLoads root_end_loads(const RootDrag root, double r0, double u_t0, double u_p0, double chord0, double cos_sweep) {
+	RootEndLoads loads;
+	if(!root.active() || root.r_start >= r0) return loads;
+	// Eight-point Gauss-Legendre rule on [r_start, r0].
+	static immutable double[8] x = [-0.9602898564975363, -0.7966664774136267, -0.5255324099163290, -0.1834346424956498, 0.1834346424956498, 0.5255324099163290, 0.7966664774136267, 0.9602898564975363];
+	static immutable double[8] w = [0.1012285362903763, 0.2223810344533745, 0.3137066458778873, 0.3626837833783620, 0.3626837833783620, 0.3137066458778873, 0.2223810344533745, 0.1012285362903763];
+	immutable double half = 0.5*(r0 - root.r_start);
+	immutable double mid = 0.5*(r0 + root.r_start);
+	immutable double q = 0.5*((root.chord > 0.0 ? root.chord : chord0)/PI)*root.c_d;
+	foreach(i; 0..8) {
+		immutable double r = mid + half*x[i];
+		immutable double u_t = u_t0 + (r - r0)*cos_sweep;
+		immutable double U_n = sqrt(u_t*u_t + u_p0*u_p0);
+		immutable double dT = -q*U_n*u_p0;
+		immutable double dDb = q*U_n*u_t;
+		loads.C_T += half*w[i]*dT;
+		loads.C_Db += half*w[i]*dDb;
+		loads.C_My += half*w[i]*dT*r;
+		loads.C_Mz += half*w[i]*dDb*r;
+	}
+	return loads;
+}
+
+unittest {
+	// With no inflow, D = (1/2)(c/pi) c_d u_t^2 integrated over the root end;
+	// u_t = r here, so C_Db = (1/2)(c/pi) c_d (r0^3 - r1^3)/3.
+	immutable root = RootDrag(0.08, 0.04, 0.05);
+	immutable loads = root_end_loads(root, 0.16, 0.16, 0.0, 0.07, 1.0);
+	immutable double q = 0.5*(0.05/PI)*0.04;
+	assert(isClose(loads.C_Db, q*(0.16^^3 - 0.08^^3)/3.0));
+	assert(isClose(loads.C_Mz, q*(0.16^^4 - 0.08^^4)/4.0));
+	assert(loads.C_T == 0.0);
+	// Reversed flow pushes the blade forward; downward flow pushes it down.
+	immutable rev = root_end_loads(root, 0.16, -0.5, 0.02, 0.07, 1.0);
+	assert(rev.C_Db < 0.0 && rev.C_T < 0.0);
+	// Off, or with no length, nothing.
+	assert(root_end_loads(RootDrag(0.08, 0.0, 0.05), 0.16, 0.16, 0.0, 0.07, 1.0).C_Db == 0.0);
+	assert(root_end_loads(root, 0.05, 0.16, 0.0, 0.07, 1.0).C_Db == 0.0);
 }
 
 /++
@@ -419,7 +546,9 @@ NearWakeSolveStatus solve_near_wake_circulation(BG, BS, RG, RIS)(auto ref BG bla
 	//    failing slow stations instead (see near_wake_slow_fraction): next
 	//    to the reverse-flow boundary, once their separated neighbours are
 	//    out. When only attached stations fail, the round instead restarts
-	//    them once from their polar offsets, with the decoupled set kept.
+	//    them once from their polar offsets, with the decoupled set kept;
+	//    after that, or with none decoupled, the rounds that remain go on
+	//    from the last offsets.
 	//    A station can separate during the last round itself; further rounds
 	//    like the last go on while they find a station to decouple. A solve
 	//    that still fails is reported.
@@ -483,6 +612,13 @@ NearWakeSolveStatus solve_near_wake_circulation(BG, BS, RG, RIS)(auto ref BG bla
 				restarted_free = true;
 				changed = true;
 				foreach(i; 0..n) if(active[i] && !fixed[i]) delta[i] = polar_offset[i];
+			} else if(!last_round) {
+				// Only attached stations fail and there is nothing left to
+				// decouple or restart. On a breakpoint of a tabulated polar
+				// the Newton step can fail there, and the plain update closes
+				// in at its slower rate: go on from the last offsets for the
+				// rounds that remain.
+				changed = true;
 			}
 			if(!changed) break;
 		}
@@ -616,12 +752,14 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 	immutable AerodynamicFrame aero_frame = aerodynamic_frame(blade.frame.global_matrix, blade.frame.inverse_global_matrix, rotor.frame.global_matrix);
 	
 	//writeln("blade_idx = ", blade_idx);
-	foreach(chunk_idx; 0..blade.chunks.length) {
+	immutable rotor_to_global = rotor.frame.global_matrix;
+	immutable global_to_rotor = rotor.frame.inverse_global_matrix;
+	immutable omega = rotor_input.angular_velocity;
+	immutable tip_speed = rotor.radius*abs(omega);
+	immutable rotation_sign = chordwise_rotation_sign(aero_frame, rotor_to_global, global_to_rotor, omega);
 
-		immutable Chunk effective_azimuth = blade_state.azimuth - std.math.sgn(rotor_input.angular_velocity)*blade.chunks[chunk_idx].sweep[];
+	foreach(chunk_idx; 0..blade.chunks.length) {
 		immutable Chunk cos_sweep = cos(blade.chunks[chunk_idx].sweep);
-		immutable Chunk cos_azimuth = cos(effective_azimuth);
-		immutable Chunk sin_azimuth = sin(effective_azimuth);
 		//writeln("\t Chunk idx = ", chunk_idx);
 		auto wake_velocities = wake.compute_wake_induced_velocities(blade_state.chunks[chunk_idx].x, blade_state.chunks[chunk_idx].y, blade_state.chunks[chunk_idx].z, ac_state, rotor_idx, blade_idx, chunk_idx, false, false, true, trackBWIevents, own_trailer_skip);
 		//writeln("wake_velocities calculated");
@@ -685,32 +823,28 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 
 		blade_state.chunks[chunk_idx].blade_local_vel = total_vel_vec;
 
-		immutable vel_dot = total_vel_vec.dot(blade.chunks[chunk_idx].af_norm);
-		immutable projected_vel = total_vel_vec - blade.chunks[chunk_idx].af_norm*vel_dot;
+		// Shaft rotation gives the section velocity Omega cross r about the hub.
+		auto section_position = Vector!(4, Chunk)(1);
+		section_position[0][] = blade_state.chunks[chunk_idx].x[];
+		section_position[1][] = blade_state.chunks[chunk_idx].y[];
+		section_position[2][] = blade_state.chunks[chunk_idx].z[];
+		immutable lever = global_to_rotor*section_position;
+		auto rotational_velocity = Vector!(4, Chunk)(0);
+		rotational_velocity[0][] = -omega*lever[1][];
+		rotational_velocity[1][] = omega*lever[0][];
+		immutable relative_vel = total_vel_vec + shed_vel_vec - aero_frame.to_local*(rotor_to_global*rotational_velocity);
 
-		immutable shed_vel_dot = shed_vel_vec.dot(blade.chunks[chunk_idx].af_norm);
-		immutable shed_projected_vel = shed_vel_vec - blade.chunks[chunk_idx].af_norm*shed_vel_dot;
+		immutable span = blade.chunks[chunk_idx].af_norm;
+		immutable projected_vel = relative_vel - span*relative_vel.dot(span);
+		immutable shed_projected_vel = shed_vel_vec - span*shed_vel_vec.dot(span);
+		blade_state.chunks[chunk_idx].projected_vel = projected_vel;
 
-		blade_state.chunks[chunk_idx].projected_vel = /+blade.frame.global_matrix*+/projected_vel;
+		// The swept chord component is positive for rotation in still air.
+		immutable Chunk sin_sweep = sin(blade.chunks[chunk_idx].sweep);
+		immutable Chunk u_t = -rotation_sign*(cos_sweep[]*projected_vel[1][] - sin_sweep[]*projected_vel[0][])/tip_speed;
+		immutable Chunk u_p_air = -projected_vel[2][]/tip_speed;
+		blade_state.chunks[chunk_idx].shed_u_p[] = shed_projected_vel[2][]/tip_speed;
 
-		immutable Chunk wake_z = -projected_vel[2][];
-
-		// Perpendicular velocity of the air through the section, positive
-		// down through the disk, without the blade's own flapping motion.
-		immutable Chunk u_p_air = (wake_z[] - shed_projected_vel[2][])/(rotor.radius*abs(rotor_input.angular_velocity));//*cos_sweep[];
-
-		blade_state.chunks[chunk_idx].shed_u_p[] = shed_projected_vel[2][]/(rotor.radius*abs(rotor_input.angular_velocity));
-
-		immutable Chunk mu_sin_azimuth = -rotor_state.advance_ratio*sin_azimuth[];
-
-		immutable wing_inflow_on_blade = aero_frame.to_local * wing_global_infow;
-		immutable Chunk ut_blade_due_to_wake = (total_vel_vec[1][] + shed_vel_vec[1][])/(rotor.radius*abs(rotor_input.angular_velocity));
-		immutable Chunk ut_blade_due_to_wing = wing_inflow_on_blade[1][]/(rotor.radius*abs(rotor_input.angular_velocity));
-
-		immutable Chunk u_t = (blade.chunks[chunk_idx].r[] + std.math.sgn(rotor_input.angular_velocity)*mu_sin_azimuth[] - ut_blade_due_to_wing[])*cos_sweep[];
-		//immutable Chunk u_t = (-blade.chunks[chunk_idx].r[]*std.math.sgn(rotor_input.angular_velocity) - ut_blade_due_to_wake[])*cos_sweep[];
-		//immutable Chunk u_t = (blade.chunks[chunk_idx].r[] - total_vel_vec[1][]) * cos_sweep[];
-		
 		// The section's flapping velocity, r beta_dot, moves the blade up
 		// through the air, which adds to the downward relative flow.
 		immutable Chunk u_p_flap = (rotor_input.blade_flapping_rate[blade_idx]/abs(rotor_input.angular_velocity))*blade.chunks[chunk_idx].r[];
@@ -721,6 +855,7 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 
 		blade_state.chunks[chunk_idx].u_p[] = u_p[];
 		blade_state.chunks[chunk_idx].u_t[] = u_t[];
+		blade_state.chunks[chunk_idx].u_r[] = relative_vel.dot(span)[]/tip_speed;
 		blade_state.chunks[chunk_idx].theta[] = theta[];
 		blade_state.chunks[chunk_idx].inflow_angle[] = kinematics.inflow_angle[];
 		blade_state.chunks[chunk_idx].aoa[] = kinematics.aoa[];
@@ -824,7 +959,11 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 		blade_state.chunks[chunk_idx].d_gamma[] = blade_state.chunks[chunk_idx].gamma[] - gamma[];
 		blade_state.chunks[chunk_idx].gamma[] = gamma[];
 
-		immutable SectionForces forces = section_forces(u_p, u_t, af_coefficients.C_l, af_coefficients.C_d, blade.chunks[chunk_idx].chord, blade_state.chunks[chunk_idx].theta, blade_state.chunks[chunk_idx].aoa_eff);
+		// The friction coefficient of yawed flow is the section's drag at zero lift.
+		immutable Chunk C_d0 = blade.airfoil.yawed_flow == YawedFlow.friction ? blade.airfoil.zero_lift_drag(chunk_idx, section_conditions) : af_coefficients.C_d;
+		immutable YawedFlowTerms yawed = yawed_flow_terms(blade.airfoil.yawed_flow, af_coefficients.C_d, C_d0, u_p, u_t, blade_state.chunks[chunk_idx].u_r, blade.chunks[chunk_idx].chord);
+		blade_state.chunks[chunk_idx].dC_R[] = yawed.dC_R[];
+		immutable SectionForces forces = section_forces(u_p, u_t, af_coefficients.C_l, yawed.C_d, blade.chunks[chunk_idx].chord, blade_state.chunks[chunk_idx].theta, blade_state.chunks[chunk_idx].aoa_eff);
 		immutable Chunk dC_L = forces.dC_L;
 		immutable Chunk dC_D = forces.dC_D;
 
@@ -866,6 +1005,17 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 	blade_state.C_T = integrate_trapaziodal!"dC_T"(blade_state, blade);
 	blade_state.C_Mz = integrate_trapaziodal!"dC_Mz"(blade_state, blade);
 	blade_state.C_My = integrate_trapaziodal!"dC_My"(blade_state, blade);
+
+	blade_state.C_Db = integrate_trapaziodal!"dC_Db"(blade_state, blade);
+	blade_state.C_R = integrate_trapaziodal!"dC_R"(blade_state, blade);
+
+	{
+		immutable root = root_end_loads(blade.root_drag, blade.chunks[0].r[0], blade_state.chunks[0].u_t[0], blade_state.chunks[0].u_p[0], blade.chunks[0].chord[0], cos(blade.chunks[0].sweep[0]));
+		blade_state.C_T += root.C_T;
+		blade_state.C_Db += root.C_Db;
+		blade_state.C_My += root.C_My;
+		blade_state.C_Mz += root.C_Mz;
+	}
 
 	// Nitya, 09.14
 	
@@ -1012,11 +1162,18 @@ void compute_rotor_properties(RG, RS, RIS, AS, WIS, WG, W)(auto ref RG rotor, au
 			// for, would otherwise tilt the thrust moment into the torque.
 			immutable AerodynamicFrame aero_frame = aerodynamic_frame(rotor.blades[blade_idx].frame.global_matrix, rotor.blades[blade_idx].frame.inverse_global_matrix, rotor.frame.global_matrix);
 
-			auto blade_frame_forces = Vec4(0, 0, rotor_state.blade_states[blade_idx].C_T, 0);
+			immutable rotation_sign = chordwise_rotation_sign(aero_frame, rotor.frame.global_matrix, rotor.frame.inverse_global_matrix, rotor_input.angular_velocity);
+			// Indexing returns an rvalue for the array container, so read the fields directly.
+			auto blade_frame_forces = Vec4(
+				rotor_state.blade_states[blade_idx].C_R,
+				-rotation_sign*rotor_state.blade_states[blade_idx].C_Db,
+				rotor_state.blade_states[blade_idx].C_T,
+				0
+			);
 			auto blade_frame_moments = Vec4(0.0, rotor_state.blade_states[blade_idx].C_My, rotor_state.blade_states[blade_idx].C_Mz, 0.0);
 			
 			auto global_frame_forces = aero_frame.to_global*blade_frame_forces; //back corrected!!
-			auto rotor_frame_forces = rotor.frame.parent.inverse_global_matrix*global_frame_forces; //back corrected!!
+			auto rotor_frame_forces = rotor.frame.inverse_global_matrix*global_frame_forces;
 
 			auto global_frame_moments = aero_frame.to_global*blade_frame_moments; //corrected!!
 			auto rotor_frame_moments = rotor.frame.parent.inverse_global_matrix*global_frame_moments; //corrected!!
@@ -1403,8 +1560,10 @@ unittest {
 	assert(fx.solve() == NearWakeSolveStatus.iteration_limit);
 	foreach(ref ch; fx.state.chunks) foreach(v; ch.cl_offset) assert(v == 0.7);
 	foreach(v; fx.state.circulation_model.solved_gamma) assert(v == 42.0);
-	// One iteration from the seed, and one from the restart.
-	assert(fx.state.circulation_model.last_iterations == 2);
+	// One iteration from the seed, one from the restart, and, with only
+	// attached stations failing, one in each of the decoupling rounds that go
+	// on from the last offsets: all but the last of the eight.
+	assert(fx.state.circulation_model.last_iterations == 2 + 7);
 	assert(fx.state.circulation_model.last_residual > fx.blade.near_wake.tolerance);
 
 	// A table that returns NaN: reported as non-finite, the seed untouched.

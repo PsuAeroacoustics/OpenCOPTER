@@ -689,6 +689,12 @@ extern(C) void oc_blade_state_fill_dynamic_u_p(const OC_BladeState* bs, double* 
 extern(C) void oc_blade_state_fill_u_t(const OC_BladeState* bs, double* data, size_t len) {
     auto b = cast(const(BladeState)*)bs; if (b !is null && data !is null) (*b).get_state_array!"u_t"(data[0..len]);
 }
+extern(C) void oc_blade_state_fill_u_r(const OC_BladeState* bs, double* data, size_t len) {
+    auto b = cast(const(BladeState)*)bs; if (b !is null && data !is null) (*b).get_state_array!"u_r"(data[0..len]);
+}
+extern(C) void oc_blade_state_fill_dC_R(const OC_BladeState* bs, double* data, size_t len) {
+    auto b = cast(const(BladeState)*)bs; if (b !is null && data !is null) (*b).get_state_array!"dC_R"(data[0..len]);
+}
 extern(C) void oc_blade_state_fill_aoa(const OC_BladeState* bs, double* data, size_t len) {
     auto b = cast(const(BladeState)*)bs; if (b !is null && data !is null) (*b).get_state_array!"aoa"(data[0..len]);
 }
@@ -743,6 +749,12 @@ extern(C) double oc_blade_state_get_C_L(const OC_BladeState* bs) {
 }
 extern(C) double oc_blade_state_get_C_D(const OC_BladeState* bs) {
     auto b = cast(const(BladeState)*)bs; if (b !is null) return (*b).C_D; return 0.0;
+}
+extern(C) double oc_blade_state_get_C_Db(const OC_BladeState* bs) {
+    auto b = cast(const(BladeState)*)bs; if (b !is null) return (*b).C_Db; return 0.0;
+}
+extern(C) double oc_blade_state_get_C_R(const OC_BladeState* bs) {
+    auto b = cast(const(BladeState)*)bs; if (b !is null) return (*b).C_R; return 0.0;
 }
 
 // ========================================================================
@@ -1006,6 +1018,14 @@ extern(C) int oc_blade_geometry_set_near_wake(OC_BladeGeometry* geom, const OC_N
     g.near_wake.inboard_core_radius = settings.inboard_core_radius;
     g.near_wake.tolerance = settings.tolerance;
     g.near_wake.max_iterations = settings.max_iterations;
+    return 0;
+}
+
+extern(C) int oc_blade_geometry_set_root_drag(OC_BladeGeometry* geom, double r_start, double c_d, double chord) {
+    auto g = cast(BladeGeometry*)geom;
+    if (g is null) return -1;
+    if (!isFinite(r_start) || !(r_start >= 0.0) || !isFinite(c_d) || !(c_d >= 0.0) || !isFinite(chord) || !(chord >= 0.0)) return -1;
+    g.root_drag = RootDrag(r_start, c_d, chord);
     return 0;
 }
 
@@ -2016,6 +2036,16 @@ extern(C) void oc_blade_airfoil_fill_coefficients(OC_BladeAirfoil* blade_af, siz
 extern(C) void oc_blade_airfoil_set_tip_relief(OC_BladeAirfoil* blade_af, double dmach, double chords) {
     auto b = cast(BladeAirfoil)blade_af;
     if (b !is null) b.tip_relief = TipRelief(dmach, chords);
+}
+
+extern(C) void oc_blade_airfoil_set_yawed_flow(OC_BladeAirfoil* blade_af, int model) {
+    auto b = cast(BladeAirfoil)blade_af;
+    if (b !is null && model >= YawedFlow.min && model <= YawedFlow.max) b.yawed_flow = cast(YawedFlow)model;
+}
+
+extern(C) int oc_blade_airfoil_get_yawed_flow(const OC_BladeAirfoil* blade_af) {
+    auto b = cast(BladeAirfoil)blade_af;
+    return b !is null ? cast(int)b.yawed_flow : 0;
 }
 
 extern(C) void oc_blade_airfoil_get_tip_relief(OC_BladeAirfoil* blade_af, double* dmach_out, double* chords_out) {
