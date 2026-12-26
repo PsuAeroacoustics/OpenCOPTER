@@ -7,35 +7,44 @@
 		shed_release_angle: 1.0,
 		convergence_criteria: 1.0e-1,
 		trim_algo: "lympany",
-		convergence_type: "run_for",
+		convergence_type: "trim",
 		r_0: [1.0, 1.0],
 		a1: 1.0e-5,
-        post_conv_revolutions: 2,
+        post_conv_revolutions: 6,
         trackBWIevents: false
 	},
 	flight_conditions: [
 		{
-			name: "to_gen_obs_file",
+			name: "Level_60knots",
 			aoa: 0.0,
 			density: 1.25,
 			sos: 338.0,
-			collective: [15.0, 0.0],
+			collective: [15.0, 8.0],
 			collective_force_components: [2, 2],
 			V_inf: 30.0,
-            run_for: 0.0,
-			observer_file: "Tandem_system_observers.json5",
-			acoustics_file: "acoustics_total_noise.json",
+			observer_file: "tilter_lifter_observers.json5",
+			acoustics_file: "../acoustics_total_noise.json",
 			motion: [
 				{
-					frame: "CruiseProp",
+					frame: "tilter_0",
 					blade_element_func: "rotation",
-					omega: -110.0
+					omega: 110.0
 				},
 				{
-					frame: "LiftRotor",
+					frame: "lifter_0",
 					blade_element_func: "rotation",
 					omega: 100.0
 				},
+                {
+					frame: "tilter_0_tilt_hinge",
+					axis_angle_function: "static",
+					angle: 45.0
+				},				
+                {
+					frame: "lifter_0_tilt_hinge",
+					axis_angle_function: "static",
+					angle: 0.0
+				}
 			]
 		},
 

@@ -21,7 +21,9 @@
 			aoa: -9.5,
 			density: 1.2055,
 			sos: 341.7,
-			T: [37000],
+			// The four lifters at 125 rad/s give C_T/sigma 0.13 at this weight;
+			// 37 kN, once used here, needs 0.24, beyond stall.
+			T: [20000],
 			// Trim in a shared collective mode. We define
 			// collective groups that share the same collective value.
 			// The collective force_components defines which ac force
