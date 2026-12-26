@@ -1,0 +1,75 @@
+[
+	{
+		// Caradonna-Tung model rotor in hover (NASA TM-81232, 1981): two
+		// cantilevered blades, R 1.143 m, c 0.1905 m (aspect ratio 6), NACA
+		// 0012, untwisted and untapered, precone 0.5 deg.
+		// x downstream, y to the advancing side, z up.
+		name: "caradonna_tung",
+		type: "aircraft",
+		children: [
+			{
+				type: "rotor",
+				name: "Main Rotor",
+				radius: 1.143,
+				origin: [0, 0, 0],
+				axis: [0, 0, 1],
+				axis_angle_function: "constant",
+				children: [
+					{type: "connection", name: "blade attach 0", axis: [0, 0, 1], axis_angle: 0, children: [{ref: "flap hinge"}]},
+					{type: "connection", name: "blade attach 1", axis: [0, 0, 1], axis_angle: 180, children: [{ref: "flap hinge"}]}
+				]
+			}
+		],
+		components: [
+			{
+				// Not a hinge on the model: it holds the fixed precone.
+				type: "connection",
+				name: "flap hinge",
+				origin: [0, 0, 0],
+				axis: [0, 1, 0],
+				axis_angle_function: "fourier",
+				children: [
+					{
+						type: "connection",
+						name: "pitch hinge",
+						origin: [0.1, 0, 0],
+						axis: [-1, 0, 0],
+						children: [
+							{
+								type: "connection",
+								name: "blade root",
+								// The blade starts at the root cutout, 0.2 R.
+								origin: [0.1286, 0, 0],
+								axis: [0, 0, 1],
+								axis_angle: 0,
+								children: [{ref: "caradonna_tung_blade"}]
+							}
+						]
+					}
+				]
+			}
+		],
+		blades: [
+			{
+				type: "blade",
+				name: "caradonna_tung_blade",
+				origin: [0, 0, 0],
+				AR: 6,
+				theta_tw: 0,
+				// The report does not give the root cutout; 0.2 R is scaled
+				// from the sketch in its Fig. 1. The blade inboard of 0.2 R
+				// would carry under 1% of the thrust.
+				r_c: 0.2,
+				tip_relief: true,
+				airfoils: [
+					{
+						type: "C81",
+						extent: [0.2, 1.0],
+						filename: "../polars/NACA0012_standard.C81",
+						thickness: 0.12
+					}
+				]
+			}
+		]
+	}
+]
