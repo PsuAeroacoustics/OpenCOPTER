@@ -176,6 +176,12 @@ extern (C++) struct RotorInputStateT(ArrayContainer AC) {
 	double angular_velocity; // rad/s
 	double angular_accel; // rad/s^2
 	double azimuth; // radians
+	/++
+	 +	Distance of the blades' flap hinge from the shaft, over the rotor
+	 +	radius. A section's plunge from the flapping rate is
+	 +	(r - flap_hinge_offset) beta_dot. 0, a hinge on the shaft, by default.
+	 +/
+	double flap_hinge_offset = 0.0;
 
 	/++
 	 +	DEPRECATED: Use `blade_inputs[blade_idx].pitch` instead.
