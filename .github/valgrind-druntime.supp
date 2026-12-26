@@ -13,3 +13,11 @@
    Memcheck:Value8
    fun:_D4core8internal2gc*
 }
+# After a collection the runtime drops cached array blocks that were not
+# marked. The marks come from the conservative scan above, so they count as
+# uninitialised here too.
+{
+   druntime-gc-block-cache-marks-cond
+   Memcheck:Cond
+   fun:_D2rt8lifetime14processGCMarks*
+}
