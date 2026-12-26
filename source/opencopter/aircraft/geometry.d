@@ -696,6 +696,20 @@ extern (C++) struct NearWakeSettings {
 	double tolerance = 1.0e-8;
 	/// Iteration limit of the near_wake solve.
 	size_t max_iterations = 50;
+	/++
+	 +	Core radius of the shed vortices, in average chords; 0 is the
+	 +	default, 0.25. The shed wake carries the lag and loss of lift in
+	 +	unsteady flow, and a core much larger than the first filament's
+	 +	distance from the blade removes them: at 0.87 R of HART-II and 1 deg
+	 +	steps, 0.25 is within 0.04 of Theodorsen's |C(k)| to 40/rev, while
+	 +	1.5 leaves 0.84-1.03 of the quasi-steady lift above 5/rev.
+	 +/
+	double shed_core_radius = 0;
+
+	/// The shed vortices' core radius in average chords, after applying the default.
+	double shed_core() const {
+		return shed_core_radius > 0 ? shed_core_radius : 0.25;
+	}
 
 	/// The number of trailers per blade after applying the default.
 	size_t trailers() const {
@@ -706,7 +720,8 @@ extern (C++) struct NearWakeSettings {
 	/// non-negative angle, and positive core radius, tolerance and iteration limit.
 	bool valid() const {
 		return model == BoundCirculationModel.near_wake
-			&& isFinite(angle) && angle >= 0.0 && inboard_core_radius > 0.0 && tolerance > 0.0 && max_iterations > 0;
+			&& isFinite(angle) && angle >= 0.0 && inboard_core_radius > 0.0 && tolerance > 0.0 && max_iterations > 0
+			&& isFinite(shed_core_radius) && shed_core_radius >= 0.0;
 	}
 }
 
@@ -811,9 +826,9 @@ extern (C++) struct BladeGeometryT(ArrayContainer AC) {
 	 +	Set near_wake, checking the settings. model is "near_wake"; the
 	 +	other parameters are the NearWakeSettings fields.
 	 +/
-	extern(D) void set_near_wake(string model = "near_wake", double angle = 40.0*PI/180.0, size_t num_trailers = 0, double inboard_core_radius = 1.5, double tolerance = 1.0e-8, size_t max_iterations = 50) {
+	extern(D) void set_near_wake(string model = "near_wake", double angle = 40.0*PI/180.0, size_t num_trailers = 0, double inboard_core_radius = 1.5, double tolerance = 1.0e-8, size_t max_iterations = 50, double shed_core_radius = 0.0) {
 		enforce(model == "near_wake", "set_near_wake: model must be \"near_wake\" (the legacy model was removed), not \""~model~"\"");
-		immutable settings = NearWakeSettings(model.to!BoundCirculationModel, angle, num_trailers, inboard_core_radius, tolerance, max_iterations);
+		immutable settings = NearWakeSettings(model.to!BoundCirculationModel, angle, num_trailers, inboard_core_radius, tolerance, max_iterations, shed_core_radius);
 		enforce(settings.valid(), "set_near_wake: invalid settings");
 		near_wake = settings;
 	}
@@ -1330,6 +1345,16 @@ unittest {
 	BladeGeometry g;
 	assertThrown(g.set_near_wake("near_wake", double.infinity));
 	assertThrown(g.set_near_wake("near_wake", double.nan));
+	// A refused setting leaves the earlier ones.
+	g.set_near_wake("near_wake", 0.5, 3);
+	assertThrown(g.set_near_wake("near_wake", double.nan, 4));
+	assert(g.near_wake.angle == 0.5 && g.near_wake.num_trailers == 3);
+	// The shed core: 0 is the default, a negative or non-finite one is refused.
+	assert(g.near_wake.shed_core == 0.25);
+	g.set_near_wake("near_wake", 0.5, 3, 1.5, 1.0e-8, 50, 1.5);
+	assert(g.near_wake.shed_core == 1.5);
+	assertThrown(g.set_near_wake("near_wake", 0.5, 3, 1.5, 1.0e-8, 50, -1.0));
+	assertThrown(g.set_near_wake("near_wake", 0.5, 3, 1.5, 1.0e-8, 50, double.infinity));
 	assertNotThrown(g.set_near_wake("near_wake", 0.5));
 	assert(g.near_wake.angle == 0.5);
 }

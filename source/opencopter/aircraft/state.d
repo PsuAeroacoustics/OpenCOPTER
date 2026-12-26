@@ -418,6 +418,13 @@ extern (C++) struct BladeStateChunk {
 	 +/
 	Chunk cl_offset;
 
+	/++
+	 +	Angle the section's pitch rate adds to the angle of attack the
+	 +	circulation responds to (see pitch_rate_angle). It is in aoa_eff, not
+	 +	in aoa, and does not turn the force.
+	 +/
+	Chunk aoa_rate = 0.0;
+
 }
 
 template is_blade_state(A) {

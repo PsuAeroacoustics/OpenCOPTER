@@ -1031,10 +1031,11 @@ extern(C) struct OC_NearWakeSettings {
     double inboard_core_radius;
     double tolerance;
     size_t max_iterations;
+    double shed_core_radius;
 }
 
 private OC_NearWakeSettings to_oc_near_wake(const NearWakeSettings s) {
-    return OC_NearWakeSettings(cast(int)s.model, s.angle, s.num_trailers, s.inboard_core_radius, s.tolerance, s.max_iterations);
+    return OC_NearWakeSettings(cast(int)s.model, s.angle, s.num_trailers, s.inboard_core_radius, s.tolerance, s.max_iterations, s.shed_core_radius);
 }
 
 extern(C) OC_NearWakeSettings oc_near_wake_settings_default() {
@@ -1050,7 +1051,7 @@ extern(C) int oc_blade_geometry_set_near_wake(OC_BladeGeometry* geom, const OC_N
     auto g = cast(BladeGeometry*)geom;
     if (g is null || settings is null) return -1;
     immutable converted = NearWakeSettings(cast(BoundCirculationModel)settings.model, settings.angle, settings.num_trailers,
-        settings.inboard_core_radius, settings.tolerance, settings.max_iterations);
+        settings.inboard_core_radius, settings.tolerance, settings.max_iterations, settings.shed_core_radius);
     if (!converted.valid()) return -1;
     g.near_wake = converted;
     return 0;
@@ -1631,6 +1632,19 @@ extern(C) double oc_rotor_input_get_blade_input_flapping_rate(const OC_RotorInpu
     return double.infinity;
 }
 
+extern(C) void oc_rotor_input_set_blade_input_pitch_rate(OC_RotorInputState* input, size_t blade_idx, double rate) {
+    auto i = cast(RotorInputState*)input;
+    if (i !is null && i.blade_inputs.length > blade_idx)
+        i.blade_inputs[blade_idx].pitch_rate = rate;
+}
+
+extern(C) double oc_rotor_input_get_blade_input_pitch_rate(const OC_RotorInputState* input, size_t blade_idx) {
+    auto i = cast(const(RotorInputState)*)input;
+    if (i !is null && (*i).blade_inputs.length > blade_idx)
+        return (*i).blade_inputs[blade_idx].pitch_rate;
+    return 0.0;
+}
+
 extern(C) void oc_rotor_input_set_blade_input_r0(OC_RotorInputState* input, size_t blade_idx, double r0) {
     auto i = cast(RotorInputState*)input;
     if (i !is null && i.blade_inputs.length > blade_idx)
@@ -1688,6 +1702,19 @@ extern(C) double* oc_rotor_input_get_blade_twist_deflection_ref(OC_RotorInputSta
         if (n > 0) {
             out_len[0] = n * chunk_size;
             return cast(double*)i.blade_inputs[blade_idx].twist_deflection.ptr;
+        }
+    }
+    if (out_len !is null) out_len[0] = 0;
+    return null;
+}
+
+extern(C) double* oc_rotor_input_get_blade_twist_rate_ref(OC_RotorInputState* input, size_t blade_idx, size_t* out_len) {
+    auto i = cast(RotorInputState*)input;
+    if (i !is null && out_len !is null && i.blade_inputs.length > blade_idx) {
+        immutable n = i.blade_inputs[blade_idx].twist_rate.length;
+        if (n > 0) {
+            out_len[0] = n * chunk_size;
+            return cast(double*)i.blade_inputs[blade_idx].twist_rate.ptr;
         }
     }
     if (out_len !is null) out_len[0] = 0;

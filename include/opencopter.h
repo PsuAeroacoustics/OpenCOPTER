@@ -275,6 +275,10 @@ void oc_blade_geometry_set_azimuth_offset(OC_BladeGeometry* geom, double offset)
  *   num_trailers - 1 inboard trailers; 0 is the default, 2.
  * inboard_core_radius: initial core radius of inboard trailers, in average chords.
  * tolerance, max_iterations: convergence of the near-wake solve.
+ * shed_core_radius: core radius of the shed vortices, in average chords;
+ *   0 is the default, 0.25.
+ * It comes last, so positional initializers that leave it out
+ * keep the defaults.
  */
 typedef struct OC_NearWakeSettings {
     int model;
@@ -283,6 +287,7 @@ typedef struct OC_NearWakeSettings {
     double inboard_core_radius;
     double tolerance;
     size_t max_iterations;
+    double shed_core_radius;
 } OC_NearWakeSettings;
 
 /** Default near-wake settings. */
@@ -358,6 +363,9 @@ void oc_rotor_input_set_blade_input_flapping(OC_RotorInputState* input, size_t b
 double oc_rotor_input_get_blade_input_flapping(const OC_RotorInputState* input, size_t blade_idx);
 void oc_rotor_input_set_blade_input_flapping_rate(OC_RotorInputState* input, size_t blade_idx, double rate);
 double oc_rotor_input_get_blade_input_flapping_rate(const OC_RotorInputState* input, size_t blade_idx);
+/** Feathering rate of a blade, rad/s, nose up positive; 0 (default) is none. */
+void oc_rotor_input_set_blade_input_pitch_rate(OC_RotorInputState* input, size_t blade_idx, double rate);
+double oc_rotor_input_get_blade_input_pitch_rate(const OC_RotorInputState* input, size_t blade_idx);
 void oc_rotor_input_set_blade_input_r0(OC_RotorInputState* input, size_t blade_idx, double r0);
 double oc_rotor_input_get_blade_input_r0(const OC_RotorInputState* input, size_t blade_idx);
 
@@ -374,6 +382,8 @@ double oc_rotor_input_get_blade_input_r0(const OC_RotorInputState* input, size_t
 double* oc_rotor_input_get_blade_flap_deflection_ref(OC_RotorInputState* input, size_t blade_idx, size_t* out_len);
 double* oc_rotor_input_get_blade_lag_deflection_ref(OC_RotorInputState* input, size_t blade_idx, size_t* out_len);
 double* oc_rotor_input_get_blade_twist_deflection_ref(OC_RotorInputState* input, size_t blade_idx, size_t* out_len);
+/** Rate of the elastic twist, rad/s, nose up positive. */
+double* oc_rotor_input_get_blade_twist_rate_ref(OC_RotorInputState* input, size_t blade_idx, size_t* out_len);
 double* oc_rotor_input_get_blade_flap_velocity_ref(OC_RotorInputState* input, size_t blade_idx, size_t* out_len);
 double* oc_rotor_input_get_blade_lag_velocity_ref(OC_RotorInputState* input, size_t blade_idx, size_t* out_len);
 

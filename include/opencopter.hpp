@@ -75,6 +75,7 @@ struct NearWakeSettings {
     double inboard_core_radius = 1.5; ///< inboard trailer core, average chords
     double tolerance = 1.0e-8;
     size_t max_iterations = 50;
+    double shed_core_radius = 0.0;    ///< shed vortex core, average chords; 0 = default, 0.25
 };
 
 /** @brief Compressibility-correction options.
@@ -711,6 +712,9 @@ public:
     double get_blade_input_flapping(size_t blade_idx) const;
     void set_blade_input_flapping_rate(size_t blade_idx, double rate);
     double get_blade_input_flapping_rate(size_t blade_idx) const;
+    /// Feathering rate, rad/s, nose up positive; 0, not infinity, when unset.
+    void set_blade_input_pitch_rate(size_t blade_idx, double rate);
+    double get_blade_input_pitch_rate(size_t blade_idx) const;
     void set_blade_input_r0(size_t blade_idx, double r0);
     double get_blade_input_r0(size_t blade_idx) const;
 
@@ -722,6 +726,7 @@ public:
     std::span<double> blade_flap_deflection(size_t blade_idx);
     std::span<double> blade_lag_deflection(size_t blade_idx);
     std::span<double> blade_twist_deflection(size_t blade_idx);
+    std::span<double> blade_twist_rate(size_t blade_idx);  ///< rad/s
     std::span<double> blade_flap_velocity(size_t blade_idx);
     std::span<double> blade_lag_velocity(size_t blade_idx);
 

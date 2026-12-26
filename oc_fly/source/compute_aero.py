@@ -186,13 +186,15 @@ def apply_near_wake(blade, settings):
 	angle_deg (near-wake length in degrees of rotation, default 40),
 	num_trailers (tip vortex plus inboard trailers; 0 or absent for the
 	default, 2), inboard_core_radius (inboard trailer core
-	in average chords, default 1.5), tolerance and max_iterations.
+	in average chords, default 1.5), tolerance and max_iterations,
+	shed_core_radius (core of the
+	shed vortices in average chords; 0 or absent for the default, 0.25).
 	"""
 	if settings is None:
 		return
 	if not isinstance(settings, dict):
 		raise ValueError(f"near_wake must be an object, not {settings!r}")
-	known = {'model', 'angle_deg', 'num_trailers', 'inboard_core_radius', 'tolerance', 'max_iterations'}
+	known = {'model', 'angle_deg', 'num_trailers', 'inboard_core_radius', 'tolerance', 'max_iterations', 'shed_core_radius'}
 	unknown = set(settings) - known
 	if unknown:
 		raise ValueError(f"Unrecognized near_wake keys: {sorted(unknown)}")
@@ -202,7 +204,8 @@ def apply_near_wake(blade, settings):
 		int(settings.get('num_trailers', 0)),
 		float(settings.get('inboard_core_radius', 1.5)),
 		float(settings.get('tolerance', 1.0e-8)),
-		int(settings.get('max_iterations', 50))
+		int(settings.get('max_iterations', 50)),
+		float(settings.get('shed_core_radius', 0.0))
 	)
 
 def build_blade_airfoil(blade_object, elements, r_c, geom_directory):

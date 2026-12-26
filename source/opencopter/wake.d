@@ -1210,8 +1210,8 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 					// wake_history is passed as a reference, therefore should get modified   
 					
 					chunk.l_0[] = 0;
-					chunk.r_0[] = 1.5*ac.rotors[rotor_idx].blades[blade_idx].average_chord;
-					chunk.r_c[] = 1.5*ac.rotors[rotor_idx].blades[blade_idx].average_chord;
+					chunk.r_0[] = blade_geo.near_wake.shed_core*blade_geo.average_chord;
+					chunk.r_c[] = blade_geo.near_wake.shed_core*blade_geo.average_chord;
 					chunk.x_e[] = 0;
 					chunk.phi[] = 0;
 
@@ -1277,7 +1277,7 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 				}
 
 				if(released) {
-					shed_filament.chunks[$-1].r_c[$-1] = 1.5*ac.rotors[rotor_idx].blades[blade_idx].average_chord;
+					shed_filament.chunks[$-1].r_c[$-1] = blade_geo.near_wake.shed_core*blade_geo.average_chord;
 					shed_filament.chunks[$-1].phi[$-1] = 0;
 				}
 			}

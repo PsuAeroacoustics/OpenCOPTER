@@ -54,6 +54,47 @@ SectionKinematics section_kinematics(const Chunk u_p_air, const Chunk u_t, const
 	return k;
 }
 
+/++
+ +	The angle the section's pitch rate adds to the angle of attack that sets
+ +	its circulation. A section pitching about its quarter chord moves its
+ +	three-quarter chord, where the flow must be tangent to the thin airfoil,
+ +	down through the air at theta_dot c/2 when the nose goes up:
+ +
+ +		atan2(u_p, u_t) - atan2(u_p - theta_dot c/(2 Omega R), u_t),
+ +
+ +	theta_dot c/(2 U) for small angles. chord is over the rotor radius and
+ +	theta_dot_hat over |Omega|. Zero in reverse flow (|aoa| > 90 deg), where the
+ +	quarter chord is the one three quarters behind the edge that meets the air
+ +	and does not move. The wake's lag is not in it: the shed wake gives that.
+ +	Nor is the apparent-mass lift.
+ +/
+Chunk pitch_rate_angle(const Chunk u_p, const Chunk u_t, const Chunk aoa, const Chunk chord, const Chunk theta_dot_hat) @nogc nothrow @safe {
+	static import std.math;
+	Chunk angle;
+	foreach(i; 0..chunk_size) {
+		immutable double w = 0.5*chord[i]*theta_dot_hat[i];
+		angle[i] = (w == 0.0 || std.math.abs(aoa[i]) > 0.5*PI || (u_p[i] == 0.0 && u_t[i] == 0.0)) ? 0.0
+			: wrap_angle(std.math.atan2(u_p[i], u_t[i]) - std.math.atan2(u_p[i] - w, u_t[i]));
+	}
+	return angle;
+}
+
+unittest {
+	// theta_dot c/(2U) for small angles; none without a rate or in reverse
+	// flow; bounded where the tangential speed vanishes.
+	immutable Chunk chord = 0.06, rate = 0.1, none = 0.0, u_p = 0.02, aoa = 0.05;
+	immutable Chunk u_t = 0.8, back = -0.3, aoa_back = 3.0, slow = 1.0e-9;
+	immutable a = pitch_rate_angle(u_p, u_t, aoa, chord, rate);
+	immutable zero = pitch_rate_angle(u_p, u_t, aoa, chord, none);
+	immutable reverse = pitch_rate_angle(u_p, back, aoa_back, chord, rate);
+	immutable edge = pitch_rate_angle(none, slow, aoa, chord, rate);
+	foreach(k; 0..chunk_size) {
+		assert(isClose(a[k], 0.5*0.06*0.1/0.8, 2.0e-3));
+		assert(zero[k] == 0.0 && reverse[k] == 0.0);
+		assert(edge[k] > 0.0 && edge[k] <= 0.5*PI + 1.0e-12);
+	}
+}
+
 /// Section lift and drag, and their thrust and in-plane components.
 struct SectionForces {
 	Chunk dC_L, dC_D;
@@ -245,7 +286,8 @@ enum double near_wake_slow_fraction = 0.1;
  +
  +		A G = u (alpha - alpha_0 + delta/(2 pi)),
  +
- +	where alpha is the section angle from the blade-element kinematics, which
+ +	where alpha is the section angle from the blade-element kinematics, with
+ +	the angle its pitch rate adds (see pitch_rate_angle), which
  +	already includes the free wake beyond the near wake. The section lift of
  +	the circulation is cl_KJ = (b/c) G/u, and the effective angle is the one
  +	at which a 2 pi section with offset delta gives it,
@@ -305,7 +347,7 @@ NearWakeSolveStatus solve_near_wake_circulation(BG, BS, RG, RIS)(auto ref BG bla
 			immutable double u_p = blade_state.chunks[chunk_idx].u_p[k];
 			immutable double u_t = blade_state.chunks[chunk_idx].u_t[k];
 			u[i] = sqrt(u_t*u_t + u_p*u_p);
-			aoa[i] = blade_state.chunks[chunk_idx].aoa[k];
+			aoa[i] = blade_state.chunks[chunk_idx].aoa[k] + blade_state.chunks[chunk_idx].aoa_rate[k];
 			alpha_0[i] = a0[k];
 			reversed[i] = abs(aoa[i]) > 0.5*PI;
 			lin_aoa[i] = reversed[i] ? aoa[i] - std.math.copysign(PI, aoa[i]) : aoa[i];
@@ -702,6 +744,7 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 	// flapping rate and add elastic deflection velocities and twist.
 	immutable double pitch_val = rotor_input.effective_pitch(blade_idx);
 	immutable double flapping_rate = rotor_input.effective_flapping_rate(blade_idx);
+	immutable double pitch_rate = rotor_input.pitch_rate(blade_idx);
 
 	//writeln("blade_idx = ", blade_idx);
 	immutable rotor_to_global = rotor.frame.global_matrix;
@@ -792,6 +835,14 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 		blade_state.chunks[chunk_idx].inflow_angle[] = kinematics.inflow_angle[];
 		blade_state.chunks[chunk_idx].aoa[] = kinematics.aoa[];
 
+		// The rates of the pitch and the elastic twist, as theta takes the angles.
+		Chunk theta_dot = pitch_rate;
+		if(auto twist_rate = rotor_input.station_input!"twist_rate"(blade_idx, chunk_idx)) {
+			theta_dot[] += (*twist_rate)[];
+		}
+		theta_dot[] *= cos_sweep[]/abs(omega);
+		blade_state.chunks[chunk_idx].aoa_rate = pitch_rate_angle(u_p, u_t, kinematics.aoa, blade.chunks[chunk_idx].chord, theta_dot);
+
 		debug writeln("aoa: ", blade_state.chunks[chunk_idx].aoa);
 		debug writeln("inflow_angle: ", kinematics.inflow_angle);
 	}
@@ -851,7 +902,10 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 		immutable Chunk C_d0 = blade.airfoil.yawed_flow == YawedFlow.friction ? blade.airfoil.zero_lift_drag(chunk_idx, section_conditions[chunk_idx]) : af_coefficients.C_d;
 		immutable YawedFlowTerms yawed = yawed_flow_terms(blade.airfoil.yawed_flow, af_coefficients.C_d, C_d0, u_p, u_t, blade_state.chunks[chunk_idx].u_r, blade.chunks[chunk_idx].chord);
 		blade_state.chunks[chunk_idx].dC_R[] = yawed.dC_R[];
-		immutable SectionForces forces = section_forces(u_p, u_t, af_coefficients.C_l, yawed.C_d, blade.chunks[chunk_idx].chord, blade_state.chunks[chunk_idx].theta, blade_state.chunks[chunk_idx].aoa_eff);
+		// The pitch rate changes the circulation, not the direction of the
+		// wind at the quarter chord, so its angle does not turn the force.
+		immutable Chunk aoa_wind = blade_state.chunks[chunk_idx].aoa_eff[] - blade_state.chunks[chunk_idx].aoa_rate[];
+		immutable SectionForces forces = section_forces(u_p, u_t, af_coefficients.C_l, yawed.C_d, blade.chunks[chunk_idx].chord, blade_state.chunks[chunk_idx].theta, aoa_wind);
 		immutable Chunk dC_L = forces.dC_L;
 		immutable Chunk dC_D = forces.dC_D;
 		immutable Chunk dC_M = steady_sectional_model(u_p, u_t, af_coefficients.C_m, blade.chunks[chunk_idx].chord)[];
@@ -869,9 +923,9 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 
 		// Force normal to the chord and along it (positive toward the trailing
 		// edge): lift and drag act on the effective wind, which meets the chord
-		// at aoa_eff.
-		immutable Chunk cos_aoa_eff = cos(blade_state.chunks[chunk_idx].aoa_eff);
-		immutable Chunk sin_aoa_eff = sin(blade_state.chunks[chunk_idx].aoa_eff);
+		// at aoa_wind.
+		immutable Chunk cos_aoa_eff = cos(aoa_wind);
+		immutable Chunk sin_aoa_eff = sin(aoa_wind);
 		immutable Chunk dC_N = dC_L[]*cos_aoa_eff[] + dC_D[]*sin_aoa_eff[];
 		immutable Chunk dC_c = dC_D[]*cos_aoa_eff[] - dC_L[]*sin_aoa_eff[];
 

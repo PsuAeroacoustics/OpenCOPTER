@@ -118,6 +118,11 @@ extern (C++) struct BladeInputStateT(ArrayContainer AC) {
 	 +/
 	double flapping_rate = double.infinity;
 	/++
+	 +	Feathering rate of the blade (rad/s, nose up positive). Unlike the
+	 +	inputs above it has no legacy array: 0, the default, is no rate.
+	 +/
+	double pitch_rate = 0.0;
+	/++
 	 +	Per-blade initial vortex core size (non-dim).
 	 +	Default: `inf` (sentinel meaning "not set", fall back to legacy array).
 	 +/
@@ -136,6 +141,10 @@ extern (C++) struct BladeInputStateT(ArrayContainer AC) {
 	 +/
 	Chunk[] twist_deflection;
 	/++
+	 +	Per-station rate of the twist angle (rad/s, nose up positive).
+	 +/
+	Chunk[] twist_rate;
+	/++
 	 +	Per-station flapping velocity (non-dim, z direction in blade frame).
 	 +/
 	Chunk[] flap_velocity;
@@ -148,6 +157,7 @@ extern (C++) struct BladeInputStateT(ArrayContainer AC) {
 		flap_deflection = new Chunk[num_chunks];
 		lag_deflection = new Chunk[num_chunks];
 		twist_deflection = new Chunk[num_chunks];
+		twist_rate = new Chunk[num_chunks];
 		flap_velocity = new Chunk[num_chunks];
 		lag_velocity = new Chunk[num_chunks];
 
@@ -155,6 +165,7 @@ extern (C++) struct BladeInputStateT(ArrayContainer AC) {
 			flap_deflection[i][] = 0.0;
 			lag_deflection[i][] = 0.0;
 			twist_deflection[i][] = 0.0;
+			twist_rate[i][] = 0.0;
 			flap_velocity[i][] = 0.0;
 			lag_velocity[i][] = 0.0;
 		}
@@ -225,6 +236,11 @@ extern (C++) struct RotorInputStateT(ArrayContainer AC) {
 		return blade_flapping_rate[blade_idx];
 	}
 
+	/// Feathering rate of a blade (rad/s).
+	extern(D) double pitch_rate(size_t blade_idx) {
+		return blade_inputs.length > blade_idx ? blade_inputs[blade_idx].pitch_rate : 0.0;
+	}
+
 	/// Initial tip-vortex core radius of a blade (over the rotor radius).
 	extern(D) double effective_r_0(size_t blade_idx) {
 		if(blade_inputs.length > blade_idx && blade_inputs[blade_idx].r_0 != double.infinity) return blade_inputs[blade_idx].r_0;
@@ -233,7 +249,7 @@ extern (C++) struct RotorInputStateT(ArrayContainer AC) {
 
 	/++
 	 +	A blade's per-station input `field` (flap_deflection, lag_deflection,
-	 +	twist_deflection, flap_velocity or lag_velocity) at a chunk, or null
+	 +	twist_deflection, twist_rate, flap_velocity or lag_velocity) at a chunk, or null
 	 +	when the blade has none there.
 	 +/
 	extern(D) const(Chunk)* station_input(string field)(size_t blade_idx, size_t chunk_idx) {

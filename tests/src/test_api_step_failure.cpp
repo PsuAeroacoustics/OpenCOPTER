@@ -191,6 +191,37 @@ TEST(BladeDeflections, TwistDeflectionMatchesPitch) {
     expect_same_loads(pitched, twisted);
 }
 
+TEST(BladeDeflections, PitchRateMovesTheThreeQuarterChord) {
+    // A nose-up rate moves the three-quarter chord down at theta_dot c/2, so
+    // it gives the circulation of a section plunging at that speed. A uniform
+    // twist rate is the same as the blade's pitch rate.
+    const double theta_dot = 2.0;
+    SmallRotor still(0.0, false, 50, false, true);
+    SmallRotor pitching(0.0, false, 50, false, true);
+    SmallRotor twisting(0.0, false, 50, false, true);
+    SmallRotor plunging(0.0, false, 50, false, true);
+    EXPECT_EQ(oc_rotor_input_get_blade_input_pitch_rate(pitching.rotor_input, 0), 0.0);
+    oc_rotor_input_set_blade_input_pitch_rate(pitching.rotor_input, 0, theta_dot);
+    EXPECT_EQ(oc_rotor_input_get_blade_input_pitch_rate(pitching.rotor_input, 0), theta_dot);
+    size_t len = 0;
+    double* rate = oc_rotor_input_get_blade_twist_rate_ref(twisting.rotor_input, 0, &len);
+    ASSERT_NE(rate, nullptr);
+    ASSERT_EQ(len, twisting.elements);
+    for (size_t i = 0; i < len; i++) rate[i] = theta_dot;
+    double* flap = oc_rotor_input_get_blade_flap_velocity_ref(plunging.rotor_input, 0, &len);
+    ASSERT_NE(flap, nullptr);
+    for (size_t i = 0; i < len; i++) flap[i] = -0.5*plunging.chord*theta_dot/std::fabs(plunging.omega);
+    for (auto* r : {&still, &pitching, &twisting, &plunging}) ASSERT_EQ(r->step(0), 0) << oc_simulation_last_error();
+    expect_same_loads(pitching, twisting);
+    auto base = blade_vector(still, 0, oc_blade_state_fill_gamma);
+    auto a = blade_vector(pitching, 0, oc_blade_state_fill_gamma);
+    auto b = blade_vector(plunging, 0, oc_blade_state_fill_gamma);
+    for (size_t i = 0; i < a.size(); i++) {
+        EXPECT_GT(std::fabs(a[i]), std::fabs(base[i])) << "station " << i;
+        EXPECT_NEAR(a[i] - base[i], b[i] - base[i], 0.02*std::fabs(b[i] - base[i])) << "station " << i;
+    }
+}
+
 TEST(BladeDeflections, LagVelocityAddsToTangentialFlow) {
     const double lag = 0.01;
     SmallRotor still(0.0, false, 50, false, true);

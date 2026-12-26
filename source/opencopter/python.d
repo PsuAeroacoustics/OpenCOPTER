@@ -404,6 +404,10 @@ double get_near_wake_angle(ref PyBladeGeometry bg) {
 	return bg.near_wake.angle;
 }
 
+double get_shed_core_radius(ref PyBladeGeometry bg) {
+	return bg.near_wake.shed_core;
+}
+
 size_t get_num_trailers(ref PyBladeGeometry bg) {
 	return bg.near_wake.trailers();
 }
@@ -885,15 +889,26 @@ void set_blade_pitch(ref PyAircraftInputState ac_input, size_t rotor_idx, size_t
  +/
 void set_blade_twist_deflection(ref PyAircraftInputState ac_input, size_t rotor_idx, size_t blade_idx, double[] twist) {
 	// The containers index by value; write through their backing slices.
-	auto blade_input = &ac_input.rotor_inputs.data[rotor_idx].blade_inputs.data[blade_idx];
-	immutable num_chunks = (twist.length + chunk_size - 1)/chunk_size;
-	if(blade_input.twist_deflection.length != num_chunks) {
-		blade_input.twist_deflection = new Chunk[num_chunks];
-	}
-	foreach(chunk_idx, ref chunk; blade_input.twist_deflection) {
+	set_station_input(ac_input.rotor_inputs.data[rotor_idx].blade_inputs.data[blade_idx].twist_deflection, twist);
+}
+
+/// Set the rate of a blade's elastic twist, in rad/s, as set_blade_twist_deflection sets the twist.
+void set_blade_twist_rate(ref PyAircraftInputState ac_input, size_t rotor_idx, size_t blade_idx, double[] rate) {
+	set_station_input(ac_input.rotor_inputs.data[rotor_idx].blade_inputs.data[blade_idx].twist_rate, rate);
+}
+
+/// Set a blade's feathering rate, in rad/s, nose up positive.
+void set_blade_pitch_rate(ref PyAircraftInputState ac_input, size_t rotor_idx, size_t blade_idx, double rate) {
+	ac_input.rotor_inputs.data[rotor_idx].blade_inputs.data[blade_idx].pitch_rate = rate;
+}
+
+private void set_station_input(ref Chunk[] station_input, double[] values) {
+	immutable num_chunks = (values.length + chunk_size - 1)/chunk_size;
+	if(station_input.length != num_chunks) station_input = new Chunk[num_chunks];
+	foreach(chunk_idx, ref chunk; station_input) {
 		foreach(i; 0..chunk_size) {
 			immutable idx = chunk_idx*chunk_size + i;
-			chunk[i] = idx < twist.length ? twist[idx] : 0.0;
+			chunk[i] = idx < values.length ? values[idx] : 0.0;
 		}
 	}
 }
@@ -1109,6 +1124,8 @@ extern(C) void PydMain() {
 	def!set_blade_pitch;
 	def!get_blade_pitch;
 	def!set_blade_twist_deflection;
+	def!set_blade_pitch_rate;
+	def!set_blade_twist_rate;
 	def!get_blade_azimuth;
 
 	def!(create_aircraft_from_vsp!(ArrayContainer.array));
@@ -1393,6 +1410,7 @@ extern(C) void PydMain() {
 
 	def!(get_near_wake_model, Docstring!q{The bound-circulation model of a :class:`BladeGeometry`, "near_wake".});
 	def!(get_near_wake_angle, Docstring!q{The near-wake length of a :class:`BladeGeometry`, in radians of rotation.});
+	def!(get_shed_core_radius, Docstring!q{The core radius of the shed vortices of a :class:`BladeGeometry`, in average chords, after applying the default.});
 	def!(get_num_trailers, Docstring!q{Trailed vortices per blade, after applying the default.});
 
 	def!(set_twist, Docstring!q{
@@ -2666,7 +2684,7 @@ extern(C) void PydMain() {
 			The azimuthal offset for this blade. This is added to the :class:`RotorInputState` azimuth.
 		}),
 		Member!("average_chord", Docstring!q{The dimensional average chord of the blade}),
-		Def!(PyBladeGeometry.set_near_wake, void function(string, double, size_t, double, double, size_t), Docstring!q{
+		Def!(PyBladeGeometry.set_near_wake, void function(string, double, size_t, double, double, size_t, double), Docstring!q{
 			Set the bound-circulation and trailed-wake model of a :class:`BladeGeometry`.
 			Set it before creating the aircraft state; changing it later rebuilds the
 			circulation model on the next step.
@@ -2681,6 +2699,7 @@ extern(C) void PydMain() {
 			:param inboard_core_radius: Initial core radius of the inboard trailers, in average chords.
 			:param tolerance: Convergence tolerance of the section lift coefficient.
 			:param max_iterations: Iteration limit of the near-wake solve.
+			:param shed_core_radius: Core radius of the shed vortices, in average chords; 0 is the default, 0.25.
 		}),
 		Def!(PyBladeGeometry.set_root_drag, void function(double, double, double), Docstring!q{
 			Set the drag of the non-lifting root end of a :class:`BladeGeometry`, from r_start out to the

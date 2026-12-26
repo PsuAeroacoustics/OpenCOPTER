@@ -401,7 +401,7 @@ void BladeGeometry::set_azimuth_offset(double o) { OC_CHECK(ptr_, "BladeGeometry
 double BladeGeometry::azimuth_offset() const { return ptr_ ? oc_blade_geometry_get_azimuth_offset(bgp(*this)) : 0.0; }
 void BladeGeometry::set_near_wake(const NearWakeSettings& s) {
     OC_CHECK(ptr_, "BladeGeometry::set_near_wake called on null object");
-    OC_NearWakeSettings c{static_cast<int>(s.model), s.angle, s.num_trailers, s.inboard_core_radius, s.tolerance, s.max_iterations};
+    OC_NearWakeSettings c{static_cast<int>(s.model), s.angle, s.num_trailers, s.inboard_core_radius, s.tolerance, s.max_iterations, s.shed_core_radius};
     if (oc_blade_geometry_set_near_wake(bgp(*this), &c) != 0) throw std::invalid_argument("BladeGeometry::set_near_wake: invalid settings");
 }
 void BladeGeometry::set_root_drag(double r_start, double c_d, double chord) {
@@ -417,6 +417,7 @@ NearWakeSettings BladeGeometry::near_wake() const {
     s.inboard_core_radius = c.inboard_core_radius;
     s.tolerance = c.tolerance;
     s.max_iterations = c.max_iterations;
+    s.shed_core_radius = c.shed_core_radius;
     return s;
 }
 
@@ -808,6 +809,8 @@ void RotorInputState::set_blade_input_flapping(size_t i, double v) { OC_CHECK(pt
 double RotorInputState::get_blade_input_flapping(size_t i) const { return ptr_ ? oc_rotor_input_get_blade_input_flapping(ris(*this), i) : std::numeric_limits<double>::infinity(); }
 void RotorInputState::set_blade_input_flapping_rate(size_t i, double v) { OC_CHECK(ptr_, "RotorInputState::set_blade_input_flapping_rate called on null object"); oc_rotor_input_set_blade_input_flapping_rate(ris(*this), i, v); }
 double RotorInputState::get_blade_input_flapping_rate(size_t i) const { return ptr_ ? oc_rotor_input_get_blade_input_flapping_rate(ris(*this), i) : std::numeric_limits<double>::infinity(); }
+void RotorInputState::set_blade_input_pitch_rate(size_t i, double v) { OC_CHECK(ptr_, "RotorInputState::set_blade_input_pitch_rate called on null object"); oc_rotor_input_set_blade_input_pitch_rate(ris(*this), i, v); }
+double RotorInputState::get_blade_input_pitch_rate(size_t i) const { return ptr_ ? oc_rotor_input_get_blade_input_pitch_rate(ris(*this), i) : 0.0; }
 void RotorInputState::set_blade_input_r0(size_t i, double v) { OC_CHECK(ptr_, "RotorInputState::set_blade_input_r0 called on null object"); oc_rotor_input_set_blade_input_r0(ris(*this), i, v); }
 double RotorInputState::get_blade_input_r0(size_t i) const { return ptr_ ? oc_rotor_input_get_blade_input_r0(ris(*this), i) : std::numeric_limits<double>::infinity(); }
 
@@ -828,6 +831,12 @@ std::span<double> RotorInputState::blade_twist_deflection(size_t i) {
     OC_CHECK(ptr_, "RotorInputState::blade_twist_deflection called on null object");
     size_t len = 0;
     double* p = oc_rotor_input_get_blade_twist_deflection_ref(ris(*this), i, &len);
+    return p ? std::span<double>(p, len) : std::span<double>{};
+}
+std::span<double> RotorInputState::blade_twist_rate(size_t i) {
+    OC_CHECK(ptr_, "RotorInputState::blade_twist_rate called on null object");
+    size_t len = 0;
+    double* p = oc_rotor_input_get_blade_twist_rate_ref(ris(*this), i, &len);
     return p ? std::span<double>(p, len) : std::span<double>{};
 }
 std::span<double> RotorInputState::blade_flap_velocity(size_t i) {
