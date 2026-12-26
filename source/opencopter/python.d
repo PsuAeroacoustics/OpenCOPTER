@@ -3306,11 +3306,23 @@ import pyd.thread;
 
 version(Python_3_0_Or_Later) {
     import deimos.python.Python;
+
+    // Python runs this last in its finalization. Unloading the library
+    // afterwards makes druntime destroy the objects its GC still holds, and
+    // some of them (pyd's PythonException, left by any error that passed
+    // through a binding) release Python objects, which crashes without an
+    // interpreter. The process is ending: leave them undestroyed.
+    private extern(C) void skip_destructors_after_python() {
+        import core.runtime : Runtime;
+        Runtime.collectHandler = function bool(Object) => false;
+    }
+
     extern(C) export PyObject* PyInit_libopencopter() {
         return pyd.exception.exception_catcher(delegate PyObject*() {
                 pyd.thread.ensureAttached();
                 pyd.def.pyd_module_name = "opencopter";
                 PydMain();
+                Py_AtExit(&skip_destructors_after_python);
                 return pyd.def.pyd_modules[""];
                 });
     }
