@@ -8,7 +8,7 @@ import opencopter.liftmodels;
 import opencopter.math;
 import opencopter.memory;
 import opencopter.velocityfield;
-import opencopter.wake : WakeHistoryT, WakeT, is_wake, update_wake, compute_wake_induced_velocities, InducedVelocities, near_wake_skip_chunks, track_blade_vortex_interactions;
+import opencopter.wake : WakeHistoryT, WakeT, is_wake, update_wake, compute_wake_induced_velocities, InducedVelocities, near_wake_skip_chunks, track_blade_vortex_interactions, hold_bound_segments;
 import opencopter.weissingerl : NearWakeSolveStatus;
 import opencopter.bwi;
 import opencopter.config : chunk_size;
@@ -803,6 +803,8 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 
 	import std.stdio : writeln;
 
+	// The interactions are read in the converged revolutions only (below).
+	immutable bool track_interactions = trackBWIevents && converged;
 	debug writeln("SOS: ", atmo.speed_of_sound);
 	debug writeln("density: ", atmo.density);
 	debug writeln("dynamic_viscosity: ", atmo.dynamic_viscosity);
@@ -850,7 +852,7 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 		// wake), then the wings and the fuselage, then the freestream; the
 		// shed wake and the other blades' bound vortices are kept apart for
 		// shed_u_p.
-		VelocityQuery query = { receiver: Receiver.blade, rotor_idx: rotor_idx, blade_idx: blade_idx, chunk_idx: chunk_idx, own_trailer_skip: own_trailer_skip, track_bwi: trackBWIevents };
+		VelocityQuery query = { receiver: Receiver.blade, rotor_idx: rotor_idx, blade_idx: blade_idx, chunk_idx: chunk_idx, own_trailer_skip: own_trailer_skip, track_bwi: track_interactions };
 		immutable Chunk x = blade_state.chunks[chunk_idx].x[];
 		immutable Chunk y = blade_state.chunks[chunk_idx].y[];
 		immutable Chunk z = blade_state.chunks[chunk_idx].z[];
@@ -869,7 +871,7 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 			auto gust = chordwise_gust(field, query, aero_frame, x, y, z, chord, pitch, rotation_sign, chord_samples);
 			wake_global_vel = gust.velocity;
 			gust_moment = gust.moment;
-			if(trackBWIevents) track_blade_vortex_interactions(wake, x, y, z, ac_state, rotor_idx, blade_idx, chunk_idx, own_trailer_skip);
+			if(track_interactions) track_blade_vortex_interactions(wake, x, y, z, ac_state, rotor_idx, blade_idx, chunk_idx, own_trailer_skip);
 		} else {
 			wake_global_vel = field.velocity_at(query, x, y, z, Sources.rotor_trailed);
 		}
@@ -1149,6 +1151,11 @@ void compute_rotor_properties(RG, RS, RIS, AS, WIS, WG, W)(auto ref RG rotor, au
 			trackBWIevents,
 			converged
 		);
+		// The blades after this one feel the circulation just solved.
+		if(wake.rotor_wakes[rotor_idx].far_trailers[blade_idx].bound.length > 0) {
+			static if(is(typeof(wake.rotor_wakes[rotor_idx]) : U*, U)) hold_bound_segments(*wake.rotor_wakes[rotor_idx], blade_idx, rotor_state.blade_states[blade_idx]);
+			else hold_bound_segments(wake.rotor_wakes[rotor_idx], blade_idx, rotor_state.blade_states[blade_idx]);
+		}
 		// The blade loads are components along the aerodynamic frame's
 		// axes (see aerodynamic_frame), so they are taken to the hub
 		// through it rather than through the blade frame: a rotation of
@@ -1314,6 +1321,15 @@ void step(ArrayContainer AC = ArrayContainer.None)(ref AircraftStateT!AC ac_stat
 
 	update_global_aircraft_state(ac_state, aircraft, ac_input_state);
 	
+	void hold_all_bound_segments(bool held) {
+		foreach(r_idx, ref rotor_state; ac_state.rotor_states) foreach(b_idx; 0..rotor_state.blade_states.length) {
+			static if(AC == ArrayContainer.none) hold_bound_segments(wake_history.history[0].rotor_wakes[r_idx], b_idx, rotor_state.blade_states[b_idx], held);
+			else hold_bound_segments(*wake_history.history[0].rotor_wakes[r_idx], b_idx, rotor_state.blade_states[b_idx], held);
+		}
+	}
+	hold_all_bound_segments(true);
+	scope(exit) hold_all_bound_segments(false);
+
 	//writeln("calculating rotor properties");
 	foreach(rotor_idx; 0..aircraft.rotors.length) {
 		//writeln("rotor properties for rotor ", rotor_idx);

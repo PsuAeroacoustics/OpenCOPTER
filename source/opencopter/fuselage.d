@@ -1,5 +1,6 @@
 module opencopter.fuselage;
 
+version(LDC) import ldc.attributes : fastmath; else private enum fastmath;
 import opencopter.aircraft.geometry : Frame;
 import opencopter.config : chunk_size;
 import opencopter.math : Mat4, Vec3, Vec4;
@@ -80,9 +81,10 @@ private struct PanelChunk {
 private enum size_t no_panel = size_t.max;
 
 /// Groups of neighbouring panels, chunk_size of them, as a source and a dipole
-/// each, for points far from the whole group.
+/// each, for points far from the whole group. Single precision: most of the
+/// wake is far from all of them.
 private struct GroupChunk {
-	Chunk x, y, z, far2, source, dipole_x, dipole_y, dipole_z;
+	float[chunk_size] x, y, z, far2, source, dipole_x, dipole_y, dipole_z;
 	/// The panel chunks first[k]..first[k] + count[k].
 	size_t[chunk_size] first = 0, count = 0;
 }
@@ -227,7 +229,8 @@ class Fuselage {
 				static foreach(field; ["x", "y", "z", "source", "dipole_x", "dipole_y", "dipole_z"]) {
 					__traits(getMember, empty, field)[] = 0;
 				}
-				empty.far2[] = -1;
+				// Never far, and without panels to add near it.
+				empty.far2[] = float.max;
 				groups ~= empty;
 			}
 			auto group = &groups[$ - 1];
@@ -370,6 +373,31 @@ class Fuselage {
 		}
 	}
 
+	/// The velocity at a point of the groups it is far from; near is set to 1 for the others.
+	@fastmath private static float[3] far_velocity(const GroupChunk[] groups, float x, float y, float z, float[chunk_size][] near) {
+		import core.math : sqrt;
+		float[chunk_size] v_x = 0, v_y = 0, v_z = 0;
+		foreach(i, ref g; groups) foreach(k; 0..chunk_size) {
+			immutable float dx = x - g.x[k], dy = y - g.y[k], dz = z - g.z[k];
+			immutable float r2 = dx*dx + dy*dy + dz*dz;
+			immutable bool far = r2 > g.far2[k];
+			near[i][k] = far ? 0.0f : 1.0f;
+			immutable float i2 = 1.0f/(far ? r2 : 1.0f);
+			immutable float i3 = far ? i2*sqrt(i2) : 0.0f;
+			immutable float q = i3*(g.source[k] + 3.0f*i2*(g.dipole_x[k]*dx + g.dipole_y[k]*dy + g.dipole_z[k]*dz));
+			v_x[k] += q*dx - i3*g.dipole_x[k];
+			v_y[k] += q*dy - i3*g.dipole_y[k];
+			v_z[k] += q*dz - i3*g.dipole_z[k];
+		}
+		float[3] v = 0;
+		foreach(k; 0..chunk_size) {
+			v[0] += v_x[k];
+			v[1] += v_y[k];
+			v[2] += v_z[k];
+		}
+		return v;
+	}
+
 	/// The fuselage's velocity at global points, in global axes. Nothing at points without a position.
 	Vector!(4, Chunk) velocity_at(const ref Chunk x, const ref Chunk y, const ref Chunk z) const {
 		auto global = Vector!(4, Chunk)(1);
@@ -378,34 +406,22 @@ class Fuselage {
 		global.mData[2][] = z[];
 		immutable local = frame.inverse_global_matrix*global;
 		auto velocity = Vector!(4, Chunk)(0);
+		scope near_groups = new float[chunk_size][groups.length];
 
 		foreach(e; 0..chunk_size) {
 			immutable double[3] point = [local[0][e], local[1][e], local[2][e]];
 			// Wake elements that do not exist yet can have any position.
 			if(!isFinite(point[0]) || !isFinite(point[1]) || !isFinite(point[2])) continue;
 			Chunk v_x = 0, v_y = 0, v_z = 0;
-			foreach(ref g; groups) {
-				immutable Chunk dx = point[0] - g.x[], dy = point[1] - g.y[], dz = point[2] - g.z[];
-				immutable Chunk r2 = dx[]*dx[] + dy[]*dy[] + dz[]*dz[];
-				immutable Chunk i3 = inverse_cube(r2);
-				immutable Chunk i5 = i3[]/r2[];
-				immutable Chunk source = g.source, p_x = g.dipole_x, p_y = g.dipole_y, p_z = g.dipole_z;
-				immutable Chunk along = p_x[]*dx[] + p_y[]*dy[] + p_z[]*dz[];
-				immutable Chunk q = source[]*i3[] + 3.0*along[]*i5[];
-				immutable Chunk g_x = q[]*dx[] - p_x[]*i3[];
-				immutable Chunk g_y = q[]*dy[] - p_y[]*i3[];
-				immutable Chunk g_z = q[]*dz[] - p_z[]*i3[];
-				foreach(k; 0..chunk_size) {
-					if(g.count[k] == 0) continue;
-					if(r2[k] > g.far2[k]) {
-						v_x[k] += g_x[k];
-						v_y[k] += g_y[k];
-						v_z[k] += g_z[k];
-					} else {
-						foreach(ref c; chunks[g.first[k]..g.first[k] + g.count[k]]) add_panels(c, point, v_x, v_y, v_z);
-					}
-				}
+			auto near = near_groups[];
+			immutable float[3] far = far_velocity(groups, point[0], point[1], point[2], near);
+			foreach(i, ref g; groups) foreach(k; 0..chunk_size) {
+				if(near[i][k] == 0) continue;
+				foreach(ref c; chunks[g.first[k]..g.first[k] + g.count[k]]) add_panels(c, point, v_x, v_y, v_z);
 			}
+			velocity[0][e] += far[0];
+			velocity[1][e] += far[1];
+			velocity[2][e] += far[2];
 			foreach(k; 0..chunk_size) {
 				velocity[0][e] += v_x[k];
 				velocity[1][e] += v_y[k];

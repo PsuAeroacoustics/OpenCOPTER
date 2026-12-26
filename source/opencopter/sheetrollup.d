@@ -108,20 +108,35 @@ struct SheetHistory {
 	}
 }
 
-/// The velocities of n vortices of strength q (circulation over 2 pi) on each
+/// The velocities of N vortices of strength q (circulation over 2 pi) on each
 /// other, with a squared core d2.
-@fastmath private void particle_velocity(size_t n, const(double)* y, const(double)* z, const(double)* q, double d2, double* v_y, double* v_z) {
-	foreach(i; 0..n) {
-		double a = 0, b = 0;
-		immutable double y_i = y[i], z_i = z[i];
-		foreach(j; 0..n) {
-			immutable double dy = y_i - y[j], dz = z_i - z[j];
-			immutable double w = q[j]/(dy*dy + dz*dz + d2);
-			a -= w*dz;
-			b += w*dy;
+@fastmath private void particle_velocity(size_t N)(ref const double[N] y, ref const double[N] z, ref const double[N] q, double d2, ref double[N] v_y, ref double[N] v_z) {
+	// Single precision, a block of vortices at a time: a few times faster,
+	// and as good to a part in a million of the velocity.
+	enum size_t block = 16;
+	static assert(N%block == 0);
+	float[N] f_y, f_z, f_q;
+	foreach(j; 0..N) {
+		f_y[j] = y[j];
+		f_z[j] = z[j];
+		f_q[j] = q[j];
+	}
+	immutable float f_d2 = d2;
+	for(size_t i = 0; i < N; i += block) {
+		float[block] a = 0, b = 0;
+		foreach(j; 0..N) {
+			immutable float y_j = f_y[j], z_j = f_z[j], q_j = f_q[j];
+			foreach(k; 0..block) {
+				immutable float dy = f_y[i + k] - y_j, dz = f_z[i + k] - z_j;
+				immutable float w = q_j/(dy*dy + dz*dz + f_d2);
+				a[k] -= w*dz;
+				b[k] += w*dy;
+			}
 		}
-		v_y[i] = a;
-		v_z[i] = b;
+		foreach(k; 0..block) {
+			v_y[i + k] = a[k];
+			v_z[i + k] = b[k];
+		}
 	}
 }
 
@@ -223,22 +238,22 @@ Rollup roll_up(ref const RollupGrid grid, const double[] r, const double[] gamma
 	immutable double d2 = core*core;
 	foreach(n; 1..grid.age.length) {
 		immutable double h = grid.age[n] - grid.age[n - 1];
-		particle_velocity(N, y.ptr, z.ptr, strength.ptr, d2, k_y.ptr, k_z.ptr);
+		particle_velocity(y, z, strength, d2, k_y, k_z);
 		sum_y[] = k_y[];
 		sum_z[] = k_z[];
 		y_mid[] = y[] + 0.5*h*k_y[];
 		z_mid[] = z[] + 0.5*h*k_z[];
-		particle_velocity(N, y_mid.ptr, z_mid.ptr, strength.ptr, d2, k_y.ptr, k_z.ptr);
+		particle_velocity(y_mid, z_mid, strength, d2, k_y, k_z);
 		sum_y[] += 2*k_y[];
 		sum_z[] += 2*k_z[];
 		y_mid[] = y[] + 0.5*h*k_y[];
 		z_mid[] = z[] + 0.5*h*k_z[];
-		particle_velocity(N, y_mid.ptr, z_mid.ptr, strength.ptr, d2, k_y.ptr, k_z.ptr);
+		particle_velocity(y_mid, z_mid, strength, d2, k_y, k_z);
 		sum_y[] += 2*k_y[];
 		sum_z[] += 2*k_z[];
 		y_mid[] = y[] + h*k_y[];
 		z_mid[] = z[] + h*k_z[];
-		particle_velocity(N, y_mid.ptr, z_mid.ptr, strength.ptr, d2, k_y.ptr, k_z.ptr);
+		particle_velocity(y_mid, z_mid, strength, d2, k_y, k_z);
 		y[] += h/6*(sum_y[] + k_y[]);
 		z[] += h/6*(sum_z[] + k_z[]);
 		store(n);

@@ -7,6 +7,7 @@ import opencopter.inflow;
 import opencopter.math;
 import opencopter.memory;
 import opencopter.bwi;
+import opencopter.segments;
 import opencopter.sheetrollup;
 import opencopter.velocityfield;
 
@@ -134,14 +135,24 @@ struct LumpedFilament {
 	double[4][] sphere;
 	/// Whether the chunk has no circulation.
 	bool[] empty;
+	/// The chunks' segments.
+	SegmentCache segments;
 }
 
-/// The trailed vortices of one blade as they act far from them, which
-/// update_wake brings up to date. Empty for a wake it has not touched.
+/// The trailed vortices of one blade as they act far from them, and the
+/// segments of all its vortices, which update_wake brings up to date. Empty
+/// for a wake it has not touched, whose filaments are then summed as they are.
 struct FarTrailers {
 	/// Distance past which they act so.
 	double reach = double.infinity;
 	LumpedFilament[] filaments;
+	/// The segments of each trailed filament: 0 the tip vortex, k the
+	/// blade's trailing filament k - 1.
+	SegmentCache[] members;
+	/// Those of its shed filaments.
+	SegmentCache shed;
+	/// Those of its bound vortex, during a step only (see hold_bound_segments).
+	SegmentCache bound;
 }
 
 alias VortexFilament = VortexFilamentT!(ArrayContainer.none);
@@ -680,28 +691,22 @@ InducedVelocities compute_filament_induced_velocities(FC, BWI)(auto ref FC chunk
 			v_y[n_idx][] += tmp_v_y[];
 			v_z[n_idx][] += tmp_v_z[];
 			double dl = 0.0;
-			double dx_b, dy_b, dz_b;
 
 			if(save_BWIinputs){
-				if((n_idx == 0) && (blade_chunk_idx == 0)) {
-					BWIinputs[i_c_idx].miss_dist = miss_dist;
-					BWIinputs[i_c_idx].bladeSec_idx = 0;
-				} else{
-					foreach(bwi_idx;0..Chunk.length){
-						if(BWIinputs[i_c_idx].miss_dist[bwi_idx] > miss_dist[bwi_idx]){
-							BWIinputs[i_c_idx].miss_dist[bwi_idx] = miss_dist[bwi_idx];
-							BWIinputs[i_c_idx].bladeSec_idx[bwi_idx] = n_idx + chunk_size*blade_chunk_idx;
-							BWIinputs[i_c_idx].gamma_w[bwi_idx] = gamma[bwi_idx];
-							BWIinputs[i_c_idx].r_c_ave[bwi_idx] = r_c_ave[bwi_idx];
-							BWIinputs[i_c_idx].r_vortex[bwi_idx] = Vec3(dx[bwi_idx], dy[bwi_idx], dz[bwi_idx]);
-							dx_b = x[n_idx] - x_old[n_idx];
-							dy_b = y[n_idx] - y_old[n_idx];
-							dz_b = z[n_idx] - z_old[n_idx];
-							BWIinputs[i_c_idx].pos_v[bwi_idx] = Vec3(x_a[bwi_idx], y_a[bwi_idx], z_a[bwi_idx]);
-						}
+				// The blade's first section starts the search for the nearest one,
+				// so nothing of an earlier step's is left in the record.
+				immutable bool first_section = n_idx == 0 && blade_chunk_idx == 0;
+				foreach(bwi_idx;0..Chunk.length){
+					if(first_section || BWIinputs[i_c_idx].miss_dist[bwi_idx] > miss_dist[bwi_idx]){
+						BWIinputs[i_c_idx].miss_dist[bwi_idx] = miss_dist[bwi_idx];
+						BWIinputs[i_c_idx].bladeSec_idx[bwi_idx] = n_idx + chunk_size*blade_chunk_idx;
+						BWIinputs[i_c_idx].gamma_w[bwi_idx] = gamma[bwi_idx];
+						BWIinputs[i_c_idx].r_c_ave[bwi_idx] = r_c_ave[bwi_idx];
+						BWIinputs[i_c_idx].r_vortex[bwi_idx] = Vec3(dx[bwi_idx], dy[bwi_idx], dz[bwi_idx]);
+						BWIinputs[i_c_idx].pos_v[bwi_idx] = Vec3(x_a[bwi_idx], y_a[bwi_idx], z_a[bwi_idx]);
 					}
-					
-				} // I am not sure if we need gamma or circulation!
+				}
+				// I am not sure if we need gamma or circulation!
 				if(n_idx==0){
 					foreach(bwi_idx;0..Chunk.length){
 						dl = (dx[bwi_idx]*dx[bwi_idx] + dy[bwi_idx]*dy[bwi_idx] + dz[bwi_idx]*dz[bwi_idx]);
@@ -815,20 +820,17 @@ InducedVelocities compute_wake_induced_velocities(W, AS)(auto ref W wake, immuta
 
 				// Grouped with the shed wake, so the tip_only/shed_only pair counts them once.
 				if(!tip_only && ((i_rotor_idx != rotor_idx) || ((i_rotor_idx == rotor_idx) && (i_blade_idx != blade_idx)))) {
-					auto ind_vel = compute_filament_induced_velocities(ac_state.rotor_states[i_rotor_idx].blade_states[i_blade_idx].chunks, x, y, z, 0, dummy_chunks, x_old, y_old, z_old, false);
+					auto ind_vel = bound_vortex_velocities(wake.rotor_wakes[i_rotor_idx].far_trailers[i_blade_idx], ac_state.rotor_states[i_rotor_idx].blade_states[i_blade_idx].chunks, x, y, z);
 					ret_shed.v_x[] += ind_vel.v_x[];
 					ret_shed.v_y[] += ind_vel.v_y[];
 					ret_shed.v_z[] += ind_vel.v_z[];
 				}
 				//writeln("in compute_wake_ind_vel_tip_only");
 				if(!tip_only) {
-					foreach(fil_idx, ref shed_filament; wake.rotor_wakes[i_rotor_idx].shed_vortices[i_blade_idx].shed_filaments) {
-						
-						auto ind_vel = compute_filament_induced_velocities(shed_filament.chunks, x, y, z, 0, dummy_chunks, x_old, y_old, z_old, false);
-						ret_shed.v_x[] += ind_vel.v_x[];
-						ret_shed.v_y[] += ind_vel.v_y[];
-						ret_shed.v_z[] += ind_vel.v_z[];
-					}
+					auto ind_vel = shed_wake_velocities(wake.rotor_wakes[i_rotor_idx].far_trailers[i_blade_idx], wake.rotor_wakes[i_rotor_idx].shed_vortices[i_blade_idx].shed_filaments, x, y, z);
+					ret_shed.v_x[] += ind_vel.v_x[];
+					ret_shed.v_y[] += ind_vel.v_y[];
+					ret_shed.v_z[] += ind_vel.v_z[];
 				}
 			}
 		}
@@ -974,7 +976,56 @@ void lump_trailers(RW)(ref RW rotor_wake, size_t blade_idx, double reach) {
 			lump.sphere[c_idx] = sphere;
 			lump.empty[c_idx] = !chunk.gamma[].any!(g => abs(g) > 0);
 		}
+		lump.segments.clear();
+		lump.segments.put(lump.chunks);
 	}
+
+	far.members.length = 1 + others.length;
+	foreach(m, ref member; far.members) {
+		member.clear();
+		if(m == 0) member.put(tip);
+		else member.put(others[m - 1].chunks);
+	}
+	far.shed.clear();
+	foreach(ref filament; rotor_wake.shed_vortices[blade_idx].shed_filaments) far.shed.put(filament.chunks);
+}
+
+/++
+ +	Take the segments of a blade's bound vortex from its state, or, not held,
+ +	drop them. A step holds them from the blades' new positions on, and takes
+ +	them again as each blade's circulation is solved; without them the blade's
+ +	state is summed as it is.
+ +/
+void hold_bound_segments(RW, BS)(ref RW rotor_wake, size_t blade_idx, auto ref BS blade_state, bool held = true) {
+	auto bound = &rotor_wake.far_trailers[blade_idx].bound;
+	bound.clear();
+	if(held) bound.put(blade_state.chunks);
+}
+
+/// The velocity of a blade's bound vortex.
+private InducedVelocities bound_vortex_velocities(BC)(ref const FarTrailers far, auto ref BC blade_chunks, immutable Chunk x, immutable Chunk y, immutable Chunk z) {
+	if(far.bound.length > 0) return far.bound.at(x, y, z);
+	immutable Chunk zero = 0.0;
+	BWIinputsChunk[] no_bwi;
+	return compute_filament_induced_velocities(blade_chunks, x, y, z, 0, no_bwi, zero, zero, zero, 0, false);
+}
+
+/// The velocity of a blade's shed filaments.
+private InducedVelocities shed_wake_velocities(SF)(ref const FarTrailers far, auto ref SF shed_filaments, immutable Chunk x, immutable Chunk y, immutable Chunk z) {
+	if(far.shed.length > 0) return far.shed.at(x, y, z);
+	InducedVelocities v;
+	v.v_x[] = 0;
+	v.v_y[] = 0;
+	v.v_z[] = 0;
+	immutable Chunk zero = 0.0;
+	BWIinputsChunk[] no_bwi;
+	foreach(ref filament; shed_filaments) {
+		auto u = compute_filament_induced_velocities(filament.chunks, x, y, z, 0, no_bwi, zero, zero, zero, 0, false);
+		v.v_x[] += u.v_x[];
+		v.v_y[] += u.v_y[];
+		v.v_z[] += u.v_z[];
+	}
+	return v;
 }
 
 /++
@@ -989,13 +1040,15 @@ void add_trailed_velocities(size_t N, RW)(ref RW rotor_wake, size_t blade_idx, s
 	immutable Chunk zero = 0.0;
 	BWIinputsChunk[] no_bwi;
 	auto others = rotor_wake.inboard_trailers[blade_idx].trailing_filaments;
+	auto far = &rotor_wake.far_trailers[blade_idx];
 
 	// Chunks first to stop of filament member, at every point.
 	void add_near(size_t member, size_t first, size_t stop) {
 		foreach(i; 0..samples) {
 			void add(C)(auto ref C chunks) {
 				if(first >= chunks.length) return;
-				auto u = compute_filament_induced_velocities(chunks, at[i][0], at[i][1], at[i][2], first, no_bwi, zero, zero, zero, 0, false, stop);
+				auto u = far.members.length > 0 ? far.members[member].at(at[i][0], at[i][1], at[i][2], first, stop)
+					: compute_filament_induced_velocities(chunks, at[i][0], at[i][1], at[i][2], first, no_bwi, zero, zero, zero, 0, false, stop);
 				v[i][0][] += u.v_x[];
 				v[i][1][] += u.v_y[];
 				v[i][2][] += u.v_z[];
@@ -1005,7 +1058,6 @@ void add_trailed_velocities(size_t N, RW)(ref RW rotor_wake, size_t blade_idx, s
 		}
 	}
 
-	auto far = &rotor_wake.far_trailers[blade_idx];
 	if(far.filaments.length == 0) {
 		// A wake update_wake has not lumped acts near everywhere.
 		foreach(member; 0..1 + others.length) add_near(member, skip, size_t.max);
@@ -1042,7 +1094,7 @@ void add_trailed_velocities(size_t N, RW)(ref RW rotor_wake, size_t blade_idx, s
 			if(near) {
 				foreach(member; lump.members) add_near(member, first, stop);
 			} else {
-				auto u = compute_filament_induced_velocities(lump.chunks, x, y, z, first, no_bwi, zero, zero, zero, 0, false, stop);
+				auto u = lump.segments.at(x, y, z, first, stop);
 				foreach(i; 0..samples) {
 					v[i][0][] += u.v_x[];
 					v[i][1][] += u.v_y[];
@@ -1096,7 +1148,7 @@ InducedVelocities compute_wake_induced_velocities_on_wing(W, AS)(auto ref W wake
 		foreach(blade_idx; 0..ac_state.rotor_states[rotor_idx].blade_states.length){
 			//writeln("in compute_wake_ind_vel_wing_1");
 			BWIinputsChunk[] dummy_chunks;
-			auto ind_vel = compute_filament_induced_velocities(ac_state.rotor_states[rotor_idx].blade_states[blade_idx].chunks, x, y, z, chunk_offset, dummy_chunks, x_old, y_old, z_old, 0, false);
+			auto ind_vel = bound_vortex_velocities(wake.rotor_wakes[rotor_idx].far_trailers[blade_idx], ac_state.rotor_states[rotor_idx].blade_states[blade_idx].chunks, x, y, z);
 			ret.v_x[] += ind_vel.v_x[];
 			ret.v_y[] += ind_vel.v_y[];
 			ret.v_z[] += ind_vel.v_z[];
@@ -1127,12 +1179,10 @@ InducedVelocities compute_wake_induced_velocities_on_wing(W, AS)(auto ref W wake
 			}
 
 			//writeln("in compute_wake_ind_vel_wing_3");
-			foreach(fil_idx, ref shed_filament; wake.rotor_wakes[rotor_idx].shed_vortices[blade_idx].shed_filaments){
-				auto ind_vel_shed = compute_filament_induced_velocities(shed_filament.chunks, x, y, z, chunk_offset, dummy_chunks, x_old, y_old, z_old, 0, false);
-				ret.v_x[] += ind_vel_shed.v_x[];
-				ret.v_y[] += ind_vel_shed.v_y[];
-				ret.v_z[] += ind_vel_shed.v_z[];
-			}			
+			auto ind_vel_shed = shed_wake_velocities(wake.rotor_wakes[rotor_idx].far_trailers[blade_idx], wake.rotor_wakes[rotor_idx].shed_vortices[blade_idx].shed_filaments, x, y, z);
+			ret.v_x[] += ind_vel_shed.v_x[];
+			ret.v_y[] += ind_vel_shed.v_y[];
+			ret.v_z[] += ind_vel_shed.v_z[];
 		}
 	}
 
@@ -2102,7 +2152,7 @@ unittest {
 	auto sheet = wake.far_trailers[0].filaments[0].chunks[1];
 	assert(isClose(sheet.gamma[0], 1.0) && isClose(sheet.r_c[0], sqrt((0.2*chord)^^2 + 0.02^^2), 1.0e-3));
 	evaluate(split);
-	assert(difference() < 1.0e-12);
+	assert(difference() < 1.0e-6);
 	double[] errors;
 	foreach(reach; [2.0, 6.0, 12.0]) {
 		lump_trailers(wake, 0, reach*chord);
@@ -2139,4 +2189,36 @@ unittest {
 	assert(r[$ - 1] < 0.997);
 	immutable root = blade_state_position_at(state, r, 0.1);
 	foreach(k; 0..3) assert(root[k] == line(r[0])[k]);
+}
+
+unittest {
+	// The interaction record of a segment is this step's alone, also where the
+	// blade's first section is the nearest.
+	import std.math : isClose;
+	auto filament = VortexFilament(2*chunk_size);
+	foreach(c_idx, ref chunk; filament.chunks) foreach(k; 0..chunk_size) {
+		chunk.x[k] = 0.1*(c_idx*chunk_size + k);
+		chunk.y[k] = 0;
+		chunk.z[k] = 0;
+		chunk.gamma[k] = 0.02;
+		chunk.r_c[k] = 0.01;
+	}
+	BWIinputsChunk[2] fresh, stale;
+	foreach(ref record; stale) {
+		record.gamma_w[] = 7;
+		record.r_c_ave[] = 7;
+		foreach(k; 0..chunk_size) record.r_vortex[k] = record.pos_v[k] = Vec3(7, 7, 7);
+	}
+	// Sections leading away from the filament.
+	Chunk x = 0.35, y, z = 0.1, zero = 0.0;
+	foreach(k; 0..chunk_size) y[k] = 0.2 + 0.1*k;
+	auto a = fresh[], b = stale[];
+	compute_filament_induced_velocities(filament.chunks, x, y, z, 0, a, zero, zero, zero, 0, true);
+	compute_filament_induced_velocities(filament.chunks, x, y, z, 0, b, zero, zero, zero, 0, true);
+	foreach(c_idx; 0..2) foreach(k; 0..chunk_size) {
+		if(c_idx == 1 && k == chunk_size - 1) continue; // no segment after the last point
+		assert(b[c_idx].bladeSec_idx[k] == 0);
+		assert(isClose(b[c_idx].gamma_w[k], 0.02) && isClose(b[c_idx].r_c_ave[k], a[c_idx].r_c_ave[k]));
+		foreach(d; 0..3) assert(b[c_idx].r_vortex[k][d] == a[c_idx].r_vortex[k][d] && b[c_idx].pos_v[k][d] == a[c_idx].pos_v[k][d]);
+	}
 }

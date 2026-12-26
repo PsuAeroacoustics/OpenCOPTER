@@ -1260,137 +1260,61 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 		return -1;
 	}
 
-	@nogc void interpolate_to_time(immutable Chunk t, ref Chunk[] time_delay_alpha_buffer, ref Chunk[] time_delay_a_buffer, ref Chunk[] time_delay_beta_buffer, ref Chunk[] time_delay_b_buffer) {
-
-		ptrdiff_t[chunk_size] upper_bounds;
-		ptrdiff_t[chunk_size] lower_bounds;
-
-		bool all_nan = t[].map!(a => a.isNaN).fold!((res, a) => res && a)(true);
-		if(all_nan) {
-			return;
+	/// find_bracket, first trying where t is if the stored times are evenly spaced.
+	@nogc private ptrdiff_t bracket(double t) {
+		immutable size_t newest = get_circular_index(curr_state), before = get_circular_index(newest + time_history - 1);
+		immutable double back = (times[newest] - t)/(times[newest] - times[before]);
+		if(back > 0 && back < time_history - 2) {
+			immutable size_t m = get_circular_index(newest + 2*time_history - 1 - cast(size_t)back);
+			if(times[m] <= t && times[get_circular_index(m + 1)] > t) return m;
 		}
+		return find_bracket(t);
+	}
 
-		foreach(idx, ref _t; t[].map!(a => a.isNaN ? 0 : a).enumerate) {
-			lower_bounds[idx] = find_bracket(_t);
-			upper_bounds[idx] = get_circular_index(lower_bounds[idx] + 1);
-		}
-
-		foreach(idx; 0..2*total_states) {
-			Chunk t_lower;
-			Chunk t_upper;
-			Chunk state_u;
-			Chunk state_l;
-			foreach(c_idx; 0..chunk_size) {
-				if(lower_bounds[c_idx] < 0) {
-					state_u[c_idx] = 0;
-					state_l[c_idx] = 0;
-					t_lower[c_idx] = 0;
-					t_upper[c_idx] = 1;
-				} else {
-					t_lower[c_idx] = times[lower_bounds[c_idx]];
-					t_upper[c_idx] = times[upper_bounds[c_idx]];
-
-					state_u[c_idx] = state_history[upper_bounds[c_idx]][idx];
-					state_l[c_idx] = state_history[lower_bounds[c_idx]][idx];
-				}
+	/++
+	 +	The states at times t, linear between the stored steps, in alpha and
+	 +	beta, and the pressure coefficients they give, in a and b. Zero before
+	 +	the first step; NaN where t is.
+	 +/
+	@nogc void interpolate_to_time(immutable Chunk t, ref Chunk[] alpha, ref Chunk[] a, ref Chunk[] beta, ref Chunk[] b) {
+		bool all_nan = true;
+		foreach(e; 0..chunk_size) all_nan = all_nan && isNaN(t[e]);
+		if(all_nan) return;
+		immutable size_t newest = get_circular_index(curr_state), nc = 2*total_states, ns = 2*total_sin_states;
+		foreach(e; 0..chunk_size) {
+			immutable ptrdiff_t lower = bracket(isNaN(t[e]) ? 0.0 : t[e]);
+			if(lower < 0) {
+				immutable double zero = 0*t[e];
+				foreach(i; 0..nc) alpha[i][e] = zero;
+				foreach(i; 0..ns) beta[i][e] = zero;
+				continue;
 			}
-
-			immutable Chunk dt = t_upper[] - t_lower[];
-			immutable Chunk curr_t = times[get_circular_index(curr_state)];
-			immutable Chunk t_delta = curr_t[] - t[];
-			immutable Chunk t_delta_abs = abs(t_delta);
-			time_delay_alpha_buffer[idx][] = 0;
-			
-			immutable Chunk time_delta = t[] - t_lower[];
-			immutable Chunk state_delta = state_u[] - state_l[];
-			time_delay_alpha_buffer[idx][] = state_l[] + time_delta[]*state_delta[]/dt[];
-
-			foreach(c_idx; 0..chunk_size) {
-				if(lower_bounds[c_idx] >= 0) {
-					if(t_delta_abs[c_idx] <= dt[c_idx]) {
-						time_delay_alpha_buffer[idx][c_idx] = state_history[get_circular_index(curr_state)][idx];
-					}
-				}
+			immutable size_t upper = get_circular_index(lower + 1);
+			immutable double dt = times[upper] - times[lower];
+			const double* l = state_history[lower].ptr, u = state_history[upper].ptr, now = state_history[newest].ptr;
+			if(abs(times[newest] - t[e]) <= dt) {
+				foreach(i; 0..nc) alpha[i][e] = now[i];
+				foreach(i; 0..ns) beta[i][e] = now[nc + i];
+			} else {
+				immutable double w = (t[e] - times[lower])/dt;
+				foreach(i; 0..nc) alpha[i][e] = l[i] + w*(u[i] - l[i]);
+				foreach(i; 0..ns) beta[i][e] = l[nc + i] + w*(u[nc + i] - l[nc + i]);
 			}
 		}
-
-		foreach(idx; 0..2*total_sin_states) {
-			Chunk t_lower;
-			Chunk t_upper;
-			Chunk state_u;
-			Chunk state_l;
-			foreach(c_idx; 0..chunk_size) {
-				if(lower_bounds[c_idx] < 0) {
-					state_u[c_idx] = 0;
-					state_l[c_idx] = 0;
-					t_lower[c_idx] = 0;
-					t_upper[c_idx] = 1;
-				} else {
-					t_lower[c_idx] = times[lower_bounds[c_idx]];
-					t_upper[c_idx] = times[upper_bounds[c_idx]];
-
-					state_u[c_idx] = state_history[upper_bounds[c_idx]][2*total_states + idx];
-					state_l[c_idx] = state_history[lower_bounds[c_idx]][2*total_states + idx];
-				}
-			}
-
-			immutable Chunk dt = t_upper[] - t_lower[];
-			immutable Chunk curr_t = times[get_circular_index(curr_state)];
-			immutable Chunk t_delta = curr_t[] - t[];
-			immutable Chunk t_delta_abs = abs(t_delta);
-			time_delay_beta_buffer[idx][] = 0;
-			
-			immutable Chunk time_delta = t[] - t_lower[];
-			immutable Chunk state_delta = state_u[] - state_l[];
-			time_delay_beta_buffer[idx][] = state_l[] + time_delta[]*state_delta[]/dt[];
-
-			foreach(c_idx; 0..chunk_size) {
-				if(lower_bounds[c_idx] >= 0) {
-					if(t_delta_abs[c_idx] <= dt[c_idx]) {
-						time_delay_beta_buffer[idx][c_idx] = state_history[get_circular_index(curr_state)][2*total_states + idx];
-					}
-				}
+		void product(size_t n, size_t offset, double[][] M, const Chunk[] x, Chunk[] y) {
+			foreach(i; 0..n) {
+				double[chunk_size] sum = 0;
+				foreach(k; 0..n) { immutable double m = M[i][k]; foreach(e; 0..chunk_size) sum[e] += m*x[offset + k][e]; }
+				foreach(e; 0..chunk_size) y[offset + i][e] = sum[e];
 			}
 		}
-		
-		foreach(i; 0..total_odd_states) {
-			time_delay_a_buffer[i][] = 0;
-			time_delay_a_buffer[total_states + i][] = 0;
-			foreach(k; 0..total_odd_states) {
-				Chunk tmp1 = (time_delay_a_buffer[i][]);
-				Chunk tmp2 = A_inv[i][k]*time_delay_alpha_buffer[k][];
-
-				time_delay_a_buffer[i][] = (tmp1[] + tmp2[]);
-
-				tmp1 = (time_delay_a_buffer[total_states + i][]);
-				tmp2 = A_inv[i][k]*time_delay_alpha_buffer[total_states + k][];
-				time_delay_a_buffer[total_states + i][] = (tmp1[] + tmp2[]);
-			}
-		}
-
-		foreach(i; 0..total_odd_sin_states) {
-			time_delay_b_buffer[i][] = 0;
-			time_delay_b_buffer[total_sin_states + i][] = 0;
-			foreach(k; 0..total_odd_sin_states) {
-				Chunk tmp1 = (time_delay_b_buffer[i][]);
-				Chunk tmp2 = A_s_inv[i][k]*time_delay_beta_buffer[k][];
-
-				time_delay_b_buffer[i][] = (tmp1[] + tmp2[]);
-
-				tmp1 = (time_delay_b_buffer[total_sin_states + i][]);
-				tmp2 = A_s_inv[i][k]*time_delay_beta_buffer[total_sin_states + k][];
-				time_delay_b_buffer[total_sin_states + i][] = (tmp1[] + tmp2[]);
-			}
-		}
-
-		foreach(i; 0..total_even_states) {
-			time_delay_a_buffer[i + total_odd_states][] = time_delay_alpha_buffer[i + total_odd_states][];
-			time_delay_a_buffer[i + total_odd_states + total_states][] = time_delay_alpha_buffer[i + total_odd_states + total_states][];
-		}
-
-		foreach(i; 0..total_even_sin_states) {
-			time_delay_b_buffer[i + total_odd_sin_states][] = time_delay_beta_buffer[i + total_odd_sin_states][];
-			time_delay_b_buffer[i + total_odd_sin_states + total_sin_states][] = time_delay_beta_buffer[i + total_odd_sin_states + total_sin_states][];
+		product(total_odd_states, 0, A_inv, alpha, a);
+		product(total_odd_states, total_states, A_inv, alpha, a);
+		product(total_odd_sin_states, 0, A_s_inv, beta, b);
+		product(total_odd_sin_states, total_sin_states, A_s_inv, beta, b);
+		foreach(o; 0..2) {
+			foreach(i; total_odd_states..total_states) a[o*total_states + i] = alpha[o*total_states + i];
+			foreach(i; total_odd_sin_states..total_sin_states) b[o*total_sin_states + i] = beta[o*total_sin_states + i];
 		}
 	}
 
