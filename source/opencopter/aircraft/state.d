@@ -365,6 +365,13 @@ extern (C++) struct BladeStateChunk {
 	 +  Spanwise sectional non-dimensional moment coefficient (airfoil pitch moment)
 	 +/
 	Chunk dC_M;
+	/++
+	 +  Mean over the chord of the trailed vortices' upwash weighted by
+	 +  1 - xi^2, xi from -1 at the leading edge to 1 at the trailing edge, at
+	 +  the last step: its rate is the gust's noncirculatory lift. NaN before
+	 +  the first step.
+	 +/
+	Chunk gust_moment;
 	Chunk u_p;
 	Chunk dynamic_u_p;
 	Chunk shed_u_p;

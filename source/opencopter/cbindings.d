@@ -1033,10 +1033,14 @@ extern(C) struct OC_NearWakeSettings {
     size_t max_iterations;
     double shed_core_radius;
     int reversed_tip_vortex;
+    size_t sheet_filaments;
+    size_t chord_samples;
+    double far_wake_distance;
 }
 
 private OC_NearWakeSettings to_oc_near_wake(const NearWakeSettings s) {
-    return OC_NearWakeSettings(cast(int)s.model, s.angle, s.num_trailers, s.inboard_core_radius, s.tolerance, s.max_iterations, s.shed_core_radius, s.reversed_tip_vortex ? 1 : 0);
+    return OC_NearWakeSettings(cast(int)s.model, s.angle, s.num_trailers, s.inboard_core_radius, s.tolerance, s.max_iterations, s.shed_core_radius, s.reversed_tip_vortex ? 1 : 0,
+        s.sheet_filaments, s.chord_samples, s.far_wake_distance);
 }
 
 extern(C) OC_NearWakeSettings oc_near_wake_settings_default() {
@@ -1053,7 +1057,7 @@ extern(C) int oc_blade_geometry_set_near_wake(OC_BladeGeometry* geom, const OC_N
     if (g is null || settings is null) return -1;
     immutable converted = NearWakeSettings(cast(BoundCirculationModel)settings.model, settings.angle, settings.num_trailers,
         settings.inboard_core_radius, settings.tolerance, settings.max_iterations, settings.shed_core_radius,
-        settings.reversed_tip_vortex != 0);
+        settings.reversed_tip_vortex != 0, settings.sheet_filaments, settings.chord_samples, settings.far_wake_distance);
     if (!converted.valid()) return -1;
     g.near_wake = converted;
     return 0;

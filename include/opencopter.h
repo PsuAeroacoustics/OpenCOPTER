@@ -280,7 +280,16 @@ void oc_blade_geometry_set_azimuth_offset(OC_BladeGeometry* geom, double offset)
  * reversed_tip_vortex: nonzero trails a pair of opposite vortices where the tip
  *   is loaded the other way from the circulation peak; 0 (default) is one
  *   vortex with the peak's circulation.
- * The last two come last, so positional initializers that leave them out
+ * sheet_filaments: filaments that carry the vortex sheet outboard of the
+ *   circulation peak while it rolls up, plus one for a reversed tip; at most
+ *   16. 0 is the default, 4; 1 is a single tip vortex.
+ * chord_samples: points across the chord where a section takes the trailed
+ *   vortices' velocity, at most 8; 0 is the default, 4; 1 is the quarter
+ *   chord alone.
+ * far_wake_distance: distance in average chords past which the trailed
+ *   vortices act lumped, to save time; 0 is the default, 6; INFINITY never
+ *   lumps them.
+ * The last five come last, so positional initializers that leave them out
  * keep the defaults.
  */
 typedef struct OC_NearWakeSettings {
@@ -292,6 +301,9 @@ typedef struct OC_NearWakeSettings {
     size_t max_iterations;
     double shed_core_radius;
     int reversed_tip_vortex;
+    size_t sheet_filaments;
+    size_t chord_samples;
+    double far_wake_distance;
 } OC_NearWakeSettings;
 
 /** Default near-wake settings. */

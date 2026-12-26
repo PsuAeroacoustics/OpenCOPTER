@@ -190,13 +190,18 @@ def apply_near_wake(blade, settings):
 	shed_core_radius (core of the
 	shed vortices in average chords; 0 or absent for the default, 0.25).
 	reversed_tip_vortex (true trails a second, opposite tip vortex where the tip is loaded the
-	other way from the circulation peak; default false).
+	other way from the circulation peak; default false),
+	sheet_filaments (filaments that carry the outboard vortex sheet as it rolls up; 0 or absent
+	for the default, 4; 1 for a single tip vortex), chord_samples (points across the chord for the
+	trailed vortices' velocity; default 4, 1 for the quarter chord alone), far_wake_distance
+	(average chords past which the trailed vortices act lumped; default 6).
 	"""
 	if settings is None:
 		return
 	if not isinstance(settings, dict):
 		raise ValueError(f"near_wake must be an object, not {settings!r}")
-	known = {'model', 'angle_deg', 'num_trailers', 'inboard_core_radius', 'tolerance', 'max_iterations', 'shed_core_radius', 'reversed_tip_vortex'}
+	known = {'model', 'angle_deg', 'num_trailers', 'inboard_core_radius', 'tolerance', 'max_iterations', 'shed_core_radius', 'reversed_tip_vortex',
+		'sheet_filaments', 'chord_samples', 'far_wake_distance'}
 	unknown = set(settings) - known
 	if unknown:
 		raise ValueError(f"Unrecognized near_wake keys: {sorted(unknown)}")
@@ -208,7 +213,10 @@ def apply_near_wake(blade, settings):
 		float(settings.get('tolerance', 1.0e-8)),
 		int(settings.get('max_iterations', 50)),
 		float(settings.get('shed_core_radius', 0.0)),
-		bool(settings.get('reversed_tip_vortex', False))
+		bool(settings.get('reversed_tip_vortex', False)),
+		int(settings.get('sheet_filaments', 0)),
+		int(settings.get('chord_samples', 0)),
+		float(settings.get('far_wake_distance', 0.0))
 	)
 
 def build_blade_airfoil(blade_object, elements, r_c, geom_directory):
@@ -1063,7 +1071,7 @@ def compute_aero(log_file, args, output_base, do_compute, case, result_queue):
 	#  inflow_in_plane: convect the wake with the in-plane components of the
 	#    Huang-Peters induced velocity as well as the axial one.
 	#  inflow_thrust_scaled_loads: scale the loads of the model to the rotor's
-	#    thrust.
+	#    thrust. On by default for Huang-Peters rotors.
 	#  inflow_streamtube: map the field below the disk into the streamtube the
 	#    rotor's own tip vortices bound (hover, climb, slow descent). On by
 	#    default for Huang-Peters rotors. With it, inflow_in_plane and
@@ -1073,7 +1081,7 @@ def compute_aero(log_file, args, output_base, do_compute, case, result_queue):
 	all_off = [False]*num_rotors
 	on_for_huang_peters = [isinstance(inflow, HuangPeters) for inflow in rotorcraft_inflows]
 	in_plane = per_rotor_bools(flight_condition, "inflow_in_plane", num_rotors, all_off)
-	thrust_scaled_loads = per_rotor_bools(flight_condition, "inflow_thrust_scaled_loads", num_rotors, all_off)
+	thrust_scaled_loads = per_rotor_bools(flight_condition, "inflow_thrust_scaled_loads", num_rotors, on_for_huang_peters)
 	streamtube = per_rotor_bools(flight_condition, "inflow_streamtube", num_rotors, on_for_huang_peters)
 
 	def huang_peters_only(name, r_idx, rotor_inflow):
@@ -1088,8 +1096,9 @@ def compute_aero(log_file, args, output_base, do_compute, case, result_queue):
 
 		if thrust_scaled_loads[r_idx]:
 			huang_peters_only("inflow_thrust_scaled_loads", r_idx, rotor_inflow)
-			rotor_inflow.set_thrust_scaled_loads(True)
 			log_file.write(f"Rotor {r_idx}: loads of the inflow model scaled to the thrust\n")
+		if isinstance(rotor_inflow, HuangPeters):
+			rotor_inflow.set_thrust_scaled_loads(thrust_scaled_loads[r_idx])
 
 		if streamtube[r_idx]:
 			huang_peters_only("inflow_streamtube", r_idx, rotor_inflow)

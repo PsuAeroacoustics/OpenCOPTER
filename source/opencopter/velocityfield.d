@@ -149,6 +149,12 @@ struct RotorVortexSource(W, AS) {
 		}
 	}
 
+	/// Every rotor's trailed vortices at chordwise points at[i] of a blade
+	/// chunk; far ones act once, at (x, y, z).
+	void trailed_at(size_t N)(ref const VelocityQuery q, immutable Chunk x, immutable Chunk y, immutable Chunk z, ref const Chunk[3][N] at, size_t samples, ref Chunk[3][N] v) {
+		(*wake).compute_trailed_velocities(*ac_state, q.rotor_idx, q.blade_idx, q.own_trailer_skip, x, y, z, at, samples, v);
+	}
+
 	private static void add_induced(I)(ref const I induced, ref Vector!(4, Chunk) v) {
 		v[0][] += induced.v_x[];
 		v[1][] += induced.v_y[];
@@ -235,6 +241,14 @@ struct VelocityField(AS, W) {
 		if(mask & Sources.freestream) {
 			foreach(k; 0..3) v[k][] += ac_state.freestream[k];
 		}
+	}
+
+	/// Sources.rotor_trailed for a blade section at several points of its
+	/// chord: v[i] is the velocity at at[i], i < samples. Vortices far from the
+	/// section act once, at (x, y, z).
+	void trailed_at(size_t N)(ref const VelocityQuery q, immutable Chunk x, immutable Chunk y, immutable Chunk z, ref const Chunk[3][N] at, size_t samples, ref Chunk[3][N] v) {
+		assert(q.receiver == Receiver.blade);
+		RotorVortexSource!(W, AS)(vortex_wake, ac_state).trailed_at(q, x, y, z, at, samples, v);
 	}
 
 	/// The velocity of the sources in mask at global points x, y, z, in

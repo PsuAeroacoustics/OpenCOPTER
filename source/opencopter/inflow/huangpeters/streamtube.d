@@ -167,21 +167,41 @@ struct StreamtubeMap {
 	}
 
 	/// Relax R(z) towards the mean over the blades of their tip vortices'
-	/// radius at each depth. False if no vortex reached below the disk.
+	/// radius at each depth. False if no vortex reached below the disk. Where
+	/// a blade's outboard sheet is several filaments, its centre is followed.
 	private bool read_tube(ArrayContainer AC, W)(HuangPetersInflowT!AC infl, auto ref W wake) {
 		immutable double R_rotor = infl.rotor.radius;
 		double[depths] sum = 0;
 		size_t blades = 0;
-		foreach(ref filament; wake.tip_vortices) {
+		foreach(blade_idx, ref filament; wake.tip_vortices) {
+			auto others = wake.inboard_trailers[blade_idx].trailing_filaments;
+			immutable size_t first_sheet = others.length - wake.inboard_trailers[blade_idx].num_sheet;
 			double[depths] path;
 			double z_prev = -1, r_prev = 1;
 			size_t k = 0;
 			bool started = false;
-			points: foreach(ref chunk; filament.chunks) {
+			points: foreach(chunk_idx, ref chunk; filament.chunks) {
 				auto p = Vector!(4, Chunk)(1);
 				p[0][] = chunk.x[];
 				p[1][] = chunk.y[];
 				p[2][] = chunk.z[];
+				if(first_sheet < others.length) foreach(e; 0..chunk_size) {
+					double weight = abs(chunk.gamma[e]);
+					if(!(weight > 0)) continue;
+					double x = weight*chunk.x[e], y = weight*chunk.y[e], z = weight*chunk.z[e];
+					foreach(other; first_sheet..others.length) {
+						auto other_chunks = others[other].chunks;
+						immutable double w = abs(other_chunks[chunk_idx].gamma[e]);
+						if(!(w > 0) || !isFinite(other_chunks[chunk_idx].x[e])) continue;
+						x += w*other_chunks[chunk_idx].x[e];
+						y += w*other_chunks[chunk_idx].y[e];
+						z += w*other_chunks[chunk_idx].z[e];
+						weight += w;
+					}
+					p[0][e] = x/weight;
+					p[1][e] = y/weight;
+					p[2][e] = z/weight;
+				}
 				immutable q = infl.local_frame.inverse_global_matrix*p;
 				foreach(e; 0..chunk_size) {
 					immutable double z = q[2][e]/R_rotor;

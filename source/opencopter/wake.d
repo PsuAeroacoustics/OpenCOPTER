@@ -7,6 +7,7 @@ import opencopter.inflow;
 import opencopter.math;
 import opencopter.memory;
 import opencopter.bwi;
+import opencopter.sheetrollup;
 import opencopter.velocityfield;
 
 import numd.linearalgebra.matrix;
@@ -108,12 +109,39 @@ extern(C++) struct ShedVortexT(ArrayContainer AC) {
 extern(C++) struct TipVortexT(ArrayContainer AC) {
 	mixin ArrayDeclMixin!(AC, VortexFilamentT!(AC), "trailing_filaments");
 
+	/// How many of them, the last ones, carry the outboard sheet with the tip
+	/// vortex: its other groups and, last, the reversed tip's. 0 without a
+	/// sheet, where the tip vortex is the whole of it.
+	size_t num_sheet = 0;
+
 	this(size_t num_trailers, size_t wake_history) {
 		mixin(array_ctor_mixin!(AC, "VortexFilamentT!(AC)", "trailing_filaments", "num_trailers"));
 		foreach(ref filament; trailing_filaments) {
 			filament = VortexFilamentT!AC(wake_history);
 		}
 	}
+}
+
+/// One trailed vortex as it acts far from it: a filament on its own, or the
+/// filaments of a sheet lumped at their centre.
+struct LumpedFilament {
+	/// The filaments it stands for: 0 the tip vortex, k the blade's
+	/// trailing filament k - 1.
+	size_t[] members;
+	FilamentChunk[] chunks;
+	/// Centre and radius of a sphere around each chunk's segments and those
+	/// of its members; the radius is negative past the end of the filament.
+	double[4][] sphere;
+	/// Whether the chunk has no circulation.
+	bool[] empty;
+}
+
+/// The trailed vortices of one blade as they act far from them, which
+/// update_wake brings up to date. Empty for a wake it has not touched.
+struct FarTrailers {
+	/// Distance past which they act so.
+	double reach = double.infinity;
+	LumpedFilament[] filaments;
 }
 
 alias VortexFilament = VortexFilamentT!(ArrayContainer.none);
@@ -133,6 +161,9 @@ extern(C++) struct RotorWakeT(ArrayContainer AC) {
 	// 09/02: Nitya
 	mixin ArrayDeclMixin!(AC, VortexInteraction_multiRotorT!(AC), "interaction_perRotor");
 
+	/// Per blade, its trailed vortices as they act far away.
+	FarTrailers[] far_trailers;
+
 	Chunk[][] last_gammas;
 
 	size_t current_shed_idx;
@@ -149,6 +180,7 @@ extern(C++) struct RotorWakeT(ArrayContainer AC) {
 		mixin(array_ctor_mixin!(AC, "VortexInteraction_multiRotorT!(AC)", "interaction_perRotor", "num_rotors"));
 		debug writeln("interaction_perRotor.length:", interaction_perRotor.length);
 
+		far_trailers = new FarTrailers[num_blades];
 		last_gammas = new Chunk[][num_blades];
 
 		foreach(ref gamma_array; last_gammas) {
@@ -257,6 +289,9 @@ struct WakeHistoryT(ArrayContainer AC) {
 	immutable double a1 =  6.5e-5;
 	bool hybrid = false;
 
+	/// By rotor and blade, the roll-up of the outboard sheets.
+	SheetHistory[][] sheets;
+
 	this(size_t num_rotors, const(size_t[]) num_blades, const(size_t[]) wake_history, size_t time_history, size_t radial_elements, const(size_t[]) shed_history, const(size_t[]) shed_release, double _a1 = 6.5e-5, bool hybrid = false) {
 
 		this.hybrid = hybrid;
@@ -267,6 +302,9 @@ struct WakeHistoryT(ArrayContainer AC) {
 		foreach(ref wake; history) {
 			wake = WakeT!AC(num_rotors, num_blades, wake_history, radial_elements, shed_history, shed_release);
 		}
+
+		sheets = new SheetHistory[][num_rotors];
+		foreach(r_idx, ref rotor_sheets; sheets) rotor_sheets = new SheetHistory[num_blades[r_idx]];
 	}
 
 	// The scalar forms give every rotor the same blade count or wake length.
@@ -381,7 +419,7 @@ immutable Chunk one_over_four_pi = 1.0/(4.0*PI);
 
 import std.parallelism;
 
-InducedVelocities compute_filament_induced_velocities(FC, BWI)(auto ref FC chunks, immutable Chunk x, immutable Chunk y, immutable Chunk z, size_t chunk_offset, auto ref BWI BWIinputs, immutable Chunk x_old, immutable Chunk y_old, immutable Chunk z_old, size_t blade_chunk_idx = 0, bool save_BWIinputs = false) {
+InducedVelocities compute_filament_induced_velocities(FC, BWI)(auto ref FC chunks, immutable Chunk x, immutable Chunk y, immutable Chunk z, size_t chunk_offset, auto ref BWI BWIinputs, immutable Chunk x_old, immutable Chunk y_old, immutable Chunk z_old, size_t blade_chunk_idx = 0, bool save_BWIinputs = false, size_t chunk_stop = size_t.max) {
 
 	InducedVelocities ret;
 	// Nitya: I think I have to have a tuple or new struct defined for outputting the things I need
@@ -394,7 +432,7 @@ InducedVelocities compute_filament_induced_velocities(FC, BWI)(auto ref FC chunk
 		v_z[n_idx][] = 0;
 	}
 	
-	foreach(i_c_idx, ref chunk_i; chunks[chunk_offset..$]) {
+	foreach(i_c_idx, ref chunk_i; chunks[chunk_offset..(chunk_stop < chunks.length ? chunk_stop : chunks.length)]) {
 
 		i_c_idx += chunk_offset;
 
@@ -697,6 +735,33 @@ size_t near_wake_skip_chunks(double near_wake_angle, double angular_velocity, do
 }
 
 /++
+ +	Record the interactions of chunk blade_chunk_idx of a blade, at (x, y, z),
+ +	with every tip vortex, but for the first own_trailer_skip_chunks chunks of
+ +	its own. Where the outboard sheet is several filaments, the interaction is
+ +	with the whole of it, at its centre.
+ +/
+void track_blade_vortex_interactions(W, AS)(auto ref W wake, immutable Chunk x, immutable Chunk y, immutable Chunk z, auto ref AS ac_state, size_t rotor_idx, size_t blade_idx, size_t blade_chunk_idx, size_t own_trailer_skip_chunks)
+	if(is_aircraft_state!AS)
+{
+	foreach(i_rotor_idx, ref i_rotor; ac_state.rotor_states) {
+		foreach(i_blade_idx; 0..i_rotor.blade_states.length) {
+			immutable Chunk x_old = i_rotor.blade_states[i_blade_idx].chunks[blade_chunk_idx].x_old[];
+			immutable Chunk y_old = i_rotor.blade_states[i_blade_idx].chunks[blade_chunk_idx].y_old[];
+			immutable Chunk z_old = i_rotor.blade_states[i_blade_idx].chunks[blade_chunk_idx].z_old[];
+			immutable size_t skip = i_rotor_idx == rotor_idx && i_blade_idx == blade_idx ? own_trailer_skip_chunks : 0;
+			void track(C)(auto ref C chunks) {
+				if(skip < chunks.length) {
+					compute_filament_induced_velocities(chunks, x, y, z, skip, wake.rotor_wakes[i_rotor_idx].interaction_perRotor[rotor_idx].blade_vortex_interaction[blade_idx].tip_vortex_interaction[i_blade_idx].BWI_inputs, x_old, y_old, z_old, blade_chunk_idx, true);
+				}
+			}
+			auto lumped = wake.rotor_wakes[i_rotor_idx].far_trailers[i_blade_idx].filaments;
+			if(lumped.length > 0 && lumped[0].members.length > 1) track(lumped[0].chunks);
+			else track(wake.rotor_wakes[i_rotor_idx].tip_vortices[i_blade_idx].chunks);
+		}
+	}
+}
+
+/++
  +	Velocity the free wake induces at (x, y, z).
  +
  +	own_trailer_skip_chunks leaves out that many chunks, counted from the
@@ -769,6 +834,8 @@ InducedVelocities compute_wake_induced_velocities(W, AS)(auto ref W wake, immuta
 		}
 		//writeln("in compute_wake_ind_vel_shed_only");
 		if(!shed_only) {
+			if(trackBWIevents) track_blade_vortex_interactions(wake, x, y, z, ac_state, rotor_idx, blade_idx, blade_chunk_idx, own_trailer_skip_chunks);
+			BWIinputsChunk[] dummy_chunks;
 			foreach(i_rotor_idx, ref i_rotor; ac_state.rotor_states) {
 				foreach(i_blade_idx; 0..i_rotor.blade_states.length) {
 					x_old = i_rotor.blade_states[i_blade_idx].chunks[blade_chunk_idx].x_old;
@@ -779,7 +846,7 @@ InducedVelocities compute_wake_induced_velocities(W, AS)(auto ref W wake, immuta
 					immutable size_t trailer_offset = own_blade ? own_trailer_skip_chunks : chunk_offset;
 					immutable size_t num_filament_chunks = wake.rotor_wakes[i_rotor_idx].tip_vortices[i_blade_idx].chunks.length;
 					if(trailer_offset < num_filament_chunks) {
-						auto ind_vel = compute_filament_induced_velocities(wake.rotor_wakes[i_rotor_idx].tip_vortices[i_blade_idx].chunks, x, y, z, trailer_offset, wake.rotor_wakes[i_rotor_idx].interaction_perRotor[rotor_idx].blade_vortex_interaction[blade_idx].tip_vortex_interaction[i_blade_idx].BWI_inputs, x_old, y_old, z_old, blade_chunk_idx, trackBWIevents);
+						auto ind_vel = compute_filament_induced_velocities(wake.rotor_wakes[i_rotor_idx].tip_vortices[i_blade_idx].chunks, x, y, z, trailer_offset, dummy_chunks, x_old, y_old, z_old, blade_chunk_idx, false);
 						ret.v_x[] += ind_vel.v_x[];
 						ret.v_y[] += ind_vel.v_y[];
 						ret.v_z[] += ind_vel.v_z[];
@@ -805,6 +872,208 @@ InducedVelocities compute_wake_induced_velocities(W, AS)(auto ref W wake, immuta
 	return ret;
 }
 
+
+/++
+ +	Bring a blade's far_trailers up to date with its trailed vortices: the
+ +	tip vortex with the outboard sheet's other filaments of its sign lumped at
+ +	their centre, and every other filament on its own. A reversed tip's
+ +	filament stays apart, since lumping vortices of opposite sign loses the
+ +	velocity of the pair.
+ +/
+void lump_trailers(RW)(ref RW rotor_wake, size_t blade_idx, double reach) {
+	auto far = &rotor_wake.far_trailers[blade_idx];
+	auto tip = rotor_wake.tip_vortices[blade_idx].chunks;
+	auto others = rotor_wake.inboard_trailers[blade_idx].trailing_filaments;
+	immutable size_t num_sheet = rotor_wake.inboard_trailers[blade_idx].num_sheet;
+	assert(num_sheet <= others.length);
+	immutable size_t inboard = others.length - num_sheet;
+	immutable size_t same_sign = num_sheet > 0 ? others.length - 1 : others.length;
+
+	far.reach = reach;
+	far.filaments.length = 1 + inboard + (num_sheet > 0 ? 1 : 0);
+	foreach(f_idx, ref lump; far.filaments) {
+		lump.members.length = 0;
+		lump.members.assumeSafeAppend;
+		if(f_idx == 0) {
+			lump.members ~= 0;
+			if(num_sheet > 0) foreach(k; inboard..same_sign) lump.members ~= k + 1;
+		} else {
+			lump.members ~= f_idx <= inboard ? f_idx : others.length;
+		}
+		lump.chunks.length = tip.length;
+		lump.sphere.length = tip.length;
+		lump.empty.length = tip.length;
+
+		foreach(c_idx; 0..tip.length) {
+			auto chunk = &lump.chunks[c_idx];
+			void copy(C)(auto ref C c) {
+				chunk.x[] = c.x[];
+				chunk.y[] = c.y[];
+				chunk.z[] = c.z[];
+				chunk.gamma[] = c.gamma[];
+				chunk.r_c[] = c.r_c[];
+			}
+			if(f_idx == 0) copy(tip[c_idx]);
+			else copy(others[lump.members[0] - 1].chunks[c_idx]);
+
+			// Squared distance of the member farthest from the centre.
+			double[chunk_size] apart = 0;
+			if(lump.members.length > 1) foreach(e; 0..chunk_size) {
+				if(!isFinite(chunk.x[e])) continue;
+				// The |gamma|-weighted centre; the core takes in the spread
+				// of the members about it.
+				double weight = 0, x = 0, y = 0, z = 0, gamma = 0;
+				void sum(C)(auto ref C c) {
+					immutable double w = abs(c.gamma[e]);
+					if(!(w > 0) || !isFinite(c.x[e])) return;
+					weight += w;
+					x += w*c.x[e];
+					y += w*c.y[e];
+					z += w*c.z[e];
+					gamma += c.gamma[e];
+				}
+				sum(tip[c_idx]);
+				foreach(m; lump.members[1..$]) sum(others[m - 1].chunks[c_idx]);
+				if(!(weight > 0)) continue;
+				chunk.x[e] = x/weight;
+				chunk.y[e] = y/weight;
+				chunk.z[e] = z/weight;
+				chunk.gamma[e] = gamma;
+				double core = 0;
+				void spread(C)(auto ref C c) {
+					immutable double w = abs(c.gamma[e]);
+					if(!(w > 0) || !isFinite(c.x[e])) return;
+					immutable double d = (c.x[e] - chunk.x[e])^^2 + (c.y[e] - chunk.y[e])^^2 + (c.z[e] - chunk.z[e])^^2;
+					core += w/weight*(d + c.r_c[e]^^2);
+					if(d > apart[e]) apart[e] = d;
+				}
+				spread(tip[c_idx]);
+				foreach(m; lump.members[1..$]) spread(others[m - 1].chunks[c_idx]);
+				chunk.r_c[e] = sqrt(core);
+			}
+
+			double[4] sphere = 0;
+			size_t points = 0;
+			foreach(e; 0..chunk_size) if(isFinite(chunk.x[e])) {
+				sphere[0] += chunk.x[e];
+				sphere[1] += chunk.y[e];
+				sphere[2] += chunk.z[e];
+				points++;
+			}
+			if(points > 0) {
+				sphere[0..3] /= points;
+				foreach(e; 0..chunk_size) if(isFinite(chunk.x[e])) {
+					immutable double d = sqrt((chunk.x[e] - sphere[0])^^2 + (chunk.y[e] - sphere[1])^^2 + (chunk.z[e] - sphere[2])^^2) + sqrt(apart[e]);
+					if(d > sphere[3]) sphere[3] = d;
+				}
+				// The chunk's last segment reaches the next one's first point.
+				sphere[3] *= (chunk_size + 1.0)/(chunk_size - 1.0);
+			} else {
+				sphere[3] = -1;
+			}
+			lump.sphere[c_idx] = sphere;
+			lump.empty[c_idx] = !chunk.gamma[].any!(g => abs(g) > 0);
+		}
+	}
+}
+
+/++
+ +	Adds to v[i] the velocity of one blade's trailed vortices at the points
+ +	at[i], i < samples, of which each is a chunk of spanwise stations. Chunks
+ +	of the wake within its far_trailers' reach act filament by filament at
+ +	each point; those past it act lumped, once, at (x, y, z).
+ +
+ +	skip leaves out that many chunks counted from the blade.
+ +/
+void add_trailed_velocities(size_t N, RW)(ref RW rotor_wake, size_t blade_idx, size_t skip, immutable Chunk x, immutable Chunk y, immutable Chunk z, ref const Chunk[3][N] at, size_t samples, ref Chunk[3][N] v) {
+	immutable Chunk zero = 0.0;
+	BWIinputsChunk[] no_bwi;
+	auto others = rotor_wake.inboard_trailers[blade_idx].trailing_filaments;
+
+	// Chunks first to stop of filament member, at every point.
+	void add_near(size_t member, size_t first, size_t stop) {
+		foreach(i; 0..samples) {
+			void add(C)(auto ref C chunks) {
+				if(first >= chunks.length) return;
+				auto u = compute_filament_induced_velocities(chunks, at[i][0], at[i][1], at[i][2], first, no_bwi, zero, zero, zero, 0, false, stop);
+				v[i][0][] += u.v_x[];
+				v[i][1][] += u.v_y[];
+				v[i][2][] += u.v_z[];
+			}
+			if(member == 0) add(rotor_wake.tip_vortices[blade_idx].chunks);
+			else add(others[member - 1].chunks);
+		}
+	}
+
+	auto far = &rotor_wake.far_trailers[blade_idx];
+	if(far.filaments.length == 0) {
+		// A wake update_wake has not lumped acts near everywhere.
+		foreach(member; 0..1 + others.length) add_near(member, skip, size_t.max);
+		return;
+	}
+
+	// The sphere around the stations.
+	double[3] centre = 0;
+	double extent = 0;
+	foreach(e; 0..chunk_size) {
+		centre[0] += x[e]/chunk_size;
+		centre[1] += y[e]/chunk_size;
+		centre[2] += z[e]/chunk_size;
+	}
+	foreach(e; 0..chunk_size) extent = fmax(extent, (x[e] - centre[0])^^2 + (y[e] - centre[1])^^2 + (z[e] - centre[2])^^2);
+	extent = sqrt(extent);
+
+	foreach(ref lump; far.filaments) {
+		bool ended(size_t c) { return c >= lump.chunks.length || lump.sphere[c][3] < 0; }
+		bool is_near(size_t c) {
+			immutable double limit = far.reach + extent + lump.sphere[c][3];
+			return (lump.sphere[c][0] - centre[0])^^2 + (lump.sphere[c][1] - centre[1])^^2 + (lump.sphere[c][2] - centre[2])^^2 < limit*limit;
+		}
+		// Runs of near and of far chunks.
+		size_t first = skip;
+		while(!ended(first)) {
+			if(lump.empty[first]) {
+				first++;
+				continue;
+			}
+			immutable bool near = is_near(first);
+			size_t stop = first + 1;
+			while(!ended(stop) && !lump.empty[stop] && is_near(stop) == near) stop++;
+			if(near) {
+				foreach(member; lump.members) add_near(member, first, stop);
+			} else {
+				auto u = compute_filament_induced_velocities(lump.chunks, x, y, z, first, no_bwi, zero, zero, zero, 0, false, stop);
+				foreach(i; 0..samples) {
+					v[i][0][] += u.v_x[];
+					v[i][1][] += u.v_y[];
+					v[i][2][] += u.v_z[];
+				}
+			}
+			first = stop;
+		}
+	}
+}
+
+/++
+ +	The velocity of every rotor's trailed vortices at chordwise points at[i] of
+ +	a chunk of blade blade_idx of rotor rotor_idx, whose own first
+ +	own_trailer_skip_chunks are left out (see add_trailed_velocities).
+ +/
+void compute_trailed_velocities(size_t N, W, AS)(auto ref W wake, auto ref AS ac_state, size_t rotor_idx, size_t blade_idx, size_t own_trailer_skip_chunks, immutable Chunk x, immutable Chunk y, immutable Chunk z, ref const Chunk[3][N] at, size_t samples, ref Chunk[3][N] v)
+	if(is_aircraft_state!AS)
+{
+	foreach(i; 0..samples) foreach(k; 0..3) v[i][k][] = 0;
+	foreach(r_idx; 0..ac_state.rotor_states.length) {
+		foreach(b_idx; 0..ac_state.rotor_states[r_idx].blade_states.length) {
+			immutable size_t skip = r_idx == rotor_idx && b_idx == blade_idx ? own_trailer_skip_chunks : 0;
+			static if(is(typeof(wake.rotor_wakes[r_idx]) : U*, U)) {
+				add_trailed_velocities(*wake.rotor_wakes[r_idx], b_idx, skip, x, y, z, at, samples, v);
+			} else {
+				add_trailed_velocities(wake.rotor_wakes[r_idx], b_idx, skip, x, y, z, at, samples, v);
+			}
+		}
+	}
+}
 
 InducedVelocities compute_wake_induced_velocities_on_wing(W, AS)(auto ref W wake, auto ref AS ac_state, immutable Chunk x, immutable Chunk y, immutable Chunk z)
 	if((isInstanceOf!(WakeT, W) || (isPointer!W && isInstanceOf!(WakeT, PointerTarget!W))) && is_aircraft_state!AS)
@@ -832,7 +1101,19 @@ InducedVelocities compute_wake_induced_velocities_on_wing(W, AS)(auto ref W wake
 			ret.v_y[] += ind_vel.v_y[];
 			ret.v_z[] += ind_vel.v_z[];
 
-			//writeln("in compute_wake_ind_vel_wing_2");
+			// Its trailed vortices, lumped where they are far.
+			if(wake.rotor_wakes[rotor_idx].far_trailers[blade_idx].reach < double.infinity) {
+				Chunk[3][1] at = [[x, y, z]], v;
+				foreach(k; 0..3) v[0][k][] = 0;
+				static if(is(typeof(wake.rotor_wakes[rotor_idx]) : U*, U)) {
+					add_trailed_velocities(*wake.rotor_wakes[rotor_idx], blade_idx, 0, x, y, z, at, 1, v);
+				} else {
+					add_trailed_velocities(wake.rotor_wakes[rotor_idx], blade_idx, 0, x, y, z, at, 1, v);
+				}
+				ret.v_x[] += v[0][0][];
+				ret.v_y[] += v[0][1][];
+				ret.v_z[] += v[0][2][];
+			} else {
 			auto ind_vel_tip = compute_filament_induced_velocities(wake.rotor_wakes[rotor_idx].tip_vortices[blade_idx].chunks, x, y, z, chunk_offset, dummy_chunks, x_old, y_old, z_old, 0, false);
 			ret.v_x[] += ind_vel_tip.v_x[];
 			ret.v_y[] += ind_vel_tip.v_y[];
@@ -842,6 +1123,7 @@ InducedVelocities compute_wake_induced_velocities_on_wing(W, AS)(auto ref W wake
 				ret.v_x[] += ind_vel_in.v_x[];
 				ret.v_y[] += ind_vel_in.v_y[];
 				ret.v_z[] += ind_vel_in.v_z[];
+			}
 			}
 
 			//writeln("in compute_wake_ind_vel_wing_3");
@@ -1241,13 +1523,16 @@ double[3] blade_state_position_at(BS)(auto ref BS blade_state, const double[] r_
 /++
  +	Give every stored wake of the history num_trailers inboard trailers for
  +	the blade, keeping the tip vortex's length. Does nothing when they
- +	already have that many.
+ +	already have that many. The last num_sheet of them carry the outboard
+ +	sheet with the tip vortex.
  +/
-void size_inboard_trailers(WH)(auto ref WH wake_history, size_t rotor_idx, size_t blade_idx, size_t num_trailers) {
+void size_inboard_trailers(WH)(auto ref WH wake_history, size_t rotor_idx, size_t blade_idx, size_t num_trailers, size_t num_sheet = 0) {
+	foreach(ref wake; wake_history.history) wake.rotor_wakes[rotor_idx].inboard_trailers[blade_idx].num_sheet = num_sheet;
 	if(wake_history.history[0].rotor_wakes[rotor_idx].inboard_trailers[blade_idx].trailing_filaments.length == num_trailers) return;
 	foreach(ref wake; wake_history.history) {
 		immutable size_t points = wake.rotor_wakes[rotor_idx].tip_vortices[blade_idx].chunks.length*chunk_size;
 		wake.rotor_wakes[rotor_idx].inboard_trailers[blade_idx] = TipVortexT!(TemplateArgsOf!(typeof(wake))[0])(num_trailers, points);
+		wake.rotor_wakes[rotor_idx].inboard_trailers[blade_idx].num_sheet = num_sheet;
 	}
 }
 
@@ -1400,7 +1685,52 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 			auto release = trailed_wake_release(r_elements, gamma_elements, r_c, num_inboard, reversed_vortex);
 			// The filaments besides the tip vortex: the inboard trailers and,
 			// last, the reversed tip vortex, which is stored with them.
-			immutable size_t num_other = num_inboard + (reversed_vortex ? 1 : 0);
+			immutable size_t num_groups = blade_geo.near_wake.sheet;
+			immutable bool has_sheet = num_groups > 1;
+			// The outboard sheet is the tip vortex, its outermost group, and
+			// num_sheet more: the other groups and the reversed tip's.
+			immutable size_t num_sheet = has_sheet ? num_groups : 0;
+			immutable size_t num_other = num_inboard + (has_sheet ? num_sheet : reversed_vortex ? 1 : 0);
+
+			// Roll up the sheet released now.
+			immutable double radius = ac.rotors[rotor_idx].radius;
+			auto sheet = &wake_history.sheets[rotor_idx][blade_idx];
+			if(has_sheet) {
+				// A stopped rotor's sheet has no revolution to be resolved by.
+				immutable double turn = abs(omega*dt);
+				immutable double steps_per_rev = turn > 2.0*PI/3600.0 ? 2.0*PI/turn : 3600.0;
+				auto newest = &sheet.push(current_tip_filament.chunks.length*chunk_size, steps_per_rev, num_groups + 1, release.tip_r);
+				if(!release.peak.unloaded) {
+					// In time steps, and with the sign that is positive for lift.
+					immutable double unit = dt/(radius*radius)*(ac_input_state.rotor_inputs[rotor_idx].angular_velocity < 0 ? -1.0 : 1.0);
+					auto gamma_steps = gamma_elements.dup;
+					gamma_steps[] *= unit;
+					immutable size_t extreme = tip_reversed(gamma_elements, release.peak) ? reversed_extreme(gamma_elements, release.peak) : num_elements;
+					newest.roll = roll_up(sheet.grid, r_elements, gamma_steps, release.peak.index, extreme, r_0_nd, num_groups);
+					newest.roll.gamma[] /= unit;
+				}
+				// The plane it rolls up in: outboard along the blade, and up
+				// along the shaft.
+				auto shaft = ac.rotors[rotor_idx].frame.parent;
+				immutable double[3] tip = blade_state_position_at(blade_state, r_elements, 1.0);
+				immutable tip_shaft = shaft.inverse_global_matrix*Vec4(tip[0], tip[1], tip[2], 1);
+				immutable double tip_distance = sqrt(tip_shaft[0]*tip_shaft[0] + tip_shaft[1]*tip_shaft[1]);
+				immutable outboard = shaft.global_matrix*Vec4(tip_shaft[0]/tip_distance, tip_shaft[1]/tip_distance, 0, 0);
+				immutable up = shaft.global_matrix*Vec4(0, 0, 1, 0);
+				foreach(k; 0..3) {
+					newest.outboard[k] = outboard[k];
+					newest.up[k] = up[k];
+				}
+				release.tip_gamma = newest.roll.gamma[0];
+				release.tip_r = newest.roll.r_release[0];
+			}
+			// The group of the sheet a trailed filament carries (filament 0 is
+			// the tip vortex), or -1.
+			ptrdiff_t group_of(size_t trailer) {
+				if(!has_sheet) return -1;
+				if(trailer == 0) return 0;
+				return trailer > num_inboard ? cast(ptrdiff_t)(trailer - num_inboard) : -1;
+			}
 
 			// Trail the tip vortex from the (possibly deformed) blade,
 			// interpolating the blade state's positions. It leaves from the
@@ -1424,10 +1754,14 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 			// between the root and the circulation peak, which returns the tip
 			// vortex's circulation. Their newest points are set here, like the
 			// tip vortex's above, and all trailers convect together below.
-			size_inboard_trailers(wake_history, rotor_idx, blade_idx, num_other);
+			size_inboard_trailers(wake_history, rotor_idx, blade_idx, num_other, num_sheet);
 			if(num_other > 0) {
 				auto releases = release.inboard;
-				if(reversed_vortex) releases ~= release.reversed;
+				if(has_sheet) {
+					foreach(k; 1..num_groups + 1) releases ~= TrailerRelease(sheet.releases[0].roll.r_release[k], sheet.releases[0].roll.gamma[k]);
+				} else if(reversed_vortex) {
+					releases ~= release.reversed;
+				}
 
 				immutable double tip_core = current_tip_filament.chunks[0].r_0[0];
 				immutable double sheet_core = blade_geo.near_wake.inboard_core_radius*blade_geo.average_chord;
@@ -1480,6 +1814,20 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 					Chunk tmp_x = chunk.x[] + dt*v_x[];
 					Chunk tmp_y = chunk.y[] + dt*v_y[];
 					Chunk tmp_z = chunk.z[] + dt*v_z[];
+
+					// The sheet's groups also move as they roll up.
+					immutable ptrdiff_t group = group_of(trailer_idx);
+					if(group >= 0) foreach(e; 0..chunk_size) {
+						immutable size_t age = c_idx*chunk_size + e + 1;
+						if(age >= sheet.releases.length || age >= sheet.grid.node.length) break;
+						auto leaving = &sheet.releases[age];
+						if(leaving.roll.table.length == 0) continue;
+						immutable now = leaving.roll.at(sheet.grid, group, age), before = leaving.roll.at(sheet.grid, group, age - 1);
+						immutable double outboard = radius*(now[0] - before[0]), up = radius*(now[1] - before[1]);
+						tmp_x[e] += outboard*leaving.outboard[0] + up*leaving.up[0];
+						tmp_y[e] += outboard*leaving.outboard[1] + up*leaving.up[1];
+						tmp_z[e] += outboard*leaving.outboard[2] + up*leaving.up[2];
+					}
 
 					(*current_chunks)[c_idx].x[1..$] = tmp_x[0..$-1];
 					(*current_chunks)[c_idx].y[1..$] = tmp_y[0..$-1];
@@ -1545,6 +1893,22 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 				double l = sqrt(dx*dx + dy*dy + dz*dz);
 
 				(*current_chunks)[0].l_0[0] = l;
+
+				// A group's core takes in its spread about its centre.
+				immutable ptrdiff_t group = group_of(trailer_idx);
+				if(group >= 0) foreach(age, ref leaving; sheet.releases) {
+					if(leaving.roll.table.length == 0) continue;
+					immutable double spread = radius*leaving.roll.at(sheet.grid, group, age)[2];
+					immutable double core = sqrt(release_r0*release_r0 + spread*spread);
+					(*current_chunks)[age/chunk_size].r_0[age%chunk_size] = core;
+					if(age == 0) (*current_chunks)[0].r_c[0] = core;
+				}
+			}
+
+			static if(AC == ArrayContainer.none) {
+				lump_trailers(wake_history.history[0].rotor_wakes[rotor_idx], blade_idx, blade_geo.near_wake.far_distance*blade_geo.average_chord);
+			} else {
+				lump_trailers(*wake_history.history[0].rotor_wakes[rotor_idx], blade_idx, blade_geo.near_wake.far_distance*blade_geo.average_chord);
 			}
 		}
 
@@ -1675,6 +2039,79 @@ unittest {
 	}
 }
 
+
+unittest {
+	// Trailed vortices lumped far from a blade against every filament acting
+	// at every point: a rolled-up sheet of four filaments, a reversed tip's
+	// and a root vortex, on helices below a chunk of stations. With an
+	// infinite reach the two are the same sum.
+	import std.stdio : stderr;
+	enum size_t points = 128;
+	auto wake = RotorWake(1, chunk_size, 1, 1);
+	wake.tip_vortices[0] = VortexFilament(points);
+	wake.inboard_trailers[0] = TipVortexT!(ArrayContainer.none)(5, points);
+	wake.inboard_trailers[0].num_sheet = 4;
+	immutable double chord = 0.06;
+	void helix(ref VortexFilament filament, double radius, double gamma, double swirl) {
+		foreach(i; 0..points) {
+			immutable double t = 0.1*i;
+			auto chunk = &filament.chunks[i/chunk_size];
+			// The groups turn about their common centre as they age.
+			chunk.x[i%chunk_size] = (radius + 0.02*cos(t + swirl))*cos(t);
+			chunk.y[i%chunk_size] = (radius + 0.02*cos(t + swirl))*sin(t);
+			chunk.z[i%chunk_size] = -0.03*t + 0.02*sin(t + swirl);
+			chunk.gamma[i%chunk_size] = gamma;
+			chunk.r_c[i%chunk_size] = 0.2*chord;
+		}
+	}
+	helix(wake.tip_vortices[0], 0.95, 0.25, 0);
+	auto others = wake.inboard_trailers[0].trailing_filaments;
+	helix(others[0], 0.25, -0.9, 0);
+	foreach(k; 1..4) helix(others[k], 0.95, 0.25, 0.5*PI*k);
+	helix(others[4], 0.98, -0.1, 1.0);
+
+	Chunk[3][2] at, exact, split;
+	Chunk x, y, z;
+	foreach(e; 0..chunk_size) {
+		x[e] = 0.6 + 0.05*e;
+		y[e] = 0;
+		z[e] = 0.03;
+	}
+	foreach(i; 0..2) {
+		at[i][0] = x;
+		at[i][1][] = y[] - 0.5*chord*i;
+		at[i][2] = z;
+	}
+	immutable Chunk x_mean = x[], y_mean = y[] - 0.25*chord, z_mean = z[];
+	void evaluate(ref Chunk[3][2] v) {
+		foreach(i; 0..2) foreach(k; 0..3) v[i][k][] = 0;
+		add_trailed_velocities(wake, 0, 1, x_mean, y_mean, z_mean, at, 2, v);
+	}
+	double difference() {
+		double change = 0, size = 0;
+		foreach(i; 0..2) foreach(k; 0..3) foreach(e; 0..chunk_size) {
+			change = fmax(change, abs(split[i][k][e] - exact[i][k][e]));
+			size = fmax(size, abs(exact[i][k][e]));
+		}
+		return change/size;
+	}
+	evaluate(exact);
+	lump_trailers(wake, 0, double.infinity);
+	assert(wake.far_trailers[0].filaments.length == 3 && wake.far_trailers[0].filaments[0].members == [0, 2, 3, 4]);
+	// The sheet at its centre, with its circulation and spread.
+	auto sheet = wake.far_trailers[0].filaments[0].chunks[1];
+	assert(isClose(sheet.gamma[0], 1.0) && isClose(sheet.r_c[0], sqrt((0.2*chord)^^2 + 0.02^^2), 1.0e-3));
+	evaluate(split);
+	assert(difference() < 1.0e-12);
+	double[] errors;
+	foreach(reach; [2.0, 6.0, 12.0]) {
+		lump_trailers(wake, 0, reach*chord);
+		evaluate(split);
+		errors ~= difference();
+	}
+	stderr.writefln("far wake lumped past 2, 6 and 12 chords: largest velocity error %(%.4f %) of the largest", errors);
+	assert(errors[1] < 0.01 && errors[2] <= errors[1] && errors[1] < errors[0]);
+}
 
 unittest {
 	// Positions on a straight blade are reproduced at any radius, including

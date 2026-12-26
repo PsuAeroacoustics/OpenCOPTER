@@ -45,7 +45,7 @@ struct SmallRotor {
 
     SmallRotor(double alpha_0, bool compressible, size_t max_iterations, bool profile_drag = false, bool blade_inputs = false,
                OC_AirfoilModel* base_model = nullptr, double shaft_tilt = -6.5*M_PI/180.0,
-               int reversed_tip_vortex = 0) {
+               int reversed_tip_vortex = 0, size_t sheet_filaments = 0, double far_wake_distance = 0.0) {
         dt = (M_PI/180.0)/std::fabs(omega);
         r = oc_generate_radius_points(&elements, r_c);
         std::vector<double> c(elements, chord), zero(elements, 0.0), twist(elements), cla(elements, 2.0*M_PI);
@@ -84,6 +84,8 @@ struct SmallRotor {
         OC_NearWakeSettings nw = oc_near_wake_settings_default();
         nw.max_iterations = max_iterations;
         nw.reversed_tip_vortex = reversed_tip_vortex;
+        nw.sheet_filaments = sheet_filaments;
+        nw.far_wake_distance = far_wake_distance;
         std::vector<OC_Frame*> az_frames;
         for (size_t b = 0; b < num_blades; b++) {
             OC_BladeGeometry* blade = oc_blade_geometry_create(elements, 0.0, R*chord, airfoil, r_c);

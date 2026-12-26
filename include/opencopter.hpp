@@ -77,6 +77,9 @@ struct NearWakeSettings {
     size_t max_iterations = 50;
     double shed_core_radius = 0.0;    ///< shed vortex core, average chords; 0 = default, 0.25
     bool reversed_tip_vortex = false; ///< trail a second, opposite tip vortex where the tip is loaded the other way from the circulation peak
+    size_t sheet_filaments = 0;       ///< filaments of the outboard sheet as it rolls up; 0 = default, 4; 1 = a single tip vortex
+    size_t chord_samples = 0;         ///< points across the chord for the trailed vortices' velocity, at most 8; 0 = default, 4; 1 = quarter chord alone
+    double far_wake_distance = 0.0;   ///< distance past which the trailed vortices act lumped, average chords; 0 = default, 6
 };
 
 /** @brief Compressibility-correction options.

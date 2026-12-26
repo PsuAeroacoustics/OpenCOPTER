@@ -709,9 +709,48 @@ extern (C++) struct NearWakeSettings {
 	 +	Where the tip is loaded the other way from the circulation peak, trail a
 	 +	pair of vortices of opposite sign: one with the whole drop from the peak
 	 +	to the reversed extreme, and one at the tip with the extreme's
-	 +	circulation. Off (the default), one vortex carries the peak's.
+	 +	circulation. Off (the default), one vortex carries the peak's. Only
+	 +	with a single tip vortex: an outboard sheet always has a filament
+	 +	for the reversed tip (see sheet_filaments).
 	 +/
 	bool reversed_tip_vortex = false;
+	/++
+	 +	Filaments that carry the vortex sheet outboard of the circulation peak
+	 +	while it rolls up (see sheetrollup.d): groups of equal circulation,
+	 +	and one more for a reversed tip's, whatever reversed_tip_vortex is. 0 is
+	 +	the default, 4; 1 is a single tip vortex, rolled up from the start.
+	 +/
+	size_t sheet_filaments = 0;
+	/++
+	 +	Points across the chord at which a section takes the trailed vortices'
+	 +	velocity, up to 8. The lift follows the mean weighted as thin-airfoil
+	 +	theory has it, and the rate of change of the rest gives the
+	 +	noncirculatory lift of the gust. 0 is the default, 4; 1 is the
+	 +	velocity at the quarter chord alone.
+	 +/
+	size_t chord_samples = 0;
+	/++
+	 +	Distance, in average chords, past which this blade's trailed vortices
+	 +	act on the blades, wings and fuselage with the filaments of the sheet
+	 +	lumped at their centre and one velocity for the whole chord. It saves
+	 +	time only. 0 is the default, 6; infinity never lumps them.
+	 +/
+	double far_wake_distance = 0;
+
+	/// The number of filaments of the outboard sheet after applying the default.
+	size_t sheet() const {
+		return sheet_filaments > 0 ? sheet_filaments : 4;
+	}
+
+	/// The number of chordwise points after applying the default.
+	size_t samples() const {
+		return chord_samples > 0 ? chord_samples : 4;
+	}
+
+	/// The far-wake distance in average chords after applying the default.
+	double far_distance() const {
+		return far_wake_distance > 0 ? far_wake_distance : 6.0;
+	}
 
 	/// The shed vortices' core radius in average chords, after applying the default.
 	double shed_core() const {
@@ -728,8 +767,12 @@ extern (C++) struct NearWakeSettings {
 	bool valid() const {
 		return model == BoundCirculationModel.near_wake
 			&& isFinite(angle) && angle >= 0.0 && inboard_core_radius > 0.0 && tolerance > 0.0 && max_iterations > 0
-			&& isFinite(shed_core_radius) && shed_core_radius >= 0.0;
+			&& isFinite(shed_core_radius) && shed_core_radius >= 0.0
+			&& sheet_filaments <= max_sheet_filaments && chord_samples <= max_chord_samples && far_wake_distance >= 0.0;
 	}
+
+	enum size_t max_sheet_filaments = 16;
+	enum size_t max_chord_samples = 8;
 }
 
 extern (C++) struct BladeGeometryChunk {
@@ -833,9 +876,9 @@ extern (C++) struct BladeGeometryT(ArrayContainer AC) {
 	 +	Set near_wake, checking the settings. model is "near_wake"; the
 	 +	other parameters are the NearWakeSettings fields.
 	 +/
-	extern(D) void set_near_wake(string model = "near_wake", double angle = 40.0*PI/180.0, size_t num_trailers = 0, double inboard_core_radius = 1.5, double tolerance = 1.0e-8, size_t max_iterations = 50, double shed_core_radius = 0.0, bool reversed_tip_vortex = false) {
+	extern(D) void set_near_wake(string model = "near_wake", double angle = 40.0*PI/180.0, size_t num_trailers = 0, double inboard_core_radius = 1.5, double tolerance = 1.0e-8, size_t max_iterations = 50, double shed_core_radius = 0.0, bool reversed_tip_vortex = false, size_t sheet_filaments = 0, size_t chord_samples = 0, double far_wake_distance = 0.0) {
 		enforce(model == "near_wake", "set_near_wake: model must be \"near_wake\" (the legacy model was removed), not \""~model~"\"");
-		immutable settings = NearWakeSettings(model.to!BoundCirculationModel, angle, num_trailers, inboard_core_radius, tolerance, max_iterations, shed_core_radius, reversed_tip_vortex);
+		immutable settings = NearWakeSettings(model.to!BoundCirculationModel, angle, num_trailers, inboard_core_radius, tolerance, max_iterations, shed_core_radius, reversed_tip_vortex, sheet_filaments, chord_samples, far_wake_distance);
 		enforce(settings.valid(), "set_near_wake: invalid settings");
 		near_wake = settings;
 	}
@@ -1365,6 +1408,14 @@ unittest {
 	assert(!g.near_wake.reversed_tip_vortex);
 	g.set_near_wake("near_wake", 0.5, 3, 1.5, 1.0e-8, 50, 0, true);
 	assert(g.near_wake.reversed_tip_vortex);
+	// The outboard sheet, the chordwise points and the far wake: 0 is the default.
+	assert(g.near_wake.sheet == 4 && g.near_wake.samples == 4 && g.near_wake.far_distance == 6.0);
+	g.set_near_wake("near_wake", 0.5, 3, 1.5, 1.0e-8, 50, 0, false, 1, 1, double.infinity);
+	assert(g.near_wake.sheet == 1 && g.near_wake.samples == 1 && g.near_wake.far_distance == double.infinity);
+	assertThrown(g.set_near_wake("near_wake", 0.5, 3, 1.5, 1.0e-8, 50, 0, false, 17));
+	assertThrown(g.set_near_wake("near_wake", 0.5, 3, 1.5, 1.0e-8, 50, 0, false, 1, 9));
+	assertThrown(g.set_near_wake("near_wake", 0.5, 3, 1.5, 1.0e-8, 50, 0, false, 1, 1, -1.0));
+	assertThrown(g.set_near_wake("near_wake", 0.5, 3, 1.5, 1.0e-8, 50, 0, false, 1, 1, double.nan));
 	assertNotThrown(g.set_near_wake("near_wake", 0.5));
 	assert(g.near_wake.angle == 0.5);
 }

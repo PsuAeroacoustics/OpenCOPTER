@@ -536,9 +536,9 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 
 	/// Scale the loads of the states to the rotor's thrust (see load_scale and
 	/// mean_inflow_scale), so that the induced velocities are those momentum
-	/// theory asks of the thrust. Off by default, which keeps the old scale,
-	/// 2/pi of that. Set it before the first step.
-	bool thrust_scaled_loads = false;
+	/// theory asks of the thrust. On by default; off, they are 2/pi of that,
+	/// the old scale. Set it before the first step.
+	bool thrust_scaled_loads = true;
 
 	/// Map the field below the disk into the streamtube that the rotor's own
 	/// tip vortices bound (see StreamtubeMap). Off by default.
@@ -2523,6 +2523,8 @@ unittest {
 		[1.49202, -12.85276]
 	];
 	auto hp = axial_huang_peters(0.0, 0.05, 4, 2);
+	// mean gives that mean inflow at the scale of loads that are not the thrust's.
+	hp.thrust_scaled_loads = false;
 	hp.tau_c[] = 0;
 	hp.tau_s[] = 0;
 	immutable long cycle = 720;

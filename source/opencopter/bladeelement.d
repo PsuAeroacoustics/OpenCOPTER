@@ -8,7 +8,7 @@ import opencopter.liftmodels;
 import opencopter.math;
 import opencopter.memory;
 import opencopter.velocityfield;
-import opencopter.wake : WakeHistoryT, WakeT, is_wake, update_wake, compute_wake_induced_velocities, InducedVelocities, near_wake_skip_chunks;
+import opencopter.wake : WakeHistoryT, WakeT, is_wake, update_wake, compute_wake_induced_velocities, InducedVelocities, near_wake_skip_chunks, track_blade_vortex_interactions;
 import opencopter.weissingerl : NearWakeSolveStatus;
 import opencopter.bwi;
 import opencopter.config : chunk_size;
@@ -23,6 +23,84 @@ import std.traits;
 import std.typecons;
 
 import core.memory;
+
+/// The trailed vortices' velocity over a section's chord.
+struct ChordwiseGust {
+	/// The mean that sets the quasi-steady circulation, in global axes.
+	Vector!(4, Chunk) velocity;
+	/// The mean over the chord of the upwash weighted by 1 - xi^2, whose rate
+	/// of change gives the noncirculatory lift.
+	Chunk moment;
+}
+
+/// Chordwise point i of num of a section, xi from -1 at the leading edge to 1
+/// at the trailing edge, and its weights in a ChordwiseGust: Gauss-Chebyshev
+/// quadrature of thin-airfoil theory's (1/pi) integral of w (1 + xi)/sqrt(1 - xi^2)
+/// and (1/pi) integral of w sqrt(1 - xi^2), for flow from the leading edge.
+struct ChordPoint {
+	double xi, circulation_weight, moment_weight;
+
+	this(size_t i, size_t num) {
+		xi = std.math.cos((2.0*i + 1.0)*PI/(2.0*num));
+		circulation_weight = (1.0 + xi)/num;
+		moment_weight = (1.0 - xi*xi)/num;
+	}
+}
+
+unittest {
+	// Exact for a polynomial upwash: a uniform one counts whole, and one that
+	// rises to 1 along the semichord counts by its value at 3/4 chord.
+	foreach(num; 2..9) {
+		double uniform = 0, linear = 0, moment = 0;
+		foreach(i; 0..num) {
+			immutable p = ChordPoint(i, num);
+			uniform += p.circulation_weight;
+			linear += p.circulation_weight*p.xi;
+			moment += p.moment_weight;
+		}
+		assert(isClose(uniform, 1.0) && isClose(linear, 0.5) && isClose(moment, 0.5));
+	}
+}
+
+/++
+ +	The trailed vortices' velocity over the chord of a chunk of sections with
+ +	quarter chords at x, y, z, in global axes: chord is dimensional, pitch the
+ +	angle of the chord in aero_frame. Vortices far away act once, at the mean of
+ +	the points weighted as the circulation takes them, the 3/4 chord.
+ +/
+ChordwiseGust chordwise_gust(F, AF)(ref F field, ref const VelocityQuery query, ref AF aero_frame, immutable Chunk x, immutable Chunk y, immutable Chunk z, immutable Chunk chord, immutable Chunk pitch, double rotation_sign, size_t num) {
+	Chunk[3][NearWakeSettings.max_chord_samples] at, v;
+	immutable Chunk cos_pitch = cos(pitch), sin_pitch = sin(pitch);
+	Chunk[3] centre;
+	foreach(k; 0..3) centre[k][] = 0;
+	foreach(i; 0..num) {
+		immutable point = ChordPoint(i, num);
+		// Aft of the quarter chord.
+		immutable Chunk aft = (0.5*(1.0 + point.xi) - 0.25)*chord[];
+		auto offset = Vector!(4, Chunk)(0);
+		offset[1][] = -rotation_sign*aft[]*cos_pitch[];
+		offset[2][] = -aft[]*sin_pitch[];
+		immutable global_offset = aero_frame.to_global*offset;
+		at[i][0][] = x[] + global_offset[0][];
+		at[i][1][] = y[] + global_offset[1][];
+		at[i][2][] = z[] + global_offset[2][];
+		foreach(k; 0..3) centre[k][] += point.circulation_weight*at[i][k][];
+	}
+	field.trailed_at(query, centre[0], centre[1], centre[2], at, num, v);
+
+	ChordwiseGust gust;
+	gust.velocity = Vector!(4, Chunk)(0);
+	gust.moment[] = 0;
+	foreach(i; 0..num) {
+		immutable point = ChordPoint(i, num);
+		auto velocity = Vector!(4, Chunk)(0);
+		foreach(k; 0..3) velocity[k][] = v[i][k][];
+		foreach(k; 0..3) gust.velocity[k][] += point.circulation_weight*velocity[k][];
+		immutable local = aero_frame.to_local*velocity;
+		gust.moment[] += point.moment_weight*local[2][];
+	}
+	return gust;
+}
 
 /// Relative velocity, inflow angle and geometric angle of attack of a section.
 struct SectionKinematics {
@@ -759,6 +837,12 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 	// Every velocity source acts on the blade through this field.
 	auto field = velocity_field(ac_state, wake);
 
+	// The trailed vortices' velocity varies across the chord where one passes
+	// close by, so it is taken at several chordwise points.
+	immutable size_t chord_samples = blade.near_wake.samples;
+	auto gust_lift = new Chunk[blade.chunks.length];
+	foreach(ref lift; gust_lift) lift[] = 0;
+
 	foreach(chunk_idx; 0..blade.chunks.length) {
 		immutable Chunk cos_sweep = cos(blade.chunks[chunk_idx].sweep);
 		//writeln("\t Chunk idx = ", chunk_idx);
@@ -770,7 +854,25 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 		immutable Chunk x = blade_state.chunks[chunk_idx].x[];
 		immutable Chunk y = blade_state.chunks[chunk_idx].y[];
 		immutable Chunk z = blade_state.chunks[chunk_idx].z[];
-		auto wake_global_vel = field.velocity_at(query, x, y, z, Sources.rotor_trailed);
+
+		// Elastic twist from a blade input adds to the geometric twist.
+		Chunk twist = blade.chunks[chunk_idx].twist[];
+		if(auto twist_deflection = rotor_input.station_input!"twist_deflection"(blade_idx, chunk_idx)) {
+			twist[] += (*twist_deflection)[];
+		}
+
+		auto wake_global_vel = Vector!(4, Chunk)(0);
+		Chunk gust_moment = 0;
+		if(chord_samples > 1) {
+			immutable Chunk chord = blade.chunks[chunk_idx].chord[]*rotor.radius;
+			immutable Chunk pitch = pitch_val + twist[];
+			auto gust = chordwise_gust(field, query, aero_frame, x, y, z, chord, pitch, rotation_sign, chord_samples);
+			wake_global_vel = gust.velocity;
+			gust_moment = gust.moment;
+			if(trackBWIevents) track_blade_vortex_interactions(wake, x, y, z, ac_state, rotor_idx, blade_idx, chunk_idx, own_trailer_skip);
+		} else {
+			wake_global_vel = field.velocity_at(query, x, y, z, Sources.rotor_trailed);
+		}
 		immutable body_vel = field.velocity_at(query, x, y, z, cast(Sources)(Sources.wings | Sources.fuselage));
 		foreach(k; 0..3) wake_global_vel[k][] += body_vel[k][];
 		auto shed_wake_global_vel = field.velocity_at(query, x, y, z, Sources.rotor_shed);
@@ -806,6 +908,17 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 			u_t[] += (*lag_velocity)[];
 		}
 		immutable Chunk u_p_air = -projected_vel[2][]/tip_speed;
+
+		// The noncirculatory lift of the gust, C_l = 2 pi b/U^2 dM/dt with b the
+		// semichord and M gust_moment.
+		if(chord_samples > 1) foreach(e; 0..chunk_size) {
+			immutable double before = blade_state.chunks[chunk_idx].gust_moment[e];
+			if(isFinite(before) && u_t[e] > 0.1) {
+				immutable double U = tip_speed*u_t[e];
+				gust_lift[chunk_idx][e] = 2.0*PI*0.5*rotor.radius*blade.chunks[chunk_idx].chord[e]/(U*U)*(gust_moment[e] - before)/dt;
+			}
+		}
+		blade_state.chunks[chunk_idx].gust_moment[] = gust_moment[];
 		blade_state.chunks[chunk_idx].shed_u_p[] = shed_projected_vel[2][]/tip_speed;
 
 		// The section's flapping velocity, (r - e) beta_dot about a hinge at
@@ -816,12 +929,6 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 		Chunk u_p_flap = (flapping_rate/abs(rotor_input.angular_velocity))*(blade.chunks[chunk_idx].r[] - rotor_input.flap_hinge_offset);
 		if(auto flap_velocity = rotor_input.station_input!"flap_velocity"(blade_idx, chunk_idx)) {
 			u_p_flap[] += (*flap_velocity)[];
-		}
-
-		// Elastic twist from a blade input adds to the geometric twist.
-		Chunk twist = blade.chunks[chunk_idx].twist[];
-		if(auto twist_deflection = rotor_input.station_input!"twist_deflection"(blade_idx, chunk_idx)) {
-			twist[] += (*twist_deflection)[];
 		}
 
 		immutable Chunk theta = (pitch_val + twist[])[]*cos_sweep[];
@@ -894,6 +1001,7 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 		debug writeln("aoa_0: ", blade.airfoil.zero_lift_aoa(chunk_idx)[]);
 
 		auto af_coefficients = blade.airfoil.compute_coefficients(chunk_idx, blade_state.chunks[chunk_idx].aoa_eff, section_conditions[chunk_idx]);
+		af_coefficients.C_l[] += gust_lift[chunk_idx][];
 
 		blade_state.chunks[chunk_idx].d_gamma[] = blade_state.chunks[chunk_idx].gamma[] - gamma[];
 		blade_state.chunks[chunk_idx].gamma[] = gamma[];

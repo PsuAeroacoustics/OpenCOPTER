@@ -408,6 +408,18 @@ bool get_reversed_tip_vortex(ref PyBladeGeometry bg) {
 	return bg.near_wake.reversed_tip_vortex;
 }
 
+size_t get_sheet_filaments(ref PyBladeGeometry bg) {
+	return bg.near_wake.sheet;
+}
+
+size_t get_chord_samples(ref PyBladeGeometry bg) {
+	return bg.near_wake.samples;
+}
+
+double get_far_wake_distance(ref PyBladeGeometry bg) {
+	return bg.near_wake.far_distance;
+}
+
 double get_shed_core_radius(ref PyBladeGeometry bg) {
 	return bg.near_wake.shed_core;
 }
@@ -1416,6 +1428,9 @@ extern(C) void PydMain() {
 	def!(get_near_wake_angle, Docstring!q{The near-wake length of a :class:`BladeGeometry`, in radians of rotation.});
 	def!(get_shed_core_radius, Docstring!q{The core radius of the shed vortices of a :class:`BladeGeometry`, in average chords, after applying the default.});
 	def!(get_reversed_tip_vortex, Docstring!q{Whether a :class:`BladeGeometry` trails a second, opposite tip vortex where its tip is loaded the other way from the circulation peak.});
+	def!(get_sheet_filaments, Docstring!q{Filaments that carry the outboard vortex sheet of a :class:`BladeGeometry` as it rolls up, after applying the default.});
+	def!(get_chord_samples, Docstring!q{Points across the chord at which a :class:`BladeGeometry` takes the velocity of the trailed vortices, after applying the default.});
+	def!(get_far_wake_distance, Docstring!q{Distance in average chords past which the trailed vortices of a :class:`BladeGeometry` act lumped, after applying the default.});
 	def!(get_num_trailers, Docstring!q{Trailed vortices per blade, after applying the default.});
 
 	def!(set_twist, Docstring!q{
@@ -2689,7 +2704,7 @@ extern(C) void PydMain() {
 			The azimuthal offset for this blade. This is added to the :class:`RotorInputState` azimuth.
 		}),
 		Member!("average_chord", Docstring!q{The dimensional average chord of the blade}),
-		Def!(PyBladeGeometry.set_near_wake, void function(string, double, size_t, double, double, size_t, double, bool), Docstring!q{
+		Def!(PyBladeGeometry.set_near_wake, void function(string, double, size_t, double, double, size_t, double, bool, size_t, size_t, double), Docstring!q{
 			Set the bound-circulation and trailed-wake model of a :class:`BladeGeometry`.
 			Set it before creating the aircraft state; changing it later rebuilds the
 			circulation model on the next step.
@@ -2707,6 +2722,13 @@ extern(C) void PydMain() {
 			:param shed_core_radius: Core radius of the shed vortices, in average chords; 0 is the default, 0.25.
 			:param reversed_tip_vortex: Where the tip is loaded the other way from the circulation peak, trail a
 				pair of opposite vortices rather than one with the circulation of the peak. Off by default.
+			:param sheet_filaments: Filaments that carry the vortex sheet outboard of the circulation peak
+				while it rolls up, plus one for a reversed tip; at most 16. 0 is the default, 4; 1 is a
+				single tip vortex.
+			:param chord_samples: Points across the chord at which a section takes the velocity of the
+				trailed vortices, at most 8. 0 is the default, 4; 1 is the quarter chord alone.
+			:param far_wake_distance: Distance in average chords past which the trailed vortices act
+				lumped, to save time. 0 is the default, 6; infinity never lumps them.
 		}),
 		Def!(PyBladeGeometry.set_root_drag, void function(double, double, double), Docstring!q{
 			Set the drag of the non-lifting root end of a :class:`BladeGeometry`, from r_start out to the
@@ -3046,7 +3068,7 @@ extern(C) void PydMain() {
 		}),
 		Def!(HuangPeters.set_thrust_scaled_loads, void function(bool), Docstring!q{
 			Scale the loads of the model to the thrust of the rotor, so that the induced
-			velocities are those momentum theory asks of the thrust. Off by default, which
+			velocities are those momentum theory asks of the thrust. On by default; off,
 			keeps the old scale, 2/pi of that. Set it before the first step.
 
 			:param enabled: Whether to scale the loads to the thrust.
