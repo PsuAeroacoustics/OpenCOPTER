@@ -130,6 +130,7 @@ struct OC_WingLiftSurf           {}
 struct OC_WingPartGeometry       {}
 struct OC_WingState              {}
 struct OC_VtkRotor               {}
+struct OC_VtkRotorSurface        {}
 struct OC_VtkWing                {}
 struct OC_VtkWake                {}
 struct OC_VtkWingWake            {}
@@ -1327,6 +1328,34 @@ extern(C) void oc_write_rotor_vtu(const(char)* filename, size_t iteration, size_
     // VtkRotor is a D class (reference type) - pass directly, no dereference needed
     write_rotor_vtu(fname, iteration, rotor_idx, v, rs, *rg);
 }
+/**
+ * oc_build_vtu_rotor_surface - Set up the surface of a rotor's blades.
+ * contour_x holds num_contour chordwise positions around a section, contour_z one
+ * height for each of them, for each element of each blade, points fastest.
+ * Returns null if an argument is null or num_z doesn't match.
+ */
+extern(C) OC_VtkRotorSurface* oc_build_vtu_rotor_surface(OC_RotorGeometry* rotor, const(double)* contour_x, size_t num_contour,
+                                                          const(double)* contour_z, size_t num_z) {
+    auto r = cast(RotorGeometry*)rotor;
+    if (r is null || contour_x is null || contour_z is null || num_contour < 3 || r.blades.length == 0) return null;
+    if (num_z != num_contour*r.blades.length*r.blades[0].chunks.length*chunk_size) return null;
+    auto surface = build_base_vtu_rotor_surface(*r, contour_x[0..num_contour].dup, contour_z[0..num_z].dup);
+    GC.addRoot(cast(void*)surface);
+    return cast(OC_VtkRotorSurface*)surface;
+}
+
+/** oc_write_rotor_surface_vtu - Write the surface of a rotor's blades, where they are now. */
+extern(C) void oc_write_rotor_surface_vtu(const(char)* filename, size_t iteration, size_t rotor_idx, OC_VtkRotorSurface* surface,
+                                           OC_AircraftState* ac_state, OC_RotorGeometry* rotor_geom) {
+    auto fname = (filename !is null) ? fromStringz(filename).idup : "";
+    auto v = cast(VtkRotorSurface)surface;
+    auto s = cast(AircraftState*)ac_state;
+    auto rg = cast(RotorGeometry*)rotor_geom;
+    if (v is null || s is null || rg is null || rotor_idx >= (*s).rotor_states.length) return;
+    write_rotor_surface_vtu(fname, iteration, rotor_idx, v, (*s).rotor_states[rotor_idx], *rg);
+}
+extern(C) void oc_vtk_rotor_surface_destroy(OC_VtkRotorSurface* vtk) { if (vtk !is null) GC.removeRoot(cast(void*)vtk); }
+
 /**
  * oc_write_rotors_vtu - Write all rotors' VTU files in a batch.
  * Iterates over the provided VtkRotor array and delegates to the
