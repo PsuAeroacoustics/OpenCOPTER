@@ -23,7 +23,6 @@ enum Direction {
 
 alias Inflow = InflowT!(ArrayContainer.none);
 
-
 class InflowT(ArrayContainer AC = ArrayContainer.none) {
 	void update(AircraftStateT!AC ac_state, WakeT!AC wake, double dt) { assert(0); };
 	Chunk inflow_at(immutable Vector!(4, Chunk) xyz) { assert(0); };

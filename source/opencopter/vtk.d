@@ -5,6 +5,7 @@ import opencopter.config;
 import opencopter.math;
 import opencopter.memory;
 import opencopter.wake;
+import opencopter.velocityfield;
 
 import numd.linearalgebra.matrix : Matrix, Vector;
 
@@ -1365,7 +1366,12 @@ void write_wake_vtu(W)(string base_filename, size_t iteration, VtkWake vtk_wake,
 	}
 }
 
-void write_inflow_vtu(I, RGA)(string filename, I[] inflows, Vec3 delta, Vec3 starts, size_t num_x, size_t num_y, size_t num_z, double aoa, double[] omegas, RGA rotors) {
+/++
+ +	Write the induced velocity that convects the wake, on a grid of global
+ +	points: every source but the freestream, with the rotors represented by
+ +	their inflow models (see opencopter.velocityfield).
+ +/
+void write_inflow_vtu(ACS, W)(string filename, auto ref ACS ac_state, auto ref W wake, Vec3 delta, Vec3 starts, size_t num_x, size_t num_y, size_t num_z) {
 
 	version(Have_vtkd) {
 		vtkIdType[PosVector] node_id_map;
@@ -1384,6 +1390,7 @@ void write_inflow_vtu(I, RGA)(string filename, I[] inflows, Vec3 delta, Vec3 sta
 
 		import std.stdio : writeln;
 		writeln("Generating vel field");
+		auto field = velocity_field(ac_state, wake);
 		foreach(z_idx; 0..num_z) {
 			foreach(y_idx; 0..num_y) {
 				foreach(x_chunk; 0..num_x/chunk_size) {
@@ -1403,25 +1410,9 @@ void write_inflow_vtu(I, RGA)(string filename, I[] inflows, Vec3 delta, Vec3 sta
 						node_id_map[int_pos] = ids[x_c];
 					}
 
-					auto global_inflow = Vector!(4, Chunk)(0);
-
-					foreach(rotor_idx, ref inflow; inflows) {
-
-						g_pos[3][] = 1;
-						
-						auto l_pos = inflow.frame.inverse_global_matrix * (g_pos); //back corrected!!
-						//auto l_pos = inflow.frame.global_matrix.transpose * (g_pos);
-						//auto l_pos = inflow.frame.global_matrix * (g_pos);
-
-						immutable Chunk infl = rotors[rotor_idx].radius*omegas[rotor_idx]*inflow.inflow_at(l_pos)[];
-
-						//auto local_inflow = Vector!(4, Chunk)(zero, zero, infl, one.re);
-						auto local_inflow = Vector!(4, Chunk)(zero, zero, infl, zero);
-
-						local_inflow[2][] = infl[];
-						global_inflow += inflow.frame.global_matrix * local_inflow; //back corrected!!
-						//global_inflow += inflow.frame.global_matrix.inverse.get() * local_inflow;
-					}
+					immutable VelocityQuery query = { receiver: Receiver.probe_convection };
+					immutable Chunk px = g_pos[0][], py = g_pos[1][], pz = g_pos[2][];
+					immutable global_inflow = field.velocity_at(query, px, py, pz, Sources.induced);
 
 					foreach(c_idx; 0..chunk_size) {
 						induced.SetTuple3(ids[c_idx], global_inflow[0][c_idx], global_inflow[1][c_idx], global_inflow[2][c_idx]);
@@ -1485,6 +1476,11 @@ void write_inflow_vtu(I, RGA)(string filename, I[] inflows, Vec3 delta, Vec3 sta
 	}
 }
 
+/++
+ +	Write the induced velocity the loads see, on a grid of global points: every
+ +	source but the freestream, with the rotors represented by Biot-Savart of
+ +	their filaments (see opencopter.velocityfield).
+ +/
 void write_wake_field_vtu(ACS, W)(string filename, auto ref ACS ac_state, auto ref W wake, Vec3 delta, Vec3 starts, size_t num_x, size_t num_y, size_t num_z) {
 
 	version(Have_vtkd) {
@@ -1504,6 +1500,7 @@ void write_wake_field_vtu(ACS, W)(string filename, auto ref ACS ac_state, auto r
 
 		import std.stdio : writeln;
 		writeln("Generating vel field");
+		auto field = velocity_field(ac_state, wake);
 		foreach(z_idx; 0..num_z) {
 			foreach(y_idx; 0..num_y) {
 				foreach(x_chunk; 0..num_x/chunk_size) {
@@ -1521,10 +1518,11 @@ void write_wake_field_vtu(ACS, W)(string filename, auto ref ACS ac_state, auto r
 						node_id_map[int_pos] = ids[x_c];
 					}
 
-					auto lambda = compute_wake_induced_velocities(wake, x, y, z, ac_state, size_t.max, size_t.max);
+					immutable VelocityQuery query = { receiver: Receiver.probe_loads };
+					immutable lambda = field.velocity_at(query, x, y, z, Sources.induced);
 
 					foreach(c_idx; 0..chunk_size) {
-						induced.SetTuple3(ids[c_idx], lambda.v_x[c_idx], lambda.v_y[c_idx], lambda.v_z[c_idx]);
+						induced.SetTuple3(ids[c_idx], lambda[0][c_idx], lambda[1][c_idx], lambda[2][c_idx]);
 					}
 				}
 			}
