@@ -87,20 +87,11 @@
 								origin: [0.35, 0, 0],
 								axis: [0, 1, 0],
 								axis_angle_function: "fourier",
-								children: [
-									{
-										type: "connection",
-										name: "elastic twist",
-										origin: [0, 0, 0],
-										axis: [-1, 0, 0],
-										axis_angle_function: "fourier",
-										children: [{
-											// This will reference the blade
-											// defined below
-											ref: "hart_blade"
-										}]
-									}
-								]
+								children: [{
+									// This will reference the blade
+									// defined below
+									ref: "hart_blade"
+								}]
 							}
 						]
 					}
@@ -115,21 +106,44 @@
 				AR: 16.5,
 				theta_tw: -6.2,
 				r_c: 0.22,
+				// Transonic tip relief for the drag-divergence correction
+				// below: a Mach decrement of 0.08 at the tip, over one chord.
+				tip_relief: true,
 				airfoils: [
 					{
+						// NeuralFoil on the measured HART-II section, with both
+						// surfaces turbulent from 5% chord. That gives the drag
+						// of the airfoil table DLR supplied for this rotor
+						// (NACA23012.C81), a mean coefficient of 0.0108 against
+						// 0.0107 over the BL case; with natural transition at
+						// n_crit 4 it is 0.0080 (see the README). NeuralFoil is
+						// incompressible, so Prandtl-Glauert lift scaling and a
+						// drag-divergence increment are added.
+						type: "neuralfoil",
+						extent: [
+							0.22,
+							1.0
+						],
+						coordinates: "polars/HART2_NACA23012mod.dat",
+						n_crit: 4.0,
+						xtr: 0.05,
+						compressibility: "prandtl_glauert_drag_divergence",
+
+						// The table itself:
+						// type: "C81",
+						// extent: [
+						// 	0.22,
+						// 	1.0
+						// ],
+						// filename: "polars/NACA23012.C81",
+
 						// type: "aerodas",
 						// extent: [
 						// 	0.22,
 						// 	1.0
 						// ],
 						// xfoil_polar: "polars/NACA23012mod_1000000_polar.dat",
-						// thickness: 0.12
-						type: "C81",
-						extent: [
-							0.22,
-							1.0
-						],
-						filename: "polars/NACA23012.C81",
+
 						thickness: 0.12
 					}
 				]
