@@ -669,6 +669,11 @@ extern (C++) struct RootDrag {
 	double chord = 0.0;
 
 	bool active() const { return c_d > 0.0; }
+
+	/// True when every field is finite and non-negative.
+	bool valid() const {
+		return isFinite(r_start) && r_start >= 0.0 && isFinite(c_d) && c_d >= 0.0 && isFinite(chord) && chord >= 0.0;
+	}
 }
 
 /++
@@ -703,6 +708,13 @@ extern (C++) struct NearWakeSettings {
 	size_t trailers() const {
 		if(num_trailers > 0) return num_trailers;
 		return model == BoundCirculationModel.legacy ? 1 : 2;
+	}
+
+	/// True when the settings are usable: a known model, a finite
+	/// non-negative angle, and positive core radius, tolerance and iteration limit.
+	bool valid() const {
+		return (model == BoundCirculationModel.legacy || model == BoundCirculationModel.near_wake)
+			&& isFinite(angle) && angle >= 0.0 && inboard_core_radius > 0.0 && tolerance > 0.0 && max_iterations > 0;
 	}
 }
 
@@ -798,8 +810,9 @@ extern (C++) struct BladeGeometryT(ArrayContainer AC) {
 	 +	disable it.
 	 +/
 	extern(D) void set_root_drag(double r_start, double c_d, double chord = 0.0) {
-		enforce(isFinite(r_start) && r_start >= 0.0 && isFinite(c_d) && c_d >= 0.0 && isFinite(chord) && chord >= 0.0, "set_root_drag: invalid settings");
-		root_drag = RootDrag(r_start, c_d, chord);
+		immutable settings = RootDrag(r_start, c_d, chord);
+		enforce(settings.valid(), "set_root_drag: invalid settings");
+		root_drag = settings;
 	}
 
 	/++
@@ -808,13 +821,9 @@ extern (C++) struct BladeGeometryT(ArrayContainer AC) {
 	 +/
 	extern(D) void set_near_wake(string model = "near_wake", double angle = 40.0*PI/180.0, size_t num_trailers = 0, double inboard_core_radius = 1.5, double tolerance = 1.0e-8, size_t max_iterations = 50) {
 		enforce(model == "near_wake" || model == "legacy", "set_near_wake: model must be \"near_wake\" or \"legacy\", not \""~model~"\"");
-		enforce(isFinite(angle) && angle >= 0.0 && inboard_core_radius > 0.0 && tolerance > 0.0 && max_iterations > 0, "set_near_wake: invalid settings");
-		near_wake.model = model.to!BoundCirculationModel;
-		near_wake.angle = angle;
-		near_wake.num_trailers = num_trailers;
-		near_wake.inboard_core_radius = inboard_core_radius;
-		near_wake.tolerance = tolerance;
-		near_wake.max_iterations = max_iterations;
+		immutable settings = NearWakeSettings(model.to!BoundCirculationModel, angle, num_trailers, inboard_core_radius, tolerance, max_iterations);
+		enforce(settings.valid(), "set_near_wake: invalid settings");
+		near_wake = settings;
 	}
 
 	this(size_t num_elements, double azimuth_offset, double average_chord, BladeAirfoil airfoil, double r_c) {

@@ -27,6 +27,7 @@ module opencopter.airfoilmodels.compressibility;
 import opencopter.airfoilmodels;
 import opencopter.config : chunk_size;
 import opencopter.memory;
+import opencopter.math.trigonometry : wrap_angle;
 
 import std.exception : enforce;
 import std.math;
@@ -156,12 +157,6 @@ struct TipRelief {
 	}
 }
 
-private double wrap_pm_pi(double a) @nogc nothrow @safe {
-	if(!isFinite(a)) return a;
-	a = remainder(a, 2.0*PI);
-	return a;
-}
-
 /++
  +	An airfoil model with compressibility corrections applied to the
  +	coefficients of a wrapped, incompressible (or fixed-Mach) model.
@@ -171,8 +166,10 @@ class CompressibleAirfoil : AirfoilModel {
 	PrandtlGlauertOptions prandtl_glauert;
 	CompressibleDragModel drag_divergence;
 
-	/// The wrapped model's zero-lift angle, radians, for the lift limit.
+	/// The wrapped model's zero-lift angle, radians, for the divergence Mach number.
 	double alpha_0;
+	/// Prandtl-Glauert factor at the reference Mach number.
+	double beta_reference;
 
 	/// Stall angles, degrees, used to taper the lift correction.
 	double stall_pos_deg;
@@ -202,6 +199,7 @@ class CompressibleAirfoil : AirfoilModel {
 		this.prandtl_glauert = prandtl_glauert;
 		this.drag_divergence = drag_divergence;
 		this.alpha_0 = base.zero_lift_aoa();
+		this.beta_reference = prandtl_glauert_beta(prandtl_glauert.reference_mach);
 
 		stall_pos_deg = prandtl_glauert.stall_pos_deg;
 		stall_neg_deg = prandtl_glauert.stall_neg_deg;
@@ -251,7 +249,7 @@ class CompressibleAirfoil : AirfoilModel {
 	 +	(small) angle, not the raw one.
 	 +/
 	static double divergence_alpha(double alpha) @nogc nothrow @safe {
-		immutable alpha_w = wrap_pm_pi(alpha);
+		immutable alpha_w = wrap_angle(alpha);
 		if(abs(alpha_w) >= PI/2.0) {
 			return alpha_w >= 0.0 ? PI - alpha_w : -PI - alpha_w;
 		}
@@ -273,13 +271,13 @@ class CompressibleAirfoil : AirfoilModel {
 	double linear_lift_scale(double mach, double mach_limit) const @nogc nothrow {
 		if(!prandtl_glauert.enabled) return 1.0;
 		immutable m = abs(mach) < mach_limit ? abs(mach) : mach_limit;
-		return prandtl_glauert_beta(prandtl_glauert.reference_mach)/prandtl_glauert_beta(m);
+		return beta_reference/prandtl_glauert_beta(m);
 	}
 
 	/// Factor applied to cl at a given angle: the linear factor, tapered out past stall.
 	double lift_scale(double alpha, double mach) const @nogc nothrow {
 		if(!prandtl_glauert.enabled) return 1.0;
-		immutable alpha_deg = wrap_pm_pi(alpha)*180.0/PI;
+		immutable alpha_deg = wrap_angle(alpha)*180.0/PI;
 		immutable stall = alpha_deg >= 0.0 ? stall_pos_deg : stall_neg_deg;
 		immutable past = abs(alpha_deg) - abs(stall);
 		immutable width = prandtl_glauert.stall_taper_deg;
@@ -302,7 +300,7 @@ class CompressibleAirfoil : AirfoilModel {
 		// Past 90 degrees the section runs trailing-edge first; its incidence
 		// for drag divergence is the reflected (small) angle, not the raw
 		// near-180 value.
-		return drag_divergence.delta_cd(conditions.mach, divergence_alpha(alpha), base.zero_lift_aoa(), conditions.tip_relief_dmach);
+		return drag_divergence.delta_cd(conditions.mach, divergence_alpha(alpha), alpha_0, conditions.tip_relief_dmach);
 	}
 
 	override double get_Cl_at(double alpha_query, FlowConditions conditions) {
@@ -329,6 +327,20 @@ class CompressibleAirfoil : AirfoilModel {
 			}
 		}
 		return C_d;
+	}
+
+	/// The wrapped model's coefficients in one lookup, with the lift and drag corrections.
+	override AirfoilState get_coefficients_at(Chunk alpha_query, ref const ChunkFlowConditions conditions) {
+		AirfoilState state = base.get_coefficients_at(alpha_query, conditions);
+		foreach(i; 0..chunk_size) {
+			state.C_l[i] *= lift_scale(alpha_query[i], conditions.mach[i]);
+		}
+		if(drag_divergence.active()) {
+			foreach(i; 0..chunk_size) {
+				state.C_d[i] += drag_increment(alpha_query[i], conditions[i]);
+			}
+		}
+		return state;
 	}
 
 	/// The wrapped model's moment coefficient; no compressibility correction.
@@ -525,4 +537,24 @@ unittest {
 	immutable rev = PI - alpha;
 	assert(isClose(pg.linear_lift_scale(0.9, CompressibleDragModel.standard.divergence_mach(CompressibleAirfoil.divergence_alpha(rev), 0.0)),
 		1.0/sqrt(1.0 - std_limit^^2)));
+}
+
+unittest {
+	// The fused lookup gives what the separate queries give, corrections included.
+	auto thin = new ThinAirfoil(0.0);
+	auto wrapped = new CompressibleAirfoil(thin, PrandtlGlauertOptions(), CompressibleDragModel.standard);
+	Chunk alpha;
+	ChunkFlowConditions conditions;
+	foreach(i; 0..chunk_size) {
+		alpha[i] = (-4.0 + 3.0*i)*PI/180.0;
+		conditions.mach[i] = 0.3 + 0.08*i;
+		conditions.tip_relief_dmach[i] = 0.01*i;
+	}
+	immutable fused = wrapped.get_coefficients_at(alpha, conditions);
+	immutable C_l = wrapped.get_Cl_at(alpha, conditions);
+	immutable C_d = wrapped.get_Cd_at(alpha, conditions);
+	immutable C_m = wrapped.get_Cm_at(alpha, conditions);
+	foreach(i; 0..chunk_size) {
+		assert(fused.C_l[i] == C_l[i] && fused.C_d[i] == C_d[i] && fused.C_m[i] == C_m[i]);
+	}
 }

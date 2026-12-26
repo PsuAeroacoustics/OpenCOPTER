@@ -1048,22 +1048,19 @@ extern(C) OC_NearWakeSettings oc_blade_geometry_get_near_wake(const OC_BladeGeom
 extern(C) int oc_blade_geometry_set_near_wake(OC_BladeGeometry* geom, const OC_NearWakeSettings* settings) {
     auto g = cast(BladeGeometry*)geom;
     if (g is null || settings is null) return -1;
-    if (settings.model != BoundCirculationModel.legacy && settings.model != BoundCirculationModel.near_wake) return -1;
-    if (!isFinite(settings.angle) || !(settings.angle >= 0.0) || !(settings.inboard_core_radius > 0.0) || !(settings.tolerance > 0.0) || settings.max_iterations == 0) return -1;
-    g.near_wake.model = cast(BoundCirculationModel)settings.model;
-    g.near_wake.angle = settings.angle;
-    g.near_wake.num_trailers = settings.num_trailers;
-    g.near_wake.inboard_core_radius = settings.inboard_core_radius;
-    g.near_wake.tolerance = settings.tolerance;
-    g.near_wake.max_iterations = settings.max_iterations;
+    immutable converted = NearWakeSettings(cast(BoundCirculationModel)settings.model, settings.angle, settings.num_trailers,
+        settings.inboard_core_radius, settings.tolerance, settings.max_iterations);
+    if (!converted.valid()) return -1;
+    g.near_wake = converted;
     return 0;
 }
 
 extern(C) int oc_blade_geometry_set_root_drag(OC_BladeGeometry* geom, double r_start, double c_d, double chord) {
     auto g = cast(BladeGeometry*)geom;
     if (g is null) return -1;
-    if (!isFinite(r_start) || !(r_start >= 0.0) || !isFinite(c_d) || !(c_d >= 0.0) || !isFinite(chord) || !(chord >= 0.0)) return -1;
-    g.root_drag = RootDrag(r_start, c_d, chord);
+    immutable settings = RootDrag(r_start, c_d, chord);
+    if (!settings.valid()) return -1;
+    g.root_drag = settings;
     return 0;
 }
 

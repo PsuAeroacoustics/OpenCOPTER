@@ -6,6 +6,12 @@ import opencopter.math.sleef;
 
 import core.simd;
 
+/// An angle wrapped to [-pi, pi].
+double wrap_angle(double a) @nogc nothrow @safe {
+	import std.math : PI, remainder;
+	return remainder(a, 2.0*PI);
+}
+
 @nogc T acos(T)(auto ref T vector) if(isStaticArray!T) {
 
 	static import std.math;

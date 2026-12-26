@@ -396,13 +396,7 @@ package auto compute_velocities_final_adjoint(ArrayContainer AC, T)(HuangPetersI
 
 		Chunk t_delay = t[] + sigma[]*infl.sin_chi;
 
-		foreach(c_idx, ref t_d; t_delay) {
-			if(t_d > infl.times[infl.get_circular_index(infl.curr_state)]) {
-				while(t_d > infl.times[infl.get_circular_index(infl.curr_state)]) {
-					t_d -= 2.0*PI;
-				}
-			}
-		}
+		wrap_to_past(t_delay, infl.times[infl.get_circular_index(infl.curr_state)]);
 
 		infl.interpolate_to_time(t_delay, infl.time_delay_alpha_2, infl.time_delay_a_2, infl.time_delay_beta_2, infl.time_delay_b_2);
 
@@ -506,14 +500,7 @@ package auto inflow_at_impl(ArrayContainer AC, C)(HuangPetersInflowT!AC infl, au
 		Chunk t_minus = s[];
 		Chunk t_delay = t[] - t_minus[];
 
-		foreach(c_idx, ref t_d; t_delay) {
-			if(t_d > infl.times[infl.get_circular_index(infl.curr_state)]) {
-
-				while(t_d > infl.times[infl.get_circular_index(infl.curr_state)]) {
-					t_d -= 2.0*PI;
-				}
-			}
-		}
+		wrap_to_past(t_delay, infl.times[infl.get_circular_index(infl.curr_state)]);
 
 		infl.interpolate_to_time(t_delay, infl.time_delay_alpha, infl.time_delay_a, infl.time_delay_beta, infl.time_delay_b);
 
@@ -870,7 +857,12 @@ package Chunk[2] compute_velocities_final_in_plane(ArrayContainer AC, T)(HuangPe
 /// speeds. Below the disk the adjoint theorem v(a) = v(b) + v*(-b) - v*(-a)
 /// holds for the whole vector as it stands: the reflection through the hub
 /// leaves a gradient's components unchanged.
-package Chunk[2] in_plane_inflow_at_impl(ArrayContainer AC, C)(HuangPetersInflowT!AC infl, auto ref C x, auto ref C y, auto ref C z) {
+/++
+ +	delayed_states_ready: the delayed states (time_delay_a and friends) were
+ +	just interpolated for these points' delay by inflow_at_impl at the same
+ +	z, so they are not interpolated again. The delay depends on z only.
+ +/
+package Chunk[2] in_plane_inflow_at_impl(ArrayContainer AC, C)(HuangPetersInflowT!AC infl, auto ref C x, auto ref C y, auto ref C z, bool delayed_states_ready = false) {
 
 	Chunk[2] V;
 	V[0][] = 0.0;
@@ -908,7 +900,9 @@ package Chunk[2] in_plane_inflow_at_impl(ArrayContainer AC, C)(HuangPetersInflow
 		Chunk t_delay = t[] - s[];
 		wrap_to_past(t_delay, t_now);
 
-		infl.interpolate_to_time(t_delay, infl.time_delay_alpha, infl.time_delay_a, infl.time_delay_beta, infl.time_delay_b);
+		if(!delayed_states_ready) {
+			infl.interpolate_to_time(t_delay, infl.time_delay_alpha, infl.time_delay_a, infl.time_delay_beta, infl.time_delay_b);
+		}
 
 		auto a_delayed = infl.time_delay_a[0..infl.total_states];
 		auto delta_delayed = infl.time_delay_a[infl.total_states..$];

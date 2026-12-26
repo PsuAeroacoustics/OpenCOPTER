@@ -45,12 +45,11 @@ def fourier_motion(a: list[float], b: list[float], dt: float, frame: Frame, moti
 def constant_motion(omega: float, dt: float, frame: Frame, motion_axis: Vec3, rotor_inputs, _r_idx):
 	frame.set_rotation(motion_axis, rotor_inputs[_r_idx].azimuth)
 
-# Standard drag-divergence constants (fitted to rotor profile-power data);
-# mirrors CompressibleDragModel.standard in
-# source/opencopter/airfoilmodels/compressibility.d.
-STANDARD_DRAG_DIVERGENCE = {"m_dd0": 0.76, "k_alpha": 1.35, "k_dd": 30.0, "m_dd_floor": 0.3}
-# The standard transonic tip relief used with them (TipRelief.standard).
-STANDARD_TIP_RELIEF = {"dmach": 0.08, "chords": 1.0}
+# Standard drag-divergence constants (fitted to rotor profile-power data) and
+# the transonic tip relief calibrated with them, from the library
+# (CompressibleDragModel.standard and TipRelief.standard).
+STANDARD_DRAG_DIVERGENCE = dict(zip(("m_dd0", "k_alpha", "k_dd", "m_dd_floor"), standard_drag_divergence()))
+STANDARD_TIP_RELIEF = dict(zip(("dmach", "chords"), standard_tip_relief()))
 
 def _resolve_input_path(filename, geom_directory):
 	"""Resolve a file named in a geometry file: relative to the geometry file's directory first, then as given."""
@@ -88,7 +87,7 @@ def _create_neuralfoil(airfoil_desc, geom_directory):
 
 	return create_neuralfoil_naca4(str(airfoil_desc['naca']), **options)
 
-def _apply_compressibility(airfoil, airfoil_desc, embeds_compressibility):
+def _apply_compressibility(airfoil, airfoil_desc):
 	"""Wrap a section model in the compressibility corrections its description asks for.
 
 	'compressibility' is either "prandtl_glauert_drag_divergence" (both
@@ -96,8 +95,8 @@ def _apply_compressibility(airfoil, airfoil_desc, embeds_compressibility):
 	the keys prandtl_glauert (bool), reference_mach, stall_taper_deg and
 	drag_divergence (true for the standard constants, false, or an object with
 	m_dd0, k_alpha, k_dd and optionally m_dd_floor).
-	Prandtl-Glauert defaults to off for a C81 deck, whose tables already
-	carry Mach number, and on otherwise.
+	Prandtl-Glauert defaults to off for a model whose data already carries
+	Mach number (a C81 deck), and on otherwise.
 	"""
 	settings = airfoil_desc.get('compressibility')
 	if settings is None or settings is False:
@@ -118,7 +117,7 @@ def _apply_compressibility(airfoil, airfoil_desc, embeds_compressibility):
 
 	return create_compressible_airfoil(
 		airfoil,
-		prandtl_glauert = bool(settings.get('prandtl_glauert', not embeds_compressibility)),
+		prandtl_glauert = bool(settings.get('prandtl_glauert', not embeds_compressibility(airfoil))),
 		reference_mach = float(settings.get('reference_mach', 0.0)),
 		m_dd0 = float(drag['m_dd0']),
 		k_alpha = float(drag['k_alpha']),
@@ -136,18 +135,14 @@ def create_airfoil(airfoil_desc, geom_directory):
 	elif af_type == 'thinaf': # ;)
 		airfoil = ThinAirfoil(0)
 	elif af_type == "C81":
-		#airfoil = load_c81_file(path.join(geom_directory, airfoil_desc['filename']))
-		# Relative to the geometry file, as for the other airfoil types; a
-		# path that only resolves from the working directory still works.
-		c81_path = path.join(geom_directory, airfoil_desc['filename'])
-		airfoil = load_c81_file(c81_path if path.exists(c81_path) else airfoil_desc['filename'])
+		airfoil = load_c81_file(_resolve_input_path(airfoil_desc['filename'], geom_directory))
 	elif af_type == "neuralfoil":
 		airfoil = _create_neuralfoil(airfoil_desc, geom_directory)
 	else:
 		print(f"Unsupported airfoil type: {af_type}. Defaulting to ThinAirfoil theory")
 		airfoil = ThinAirfoil(0)
 
-	return _apply_compressibility(airfoil, airfoil_desc, af_type == "C81")
+	return _apply_compressibility(airfoil, airfoil_desc)
 
 def apply_tip_relief(blade_airfoil, settings):
 	"""Set a blade's transonic tip relief: true for the standard relief (a Mach decrement of 0.08 at the tip, over one chord), an object with dmach and optionally chords, or None/false for none.
@@ -212,23 +207,21 @@ def apply_near_wake(blade, settings):
 		int(settings.get('max_iterations', 50))
 	)
 
-def build_blade(blade_object, requested_elements, geom_directory, R, frame):
-	airfoil_descs = blade_object['airfoils']
-	r_c = 0
-	if "r_c" in blade_object:
-		r_c = blade_object["r_c"]
+def build_blade_airfoil(blade_object, elements, r_c, geom_directory):
+	"""Build a blade's BladeAirfoil from its 'airfoils' list and apply its airfoil settings.
 
-	r = generate_radius_points(requested_elements, r_c)
-
-	elements = len(r)
-
+	Returns the BladeAirfoil and the interpolant of the section thickness
+	over the element index fraction. blade_object is a blade description or
+	an airfoil_definition entry; both carry 'airfoils' and optionally
+	'tip_relief' and 'yawed_flow'.
+	"""
 	non_dim_length = 1.0 - r_c
-	
+
 	airfoils = []
 	extents = []
 	af_thickness = []
 	af_r = []
-	for airfoil_desc in airfoil_descs:
+	for airfoil_desc in blade_object['airfoils']:
 		extent = [0, 0]
 		af_extent = airfoil_desc['extent']
 		airfoil = create_airfoil(airfoil_desc, geom_directory)
@@ -244,11 +237,29 @@ def build_blade(blade_object, requested_elements, geom_directory, R, frame):
 	if len(af_r) == 1:
 		af_r.append(extent[1]/elements)
 		af_thickness.append(af_thickness[0])
-		
 
 	blade_airfoil = BladeAirfoil(airfoils, extents)
 	apply_tip_relief(blade_airfoil, blade_object.get('tip_relief'))
 	apply_yawed_flow(blade_airfoil, blade_object.get('yawed_flow'))
+
+	f_thickness = interp1d(af_r, af_thickness, bounds_error=False, fill_value='extrapolate')
+	return blade_airfoil, f_thickness
+
+def apply_blade_settings(blade, blade_object):
+	"""Apply a blade description's near-wake and root-drag settings to a BladeGeometry."""
+	apply_near_wake(blade, blade_object.get('near_wake'))
+	apply_root_drag(blade, blade_object.get('root_drag'))
+
+def build_blade(blade_object, requested_elements, geom_directory, R, frame):
+	r_c = 0
+	if "r_c" in blade_object:
+		r_c = blade_object["r_c"]
+
+	r = generate_radius_points(requested_elements, r_c)
+
+	elements = len(r)
+
+	blade_airfoil, f_thickness = build_blade_airfoil(blade_object, elements, r_c, geom_directory)
 
 	x = np.zeros(elements)
 
@@ -304,8 +315,6 @@ def build_blade(blade_object, requested_elements, geom_directory, R, frame):
 	
 	f_x_over_c = interp1d(linear_r, x_over_c, bounds_error=False, fill_value='extrapolate')
 
-	f_thickness = interp1d(af_r, af_thickness, bounds_error=False, fill_value='extrapolate')
-
 	linear_x_over_c_p = [derivative(f_x_over_c, _r, 1.0e-12) for _r in linear_r[3:-3]]
 
 	f_x_over_c_p = interp1d(linear_r[3:-3], linear_x_over_c_p, bounds_error=False, fill_value='extrapolate')
@@ -341,8 +350,7 @@ def build_blade(blade_object, requested_elements, geom_directory, R, frame):
 	blade.average_chord = R*np.sum(c)/len(c)
 	blade.blade_length = R*(1.0 - r_c)
 	blade.frame = frame
-	apply_near_wake(blade, blade_object.get('near_wake'))
-	apply_root_drag(blade, blade_object.get('root_drag'))
+	apply_blade_settings(blade, blade_object)
 
 	# if omega < 0:
 	#     # neg_twist = -twist

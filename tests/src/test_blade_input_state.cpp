@@ -152,7 +152,10 @@ TEST_F(BladeInputTestFixture, NullRotorSpansThrow) {
 TEST_F(BladeInputTestFixture, NullScalarSettersThrow) {
     RotorInputState null_rotor;
     EXPECT_THROW(null_rotor.set_blade_input_pitch(0, 1.0), std::runtime_error);
-    EXPECT_DOUBLE_EQ(null_rotor.get_blade_input_pitch(0), 0.0);
+    // Unset, like the C API: infinity rather than a pitch of zero.
+    EXPECT_TRUE(std::isinf(null_rotor.get_blade_input_pitch(0)));
+    EXPECT_TRUE(std::isinf(null_rotor.get_blade_input_flapping_rate(0)));
+    EXPECT_TRUE(std::isinf(null_rotor.get_blade_input_r0(0)));
 }
 
 // ========================================================================

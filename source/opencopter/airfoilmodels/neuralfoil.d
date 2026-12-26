@@ -857,7 +857,19 @@ class NeuralFoil : AirfoilModel {
 		return evaluate(alpha_query, conditions.reynolds).cm;
 	}
 
-	/// ditto
+	/// All three coefficients from one evaluation per element.
+	override AirfoilState get_coefficients_at(Chunk alpha_query, ref const ChunkFlowConditions conditions) {
+		AirfoilState state;
+		foreach(i; 0..chunk_size) {
+			immutable c = evaluate(alpha_query[i], conditions.reynolds[i]);
+			state.C_l[i] = c.cl;
+			state.C_d[i] = c.cd;
+			state.C_m[i] = c.cm;
+		}
+		return state;
+	}
+
+	/// Moment coefficient about the quarter chord.
 	override Chunk get_Cm_at(Chunk alpha_query, ref const ChunkFlowConditions conditions) {
 		Chunk C_m;
 		foreach(i; 0..chunk_size) C_m[i] = evaluate(alpha_query[i], conditions.reynolds[i]).cm;
