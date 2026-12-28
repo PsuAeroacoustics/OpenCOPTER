@@ -79,6 +79,9 @@ jobs:
         dub build -c library-python310 -b release-native --compiler=$DC
         cd -
 
+    - name: 'Python exits cleanly'
+      run: python3 tests/python_exit.py
+
     - name: 'Unit tests'
       env:
         # Makes OpenBLAS print the kernel set (core type) it selected.
