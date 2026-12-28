@@ -243,6 +243,9 @@ void oc_blade_geometry_set_chord(OC_BladeGeometry* geom, double* data, size_t le
 void oc_blade_geometry_set_radius(OC_BladeGeometry* geom, double* data, size_t len);
 void oc_blade_geometry_set_C_l_alpha(OC_BladeGeometry* geom, double* data, size_t len);
 void oc_blade_geometry_set_alpha_0(OC_BladeGeometry* geom, double* data, size_t len);
+/* Quarter chord offset over the radius along the blade frame's y (xi) and its angle atan(dxi/dr) in radians (sweep).
+ * +y is toward the leading edge for counter-clockwise rotation, so both are negative for a swept-back tip there, and
+ * toward the trailing edge for clockwise. Set both; xi_p is not used. */
 void oc_blade_geometry_set_sweep(OC_BladeGeometry* geom, double* data, size_t len);
 void oc_blade_geometry_set_xi(OC_BladeGeometry* geom, double* data, size_t len);
 void oc_blade_geometry_set_thickness(OC_BladeGeometry* geom, double* data, size_t len);

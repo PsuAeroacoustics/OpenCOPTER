@@ -286,7 +286,7 @@ The functions :math:`P` and :math:`R` are functions of the blade geometry
 
 	R(\phi_\nu, \phi) &= \frac{\xi(\phi_\nu) - \xi(\phi) + \frac{1}{2} + \xi'(\phi)(\cos(\phi) - \cos(\phi_\nu))}{\left(\left[\xi(\phi_\nu) - \xi(\phi) + \frac{1}{2}\right]^2 + \left[R/c(\phi_\nu)\right]^2[\cos(\phi_\nu) - \cos(\phi)]^2\right)}
 
-where :math:`\xi(\phi) = x(\phi)/\bar c` is the :math:`x`-coordinate position of the blade quarter chord line normalized by the average blade chord and :math:`\xi'(\phi)` is its first spatial derivative.
+where :math:`\xi(\phi) = x(\phi)/c(\phi_\nu)` is the position of the blade quarter chord line, positive aft, normalized by the chord at the collocation station :math:`\phi_\nu` and :math:`\xi'(\phi)` is its derivative with respect to :math:`\cos(\phi)`.
 
 A system of equations can be assembled by plugging in equation :eq:`circ_der` into equation :eq:`circ_int` and applying trapezoidal integration to the second two integrals. The first integral can be solved analytically. This results in the following equation:
 

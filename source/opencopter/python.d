@@ -1491,15 +1491,17 @@ extern(C) void PydMain() {
 	def!(set_sweep, Docstring!q{
 		Set the spanwise sweep angle (in radians) distribution of a :class:`BladeGeometry` from a linear array.
 
-		:param bg: :class:`BladeGeometry` object to apply twist to.
-		:param data: List of sweep angles (in radians) for each radial station
+		:param bg: :class:`BladeGeometry` object to apply sweep to.
+		:param data: List of sweep angles (in radians) for each radial station, atan(dxi/dr) as
+			:func:`sweep_from_quarter_chord` gives them
 	});
 
 	def!(set_xi, Docstring!q{
 		Set the spanwise quarter chord position distribution of a :class:`BladeGeometry` from a linear array.
 
-		:param bg: :class:`BladeGeometry` object to apply twist to.
-		:param data: List of sweep angles (in radians) for each radial station
+		:param bg: :class:`BladeGeometry` object to apply the offsets to.
+		:param data: List of offsets over the rotor radius along y of the blade frame, for each radial station.
+			Set the sweep as well
 	});
 
 	def!(set_thickness, Docstring!q{
@@ -1523,18 +1525,21 @@ extern(C) void PydMain() {
 
 	def!(set_xi_p, Docstring!q{
 		Set the spanwise quarter chord derivative position distribution of a :class:`BladeGeometry`
-		from a linear array.
+		from a linear array. It is not used: the slope of the quarter chord is taken from :func:`set_sweep`.
 
-		:param bg: :class:`BladeGeometry` object to apply twist to.
-		:param data: List of sweep angles (in radians) for each radial station
+		:param bg: :class:`BladeGeometry` object to apply the derivative to.
+		:param data: List of dxi/dr for each radial station
 	});
 
 	def!(opencopter.aircraft.sweep_from_quarter_chord, Docstring!q{
-		Set the spanwise quarter chord derivative position distribution of a :class:`BladeGeometry`
-		from a linear array.
+		Sweep angle (in radians) of the quarter-chord line at each station, atan(dxi/dr): positive
+		where it turns toward +y of the blade frame going outboard. That is the leading edge for
+		counter-clockwise rotation, so it is negative at a swept-back tip, and the trailing edge for
+		clockwise rotation.
 
-		:param r: spanwise radial station
-		:param x: x location of the quarter chord
+		:param r: spanwise radial stations
+		:param xi: offset of the quarter chord along y of the blade frame, over the rotor radius
+		:return: List of sweep angles, as :func:`set_sweep` takes them
 	});
 
 	def!(get_dC_N, double[] function(ref PyBladeState), Docstring!q{
@@ -2854,7 +2859,7 @@ extern(C) void PydMain() {
 		Member!("x", Docstring!q{The current x position of the blade in world space}),
 		Member!("y", Docstring!q{The current y position of the blade in world space}),
 		Member!("z", Docstring!q{The current z position of the blade in world space}),
-		Member!("theta", Docstring!q{The currect pitch of the spanwise element}),
+		Member!("theta", Docstring!q{The current pitch of the section across the quarter-chord line, the pitch over the cosine of the sweep}),
 		Member!("d_gamma", Docstring!q{Spanwise change in circulation}),
 		Member!("gamma", Docstring!q{Spanwise circulation}),
 	);

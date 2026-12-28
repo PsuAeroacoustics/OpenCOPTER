@@ -797,17 +797,18 @@ extern (C++) struct BladeGeometryChunk {
 	 +/
 	Chunk alpha_0;
 	/++
-	 +	Blade quarter chord sweep angle
+	 +	Blade quarter chord sweep angle, atan(dxi/dr)
 	 +/
 	Chunk sweep;
 
 	/++
-	 +	Blade local normalized x offset;
+	 +	Quarter chord offset over the rotor radius along the blade frame's y;
 	 +/
 	Chunk xi;
 
 	/++
-	 +	Blade local normalized x offset derivative;
+	 +	Blade local normalized x offset derivative. Not used: the slope of the
+	 +	quarter chord is taken from sweep;
 	 +/
 	Chunk xi_p;
 
@@ -894,6 +895,9 @@ extern (C++) struct BladeGeometryT(ArrayContainer AC) {
 		this.azimuth_offset = azimuth_offset;
 		this.average_chord = average_chord;
 		this.r_c = r_c;
+
+		// Unswept unless set_sweep says otherwise.
+		foreach(ref chunk; chunks) chunk.sweep[] = 0;
 	}
 
 	// Every way of copying a blade copies the same fields.
@@ -1172,6 +1176,12 @@ void compute_blade_vectors(BG)(auto ref BG blade) {
 }
 
 
+/++
+ +	Sweep angle of the quarter-chord line, atan(dxi/dr): positive where it turns
+ +	toward +y of the blade frame going outboard. For counter-clockwise rotation
+ +	that is toward the leading edge, so a swept-back tip's is negative; for
+ +	clockwise rotation it is aft.
+ +/
 double[] sweep_from_quarter_chord(double[] r, double[] xi) {
 	double[] sweep = new double[xi.length];
 
@@ -1190,7 +1200,7 @@ double[] sweep_from_quarter_chord(double[] r, double[] xi) {
 		}
 
 		static import std.math;
-		sweep[idx] = std.math.atan(-rise/run);
+		sweep[idx] = std.math.atan(rise/run);
 	}
 
 	return sweep;
@@ -1418,4 +1428,29 @@ unittest {
 	assertThrown(g.set_near_wake("near_wake", 0.5, 3, 1.5, 1.0e-8, 50, 0, false, 1, 1, double.nan));
 	assertNotThrown(g.set_near_wake("near_wake", 0.5));
 	assert(g.near_wake.angle == 0.5);
+}
+
+unittest {
+	// The span vector of a swept blade lies along its quarter-chord line.
+	import std.math : abs, hypot;
+	enum size_t N = 16;
+	foreach(slope; [-0.6, 0.0, 0.6]) {
+		auto blade = BladeGeometryT!(ArrayContainer.none)(N, 0.0, 0.06, null, 0.2);
+		auto r = new double[N], xi = new double[N], twist = new double[N];
+		foreach(i; 0..N) {
+			r[i] = 0.2 + 0.8*(i + 0.5)/N;
+			xi[i] = slope*r[i];
+			twist[i] = 0.1;
+		}
+		blade.set_geometry_array!"r"(r);
+		blade.set_geometry_array!"xi"(xi);
+		blade.set_geometry_array!"twist"(twist);
+		blade.set_geometry_array!"sweep"(sweep_from_quarter_chord(r, xi));
+		compute_blade_vectors(blade);
+		foreach(ref chunk; blade.chunks) foreach(k; 0..chunk_size) {
+			assert(abs(chunk.af_norm[0][k] - 1.0/hypot(1.0, slope)) < 1.0e-6);
+			assert(abs(chunk.af_norm[1][k] - slope/hypot(1.0, slope)) < 1.0e-6);
+			assert(abs(chunk.af_norm[2][k]) < 1.0e-6);
+		}
+	}
 }

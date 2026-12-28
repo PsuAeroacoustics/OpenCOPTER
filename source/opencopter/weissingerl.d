@@ -51,6 +51,12 @@ private auto P(double xi_y, double xi_eta, double y, double eta, double local_as
 	}
 }
 
+/++
+ +	Bound-vortex kernel of the Weissinger-L downwash. In both kernels lengths
+ +	along the wind are in chords of the collocation section and positive aft:
+ +	xi_y and xi_eta are the quarter chord's there and at eta, and xi_p_eta its
+ +	slope with eta.
+ +/
 private auto R(double xi_y, double xi_eta, double xi_p_eta, double y, double eta, double local_aspect) {
 	immutable numerator = xi_y - xi_eta + 0.5 + xi_p_eta*(eta - y);
 	immutable denominator = (
@@ -306,13 +312,14 @@ struct WeissingerL(ArrayContainer AC) {
 			immutable eta_ch_idx2 = eta_idx2/chunk_size;
 			immutable eta_c_idx2 = eta_idx2%chunk_size;
 
-			immutable true_chord_eta1 = blade.chunks[eta_ch_idx1].chord[eta_c_idx1]*radius;
-			immutable x_eta1 = direction*blade.chunks[eta_ch_idx1].xi[eta_c_idx1]*radius;
-			immutable xp_eta1 = blade.chunks[eta_ch_idx1].xi_p[eta_c_idx1]*radius;
+			// The quarter chord's offset and its slope with eta, positive aft.
+			// xi is along the blade frame's y, the way the blade moves for
+			// direction 1 and against it for -1.
+			immutable x_eta1 = -direction*blade.chunks[eta_ch_idx1].xi[eta_c_idx1]*radius;
+			immutable xp_eta1 = -direction*tan(blade.chunks[eta_ch_idx1].sweep[eta_c_idx1])*0.5*blade.blade_length;
 
-			immutable true_chord_eta2 = blade.chunks[eta_ch_idx2].chord[eta_c_idx2]*radius;
-			immutable x_eta2 = direction*blade.chunks[eta_ch_idx2].xi[eta_c_idx2]*radius;
-			immutable xp_eta2 = blade.chunks[eta_ch_idx2].xi_p[eta_c_idx2]*radius;
+			immutable x_eta2 = -direction*blade.chunks[eta_ch_idx2].xi[eta_c_idx2]*radius;
+			immutable xp_eta2 = -direction*tan(blade.chunks[eta_ch_idx2].sweep[eta_c_idx2])*0.5*blade.blade_length;
 
 			immutable d = y_array[eta_idx2] - y_array[eta_idx1];
 
@@ -321,11 +328,10 @@ struct WeissingerL(ArrayContainer AC) {
 			immutable w1 = inboard ? 0.0 : outboard ? 1.0 : abs(y_array[eta_idx1] - eta_mu)/d;
 
 			immutable x = w2*x_eta1 + w1*x_eta2;
-			immutable true_chord_eta = w2*true_chord_eta1 + w1*true_chord_eta2;
 			immutable xi_p_eta = w2*xp_eta1 + w1*xp_eta2;
 
 			eta_mus[mu_idx] = eta_mu;
-			xi_etas[mu_idx] = x/true_chord_eta;
+			xi_etas[mu_idx] = x;
 			xi_p_etas[mu_idx] = xi_p_eta;
 			sin_psi_mus[mu_idx] = sin(psi_mu);
 		}
@@ -353,7 +359,7 @@ struct WeissingerL(ArrayContainer AC) {
 				immutable y = y_array[v];
 
 				immutable true_chord = blade.chunks[ch1].chord[c1]*radius;
-				immutable xi_y = direction*blade.chunks[ch1].xi[c1]*radius/true_chord;
+				immutable xi_y = -direction*blade.chunks[ch1].xi[c1]*radius/true_chord;
 
 				immutable psi_v = psi_vs[v];
 
@@ -384,8 +390,8 @@ struct WeissingerL(ArrayContainer AC) {
 				}
 				foreach(mu_idx; 0..num_mu) {
 					Qs[mu_idx] = far_end(eta_mus[mu_idx]);
-					Ps[mu_idx] = P(xi_y, xi_etas[mu_idx], y, eta_mus[mu_idx], local_aspect, trailer_length(eta_mus[mu_idx]));
-					Rs[mu_idx] = R(xi_y, xi_etas[mu_idx], xi_p_etas[mu_idx], y, eta_mus[mu_idx], local_aspect);
+					Ps[mu_idx] = P(xi_y, xi_etas[mu_idx]/true_chord, y, eta_mus[mu_idx], local_aspect, trailer_length(eta_mus[mu_idx]));
+					Rs[mu_idx] = R(xi_y, xi_etas[mu_idx]/true_chord, xi_p_etas[mu_idx]/true_chord, y, eta_mus[mu_idx], local_aspect);
 				}
 
 				foreach(ch2; 0..chunks) {
@@ -522,7 +528,7 @@ version(unittest) {
 		blade.blade_length = R*(1.0 - r_c);
 		blade.near_wake.model = model;
 		blade.near_wake.angle = angle;
-		foreach(ref ch; blade.chunks) { ch.chord[] = c; ch.xi[] = 0; ch.xi_p[] = 0; ch.twist[] = 0; }
+		foreach(ref ch; blade.chunks) { ch.chord[] = c; ch.xi[] = 0; ch.xi_p[] = 0; ch.sweep[] = 0; ch.twist[] = 0; }
 		auto wl = WeissingerL!(ArrayContainer.none)(N, blade, R, 1.0);
 		immutable alpha = 0.05;
 		auto rhs = new double[N];
@@ -576,7 +582,7 @@ unittest {
 		blade.blade_length = b;
 		blade.near_wake.model = BoundCirculationModel.near_wake;
 		blade.near_wake.angle = angle;
-		foreach(ref ch; blade.chunks) { ch.chord[] = c; ch.xi[] = 0; ch.xi_p[] = 0; ch.twist[] = 0; }
+		foreach(ref ch; blade.chunks) { ch.chord[] = c; ch.xi[] = 0; ch.xi_p[] = 0; ch.sweep[] = 0; ch.twist[] = 0; }
 		auto wl = WeissingerL!(ArrayContainer.none)(N, blade, R, 1.0);
 		auto g = new double[N], speed = new double[N], y = new double[N];
 		auto active = new bool[N];
@@ -614,7 +620,7 @@ unittest {
 	auto blade = BladeGeometryT!(ArrayContainer.none)(N, 0.0, c, null, r_c);
 	blade.blade_length = R*(1.0 - r_c);
 	blade.near_wake.model = BoundCirculationModel.near_wake;
-	foreach(ref ch; blade.chunks) { ch.chord[] = c; ch.xi[] = 0; ch.xi_p[] = 0; ch.twist[] = 0; }
+	foreach(ref ch; blade.chunks) { ch.chord[] = c; ch.xi[] = 0; ch.xi_p[] = 0; ch.sweep[] = 0; ch.twist[] = 0; }
 	auto wl = WeissingerL!(ArrayContainer.none)(N, blade, R, 1.0);
 	auto A = wl.influence_matrix;
 	auto rhs = new double[N];
@@ -646,4 +652,77 @@ unittest {
 	g0[] = 1;
 	wl.solve_active(rhs, active, g0);
 	foreach(v; g0) assert(v == 0.0);
+}
+
+unittest {
+	// A tapered tip swept 30 deg from 0.95 R (the HVAB rotor's) in a uniform
+	// stream, against a horseshoe-vortex lattice on the same quarter-chord
+	// line, for sweep aft and forward and either direction of rotation.
+	import std.math : PI, abs, cos, tan;
+	enum size_t N = 48, M = 128;
+	immutable double R = 1.6891, r_c = 0.14, b = R*(1.0 - r_c), root_chord = 0.1384, alpha = 0.05;
+	double chord(double r) { return r > 0.95 ? root_chord*(1.0 - 0.4*(r - 0.95)/0.05) : root_chord; }
+
+	// The near wake is short enough in the second case for its end to matter.
+	foreach(angle; [double.infinity, 0.1]) foreach(aft; [1.0, -1.0]) {
+		double offset(double r) { return r > 0.95 ? aft*tan(PI/6)*(r - 0.95)*R : 0.0; }
+
+		double[N][2] lift;
+		auto station = new double[N];
+		foreach(i; 0..N) station[i] = r_c + 0.5*(1.0 + cos((N - i)*PI/(N + 1.0)))*(1.0 - r_c);
+		foreach(d_idx, direction; [1.0, -1.0]) {
+			auto blade = BladeGeometryT!(ArrayContainer.none)(N, 0.0, root_chord/R, null, r_c);
+			blade.blade_length = b;
+			blade.near_wake.model = BoundCirculationModel.near_wake;
+			blade.near_wake.angle = angle;
+			auto xi = new double[N];
+			foreach(i, r; station) {
+				xi[i] = -direction*offset(r)/R;
+				blade.chunks[i/chunk_size].chord[i%chunk_size] = chord(r)/R;
+				blade.chunks[i/chunk_size].xi[i%chunk_size] = xi[i];
+			}
+			blade.set_geometry_array!"sweep"(sweep_from_quarter_chord(station, xi));
+			auto wl = WeissingerL!(ArrayContainer.none)(N, blade, R, direction);
+			auto rhs = new double[N], g = new double[N];
+			rhs[] = alpha;
+			wl.solve(rhs, g);
+			foreach(i, r; station) lift[d_idx][i] = g[i]*b/chord(r)/(2.0*PI*alpha);
+		}
+
+		// The lattice: x aft, y along the span, circulation from flow tangency
+		// at three quarters of the chord.
+		double segment(double px, double py, double x1, double y1, double x2, double y2) {
+			immutable double ax = px - x1, ay = py - y1, bx = px - x2, by = py - y2;
+			immutable double cross = ax*by - ay*bx, r1 = sqrt(ax*ax + ay*ay), r2 = sqrt(bx*bx + by*by);
+			if(abs(cross) < 1.0e-14) return 0;
+			return ((x2 - x1)*(ax/r1 - bx/r2) + (y2 - y1)*(ay/r1 - by/r2))/(4.0*PI*cross);
+		}
+		double at(double psi) { return r_c + 0.5*(1.0 - cos(psi))*(1.0 - r_c); }
+		auto w = new double[][](M, M);
+		auto gamma = new double[M], middle = new double[M];
+		auto pivot = new size_t[M];
+		foreach(i; 0..M) {
+			middle[i] = at((i + 0.5)*PI/M);
+			immutable double px = offset(middle[i]) + 0.5*chord(middle[i]), py = middle[i]*R;
+			foreach(j; 0..M) {
+				immutable double r1 = at(j*PI/M), r2 = at((j + 1)*PI/M);
+				immutable double x1 = offset(r1), x2 = offset(r2), y1 = r1*R, y2 = r2*R;
+				double trailer(double r) { return angle < double.infinity ? fmax(chord(middle[i]), r*R*angle) : 1.0e4; }
+				w[i][j] = -(segment(px, py, x1 + trailer(r1), y1, x1, y1) + segment(px, py, x1, y1, x2, y2) + segment(px, py, x2, y2, x2 + trailer(r2), y2));
+			}
+			gamma[i] = alpha;
+		}
+		lu_factor(w, pivot);
+		lu_solve(w, pivot, gamma);
+
+		foreach(i, r; station) {
+			if(r < 0.3 || r > 0.985) continue;
+			size_t j = 0;
+			while(middle[j + 1] < r) j++;
+			immutable double f = (r - middle[j])/(middle[j + 1] - middle[j]);
+			immutable double lattice = 2.0*((1.0 - f)*abs(gamma[j])/chord(middle[j]) + f*abs(gamma[j + 1])/chord(middle[j + 1]))/(2.0*PI*alpha);
+			assert(abs(lift[0][i]/lattice - 1.0) < 0.005, "swept tip against the lattice");
+			assert(abs(lift[1][i] - lift[0][i]) < 1.0e-12, "either direction of rotation");
+		}
+	}
 }

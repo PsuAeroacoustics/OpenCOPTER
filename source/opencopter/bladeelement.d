@@ -413,7 +413,8 @@ NearWakeSolveStatus solve_near_wake_circulation(BG, BS, RG, RIS)(auto ref BG bla
 	auto seed = work.seed;
 	foreach(chunk_idx; 0..num_chunks) seed[chunk_idx*chunk_size..(chunk_idx + 1)*chunk_size] = blade_state.chunks[chunk_idx].cl_offset[];
 
-	// Per-station quantities. k = (b/c)/R turns g/u into a lift coefficient.
+	// Per-station quantities. k = (b/c)/R turns g/u into a lift coefficient; c
+	// is the chord across the quarter-chord line, as u is the wind across it.
 	// The circulation is linear in the angle the section is linearized
 	// about, lin_aoa, measured from its zero-lift angle lin_alpha_0. In
 	// reverse flow (|aoa| > 90 deg) the air meets the trailing edge first:
@@ -441,7 +442,7 @@ NearWakeSolveStatus solve_near_wake_circulation(BG, BS, RG, RIS)(auto ref BG bla
 			reversed[i] = abs(aoa[i]) > 0.5*PI;
 			lin_aoa[i] = reversed[i] ? aoa[i] - std.math.copysign(PI, aoa[i]) : aoa[i];
 			lin_alpha_0[i] = reversed[i] ? -alpha_0[i] : alpha_0[i];
-			k_lift[i] = blade.blade_length/(blade.chunks[chunk_idx].chord[k]*rotor.radius);
+			k_lift[i] = blade.blade_length/(blade.chunks[chunk_idx].chord[k]*std.math.cos(blade.chunks[chunk_idx].sweep[k])*rotor.radius);
 			// Stations with almost no onset flow carry no circulation; see
 			// near_wake_min_onset_speed. They are left out of the coupled
 			// system, not just given a zero right-hand side, so their
@@ -986,7 +987,11 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 			u_p_flap[] += (*flap_velocity)[];
 		}
 
-		immutable Chunk theta = (pitch_val + twist[])[]*cos_sweep[];
+		// u_t is the wind across the quarter-chord line, slower than the wind by
+		// cos_sweep, while the pitch turns the section out of the whole wind. The
+		// pitch does not move the quarter-chord line, so on a swept section this is
+		// exact only without radial wind.
+		immutable Chunk theta = (pitch_val + twist[])[]/cos_sweep[];
 		immutable SectionKinematics kinematics = section_kinematics(u_p_air, u_t, theta, u_p_flap);
 		immutable Chunk u_p = kinematics.u_p;
 
@@ -997,12 +1002,14 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 		blade_state.chunks[chunk_idx].inflow_angle[] = kinematics.inflow_angle[];
 		blade_state.chunks[chunk_idx].aoa[] = kinematics.aoa[];
 
-		// The rates of the pitch and the elastic twist, as theta takes the angles.
+		// The rates of the pitch and the elastic twist. The section is half a chord
+		// long along the wind from its quarter to its three-quarter chord however it
+		// is swept, so its velocity there needs no factor of the sweep.
 		Chunk theta_dot = pitch_rate;
 		if(auto twist_rate = rotor_input.station_input!"twist_rate"(blade_idx, chunk_idx)) {
 			theta_dot[] += (*twist_rate)[];
 		}
-		theta_dot[] *= cos_sweep[]/abs(omega);
+		theta_dot[] /= abs(omega);
 		blade_state.chunks[chunk_idx].aoa_rate = pitch_rate_angle(u_p, u_t, kinematics.aoa, blade.chunks[chunk_idx].chord, theta_dot);
 
 		debug writeln("aoa: ", blade_state.chunks[chunk_idx].aoa);
@@ -1544,6 +1551,7 @@ version(unittest) {
 				blade.chunks[e/chunk_size].chord[e%chunk_size] = c;
 				blade.chunks[e/chunk_size].xi[e%chunk_size] = 0;
 				blade.chunks[e/chunk_size].xi_p[e%chunk_size] = 0;
+				blade.chunks[e/chunk_size].sweep[e%chunk_size] = 0;
 				blade.chunks[e/chunk_size].twist[e%chunk_size] = 0;
 			}
 			state = BladeState(n/chunk_size, blade, R, 1.0);
@@ -1895,4 +1903,32 @@ unittest {
 			foreach(e; 0..48) assert(isClose(fx.state.circulation_model.solved_gamma[e], expected[e], 1.0e-4));
 		}
 	}
+}
+
+unittest {
+	// A blade swept as a whole, in a wind U: the lift of the section's table,
+	// from the wind U cos(sweep) across the quarter chord, is rho U Gamma per
+	// unit radius, and at mid-span falls as cos(sweep).
+	static import std.math;
+	immutable double U = 0.7, angle = 0.04;
+	double lift(double sweep) {
+		auto fx = NearWakeFixture(48);
+		immutable double cs = cos(sweep);
+		foreach(e; 0..fx.n) {
+			fx.blade.chunks[e/chunk_size].xi[e%chunk_size] = std.math.tan(sweep)*fx.r[e];
+			fx.blade.chunks[e/chunk_size].sweep[e%chunk_size] = sweep;
+		}
+		// The influence matrix is the state's, from the geometry it is built with.
+		fx.state = BladeState(fx.n/chunk_size, fx.blade, fx.R, 1.0);
+		fx.set(e => U*cs, e => 0.0, e => 0.0, e => fx.airfoil.alpha_0 + angle/cs);
+		assert(fx.solve == NearWakeSolveStatus.converged);
+		foreach(e; 0..fx.n) {
+			immutable double table = 0.5*U*U*cs*cs*fx.c*fx.airfoil.cl(fx.state.chunks[e/chunk_size].aoa_eff[e%chunk_size]);
+			immutable double joukowski = U*fx.state.circulation_model.solved_gamma[e]/(fx.R*fx.R*fx.input.angular_velocity);
+			assert(abs(table - joukowski) < 1.0e-6*abs(joukowski), "table lift is rho U Gamma");
+		}
+		return fx.state.circulation_model.solved_gamma[fx.n/2];
+	}
+	immutable double straight = lift(0.0);
+	foreach(sweep; [PI/6, -PI/6]) assert(abs(lift(sweep)/straight/cos(PI/6) - 1.0) < 0.03, "sheared wing");
 }

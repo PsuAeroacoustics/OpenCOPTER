@@ -83,6 +83,10 @@ static OC_RotorGeometry* create_rotor_with_blades(size_t num_blades, double radi
         for (int k = 0; k < (int)num_elements; ++k) xi_data[k] = 0.0;
         oc_blade_geometry_set_xi(blades[i], xi_data, num_elements);
 
+        double sweep_data[num_elements];
+        for (int k = 0; k < (int)num_elements; ++k) sweep_data[k] = 0.0;
+        oc_blade_geometry_set_sweep(blades[i], sweep_data, num_elements);
+
         double xi_p_data[num_elements];
         for (int k = 0; k < (int)num_elements; ++k) xi_p_data[k] = 0.0;
         oc_blade_geometry_set_xi_p(blades[i], xi_p_data, num_elements);
