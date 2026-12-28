@@ -1026,7 +1026,7 @@ unittest {
 				immutable Chunk adjusted_r = blade.chunks[chunk_idx].r[] - blade.r_c;
 				local_blade_pos[0][] = adjusted_r[]*ac.rotors[rotor_idx].radius;
 				local_blade_pos[1][] = blade.chunks[chunk_idx].xi[]*ac.rotors[rotor_idx].radius;
-				local_blade_pos[1][] = 0;
+				local_blade_pos[2][] = 0;
 				local_blade_pos[3][] = 1;
 
 				auto global_blade_pos = blade.frame.global_matrix * local_blade_pos;

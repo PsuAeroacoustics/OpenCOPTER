@@ -401,12 +401,27 @@ def generate_wopwop_namelist(atmo, dt, V_inf, iterations, aoa, t_min, t_max, nt,
 
 	return namelist
 
+def loading_line_ratio(r, xi):
+	"""Radial spacing of a blade's stations over their spacing along the quarter chord.
+
+	WOPWOP takes the loads of the lifting line per unit length of the line, and
+	weights each station by half the distance to its neighbours; the loads of the
+	aerodynamics are per unit radius. One where the blade is not swept. r and xi are
+	over the same length.
+	"""
+	dr = np.abs(np.diff(r))
+	ds = np.hypot(dr, np.diff(xi))
+	def at_stations(d):
+		return np.concatenate(([d[0]], d[:-1] + d[1:], [d[-1]]))
+	return at_stations(dr)/at_stations(ds)
+
 def write_wopwop_geometry(airfoil_xsection, output_path, rotor, blade, include_thickness, omega):
 	print("Building wopwop geometry")
 
 	R = rotor.radius
 	r = get_r(blade)
-	x = get_xi(blade)
+	# The quarter chord's offset is over the rotor radius too, along the patch's y.
+	x = [R*_x for _x in get_xi(blade)]
 
 	r = [_r - blade.r_c for _r in r]
 

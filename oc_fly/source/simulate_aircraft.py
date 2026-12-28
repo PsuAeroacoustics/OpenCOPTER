@@ -663,7 +663,7 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 				distributed_twist.setdefault((rotor_idx, blade_idx), []).append((list(twist['cos']), list(twist.get('sin', [])), r_start))
 
 		z_loading = np.zeros(elements, dtype=np.single)
-		x_loading = np.zeros(elements, dtype=np.single)
+		radial_loading = np.zeros(elements)
 		y_loading = np.zeros(elements, dtype=np.single)
 		aoa_array = np.zeros(elements, dtype=np.single)
 		u_t = np.zeros(elements, dtype=np.single)
@@ -1248,19 +1248,23 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 									wake_element_found[rotor_idx][t_idx] = True
 									wake_element_blade[rotor_idx, t_idx] = blade_idx
 
-						# WOPWOP takes the force on the blade (not on the fluid), per
-						# unit span, in the patch frame: x along the span, y the
-						# direction of rotation for positive omega, z normal to the
-						# rotor plane. The patch frame carries no blade pitch, so
-						# the loads are thrust and the in-plane force resisting
-						# rotation.
+						# WOPWOP takes the force on the blade (not on the fluid), in the
+						# patch frame: x along the span, y the direction of rotation
+						# for positive omega, z normal to the rotor plane. The patch
+						# frame carries no blade pitch, so the loads are thrust, the
+						# in-plane force resisting rotation and the outward force
+						# along the span.
 						fill_dC_Tf(blade, z_loading)
 						fill_dC_Dbf(blade, y_loading)
+						fill_dC_R(blade, radial_loading)
 
-						load_scale = atmo.density*math.pi*radii[rotor_idx]**3.0*abs(omegas[rotor_idx])**2.0
+						# WOPWOP's loads are per unit length of the lifting line.
+						blade_geometry = vehicle.aircraft.rotors[rotor_idx].blades[blade_idx]
+						line_ratio = wopwop_input_files_generator.loading_line_ratio(get_r(blade_geometry), get_xi(blade_geometry))
+						load_scale = atmo.density*math.pi*radii[rotor_idx]**3.0*abs(omegas[rotor_idx])**2.0*line_ratio
 						loading_data.set_z_loading_array((z_loading*load_scale).astype(np.float32))
 						loading_data.set_y_loading_array((-math.copysign(1.0, omegas[rotor_idx])*load_scale*y_loading).astype(np.float32))
-						loading_data.set_x_loading_array(x_loading)
+						loading_data.set_x_loading_array((radial_loading*load_scale).astype(np.float32))
 						append_loading_data(loading_files[rotor_idx][blade_idx], loading_data)
 
 						real_c = radii[rotor_idx]*np.asarray(get_chord(vehicle.aircraft.rotors[rotor_idx].blades[blade_idx]), dtype=np.single)
@@ -1682,11 +1686,13 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 		result_dictionary["blade_load_dC_Db"] = blade_load_dC_Db
 		result_dictionary["blade_load_azimuth"] = blade_load_azimuth
 		# The spanwise force, outward, normalised as dC_T: the force of the
-		# flow along the span, zero without yawed flow.
+		# flow along the span (yawed flow) and, on a swept blade, the spanwise
+		# part of the sections' lift and drag.
 		result_dictionary["blade_load_dC_R"] = blade_load_dC_R
 		# Each blade's totals, root end included (rotor x blade x step x 5):
 		# C_T, C_Db, C_R, and the moments about the hub C_My (of the normal
-		# force) and C_Mz (of the in-plane force).
+		# force) and C_Mz (of the in-plane force), each with that of the spanwise
+		# force at a swept quarter chord's offset.
 		result_dictionary["blade_load_totals"] = blade_load_totals
 		# The section velocities, on Omega R (u_p positive down through the
 		# disk), and the effective angle of attack the polar is read at, rad.

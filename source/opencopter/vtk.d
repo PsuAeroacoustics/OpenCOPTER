@@ -729,12 +729,9 @@ void write_rotor_surface_vtu(RS, RG)(string base_filename, size_t iteration, siz
 		size_t id = 0;
 		foreach(blade_idx, ref blade; rotor_state.blade_states) {
 			foreach(chunk_idx, ref chunk; blade.chunks) {
-				immutable Chunk sweep = rotor_geom.blades[blade_idx].chunks[chunk_idx].sweep;
 				immutable Chunk chords = rotor_geom.blades[blade_idx].chunks[chunk_idx].chord;
 				foreach(c_idx; 0..chunk_size) {
-					// theta is the pitch over the cosine of the sweep.
-					immutable double pitch = chunk.theta[c_idx]*std.math.cos(sweep[c_idx]);
-					auto axes = section_axes(*blade.load_frame, pitch);
+					auto axes = section_axes(*blade.load_frame, chunk.theta[c_idx]);
 					immutable double chord = chords[c_idx]*rotor_geom.radius;
 					immutable double[surface_fields.length] values = [
 						chunk.dC_T[c_idx], chunk.dC_N[c_idx], chunk.dC_D[c_idx], chunk.gamma[c_idx],

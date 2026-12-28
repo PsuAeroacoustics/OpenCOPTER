@@ -1330,8 +1330,6 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 		tau_c[] = 0;
 		tau_s[] = 0;
 
-		immutable omega_sgn = sgn(omega);
-
 		immutable tip_vel = rotor.radius*abs(omega);
 		immutable v_inf = rotor_state.advance_ratio*tip_vel;
 
@@ -1366,8 +1364,9 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 				(m, n, idx) {
 					immutable double scale = load_scale(m);
 					foreach(c_idx, ref chunk; rotor.blades[b_idx].chunks) {
-						Chunk atan_num = -omega_sgn*chunk.xi[];
-						immutable Chunk psi_r = atan2(atan_num, chunk.r);
+						// xi is along the blade frame's y, which leads the blade's
+						// azimuth for either direction of rotation.
+						immutable Chunk psi_r = atan2(chunk.xi, chunk.r);
 						immutable Chunk mpsi = m.to!double*(-blade_state.azimuth - psi_r[]);
 
 						Chunk cos_mpsi;
@@ -1416,8 +1415,9 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 				(m, n, idx) {
 					immutable double scale = load_scale(m);
 					foreach(c_idx, ref chunk; rotor.blades[b_idx].chunks) {
-						Chunk atan_num = -omega_sgn*chunk.xi[];
-						immutable Chunk psi_r = atan2(atan_num, chunk.r);
+						// xi is along the blade frame's y, which leads the blade's
+						// azimuth for either direction of rotation.
+						immutable Chunk psi_r = atan2(chunk.xi, chunk.r);
 						immutable Chunk mpsi = m.to!double*(-blade_state.azimuth - psi_r[]);
 
 						Chunk cos_mpsi;
@@ -2062,6 +2062,40 @@ unittest {
 	}
 	assert(isClose(far[1], 1.0, 0.03));
 	assert(isClose(far[0], 2.0/PI, 0.03));
+}
+
+unittest {
+	// The loads of a swept blade act at the azimuth of their stations: a
+	// quarter chord on a line at an angle to the blade's azimuth loads the
+	// disk as a straight blade that much further round, for either direction
+	// of rotation.
+	import opencopter.aircraft : BladeLoadFrame;
+	static struct TestChunk { Chunk dC_T; }
+	static struct TestBlade { BladeLoadFrame* load_frame; TestChunk[] chunks; double azimuth; }
+	static struct TestRotor { double advance_ratio = 0; TestBlade[] blade_states; }
+	immutable double angle = 0.3;
+	foreach(omega; [109.12, -109.12]) {
+		double[][2] tau;
+		foreach(swept; 0..2) {
+			auto hp = test_huang_peters(6, 4);
+			hp.omega = omega;
+			TestRotor loads;
+			foreach(b_idx; 0..4) {
+				// Unequal azimuths, so that no harmonic cancels.
+				TestBlade blade = { load_frame: new BladeLoadFrame, azimuth: 0.3 + 0.4*b_idx*b_idx + (swept ? 0.0 : angle) };
+				foreach(ref chunk; hp.rotor.blades[b_idx].chunks) {
+					chunk.xi[] = chunk.r[]*(swept ? tan(angle) : 0.0);
+					TestChunk test_chunk;
+					test_chunk.dC_T[] = 0.01*chunk.r[]*chunk.r[];
+					blade.chunks ~= test_chunk;
+				}
+				loads.blade_states ~= blade;
+			}
+			hp.compute_loading(loads);
+			tau[swept] = hp.tau_c[].dup ~ hp.tau_s[].dup;
+		}
+		foreach(i; 0..tau[0].length) assert(isClose(tau[1][i], tau[0][i], 1.0e-9, 1.0e-12));
+	}
 }
 
 version(unittest) private void in_plane_test_state(HuangPetersInflow hp, double mu, double mu_z, double average_inflow, size_t load_idx) {

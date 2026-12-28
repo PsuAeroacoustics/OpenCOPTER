@@ -303,7 +303,8 @@ extern (C++) struct BladeStateChunk {
 	/++
 	 +	Spanwise in-plane force, along the blade's span axis and positive
 	 +	outward, normalised as dC_T: the force of the flow along the span
-	 +	(see BladeAirfoil.yawed_flow). Zero without yawed flow.
+	 +	(see BladeAirfoil.yawed_flow) and, on a swept section, the spanwise
+	 +	part of its lift and drag.
 	 +/
 	Chunk dC_R;
 	/++
@@ -525,6 +526,7 @@ extern (C++) struct BladeStateT(ArrayContainer AC) {
 		this.C_Q = blade.C_Q;
 		this.C_L = blade.C_L;
 		this.C_D = blade.C_D;
+		this.C_Mx = blade.C_Mx;
 		this.C_Mz = blade.C_Mz;
 		this.C_My = blade.C_My;
 		this.C_Db = blade.C_Db;
@@ -541,6 +543,7 @@ extern (C++) struct BladeStateT(ArrayContainer AC) {
 		this.C_Q = blade.C_Q;
 		this.C_L = blade.C_L;
 		this.C_D = blade.C_D;
+		this.C_Mx = blade.C_Mx;
 		this.C_Mz = blade.C_Mz;
 		this.C_My = blade.C_My;
 		this.C_Db = blade.C_Db;
@@ -557,6 +560,7 @@ extern (C++) struct BladeStateT(ArrayContainer AC) {
 		this.C_Q = blade.C_Q;
 		this.C_L = blade.C_L;
 		this.C_D = blade.C_D;
+		this.C_Mx = blade.C_Mx;
 		this.C_Mz = blade.C_Mz;
 		this.C_My = blade.C_My;
 		this.C_Db = blade.C_Db;
@@ -586,6 +590,8 @@ extern (C++) struct BladeStateT(ArrayContainer AC) {
 	double C_D;
 	double C_Mz;
 	double C_My;
+	/// Moment about the blade frame's x axis, from the offset of a swept quarter chord.
+	double C_Mx = 0.0;
 	/++
 	 +	In-plane forces of the blade: against the rotation (the integral of
 	 +	dC_Db) and spanwise, outward (of dC_R). With C_T, C_My and C_Mz they

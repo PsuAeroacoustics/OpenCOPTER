@@ -113,6 +113,9 @@ def build_flight_case(aircraft, flight_condition, computational_parameters, resu
 				x = get_xi(blade)
 				x = [-_x for _x in x]
 				set_xi(blade, x)
+				# The sweep is the angle of that line.
+				set_sweep(blade, sweep_from_quarter_chord(get_r(blade), x))
+				compute_blade_vectors(blade)
 
 	
 	#omegas =  np.asarray([flight_condition["omegas"][r_idx] for r_idx in range(num_rotors)])

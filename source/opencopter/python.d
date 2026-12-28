@@ -2859,7 +2859,7 @@ extern(C) void PydMain() {
 		Member!("x", Docstring!q{The current x position of the blade in world space}),
 		Member!("y", Docstring!q{The current y position of the blade in world space}),
 		Member!("z", Docstring!q{The current z position of the blade in world space}),
-		Member!("theta", Docstring!q{The current pitch of the section across the quarter-chord line, the pitch over the cosine of the sweep}),
+		Member!("theta", Docstring!q{The current pitch of the spanwise element with its twist; aoa and inflow_angle of a swept section are across the quarter chord and do not add up to it}),
 		Member!("d_gamma", Docstring!q{Spanwise change in circulation}),
 		Member!("gamma", Docstring!q{Spanwise circulation}),
 	);
@@ -2898,8 +2898,9 @@ extern(C) void PydMain() {
 		Member!("C_D", Docstring!q{The current drag coefficient contribution from this blade}),
 		Member!("C_Mz", Docstring!q{The current z moment coefficient contribution from this blade in the blade frame of reference}),
 		Member!("C_My", Docstring!q{The current y moment coefficient contribution from this blade in the blade frame of reference}),
+		Member!("C_Mx", Docstring!q{The current x moment coefficient contribution from this blade in the blade frame of reference, from the offset of a swept quarter chord}),
 		Member!("C_Db", Docstring!q{The in-plane force of this blade, against the rotation, root end included}),
-		Member!("C_R", Docstring!q{The spanwise in-plane force of this blade, outward (zero without yawed flow)})
+		Member!("C_R", Docstring!q{The spanwise in-plane force of this blade, outward (from yawed flow and swept sections)})
 	);
 
 	wrap_struct!(
