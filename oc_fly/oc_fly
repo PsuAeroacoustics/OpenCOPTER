@@ -90,23 +90,12 @@ def build_flight_case(aircraft, flight_condition, computational_parameters, resu
 	V_inf = flight_condition["V_inf"]
 	wake_dists = np.zeros(num_rotors)
 	
-	omegas_with_frame_name = []
-	for m in motions:
-		if ('blade_element_func' in m) and (m['blade_element_func'] == "rotation"):
-			omegas_with_frame_name.append((m['frame'], m['omega']))
+	# Reject bad settings now: in the child process that runs the case, an error
+	# would leave oc_fly waiting for its result.
+	omegas = compute_aero.rotor_speeds(motions, rotorcraft_system.rotors)
+	compute_aero.shed_wake_counts(computational_parameters, omegas)
+	compute_aero.simulate_aircraft.convergence_settings(computational_parameters)
 
-	# Reject shed wake settings the wake cannot hold now: in the child process
-	# that runs the case, an error would leave oc_fly waiting for its result.
-	compute_aero.shed_wake_counts(computational_parameters, [omega for _, omega in omegas_with_frame_name])
-
-	omegas = []
-	for rotor in rotorcraft_system.rotors:
-		matched_frames = list(filter(lambda x: x[0] == rotor.frame.name, omegas_with_frame_name))
-		if len(matched_frames) > 0:
-			omegas.append(matched_frames[0][1])
-		 
-	omegas = np.asarray(omegas)
-	omegas = omegas[0:radii.size]
 	for rotor_idx, omega in enumerate(omegas):
 		for blade in rotorcraft_system.rotors[rotor_idx].blades:
 			if omega < 0:

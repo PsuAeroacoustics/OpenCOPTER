@@ -78,6 +78,17 @@ def elastic_twist_at_azimuth(a: list[float], b: list[float], azimuth: float):
 	"""The twist and its derivative by azimuth."""
 	return fourier_series(a, b, 1.0, azimuth)
 
+def convergence_settings(computational_parameters):
+	"""convergence_type, "wake" by default, and the component of the wake it
+	compares, "z" by default."""
+	convergence_type = computational_parameters.get('convergence_type', 'wake')
+	if convergence_type not in ('wake', 'trim', 'run_for'):
+		raise ValueError(f"convergence_type must be 'wake', 'trim' or 'run_for', not {convergence_type!r}")
+	orientation = computational_parameters.get('wake_convergence_orientation', 'z')
+	if orientation not in ('x', 'y', 'z'):
+		raise ValueError(f"wake_convergence_orientation must be 'x', 'y' or 'z', not {orientation!r}")
+	return convergence_type, orientation
+
 def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write_wake, output_base, vtu_output_path, wopwop_output_path, do_compute, flight_condition, computational_parameters, observer, acoustics, wake_lengths, results, wopwop_motion, bwi_params, geom_directory, blade_output = "both", component_dict = {}, fuselage = None):
 	if not path.isdir(wopwop_output_path):
 		makedirs(wopwop_output_path, exist_ok=True)
@@ -593,13 +604,7 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 
 	wake_trail_iterations = max(actual_wake_history)
 
-	convergence_type = 'wake'
-	if 'convergence_type' in computational_parameters:
-		convergence_type = computational_parameters['convergence_type']
-		if convergence_type == 'wake':
-			convergence_orientation = 'z'
-			if 'wake_convergence_orientation' in computational_parameters:
-				convergence_orientation = computational_parameters['wake_convergence_orientation']
+	convergence_type, convergence_orientation = convergence_settings(computational_parameters)
 
 	if 'psi_3' in flight_condition:
 		psi_3 = flight_condition['psi_3']*(math.pi/180.0)

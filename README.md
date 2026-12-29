@@ -568,7 +568,7 @@ The ```computational_parameters``` object has the following fields. Those not ma
 | ```shed_release_angle``` | The azimuth angle, degrees, between releases of a shed filament; at least ```d_psi``` |
 | ```r_0``` | An array with one value per rotor. The initial core radius of the tip vortices, average chords |
 | ```wake_trail_distance``` | Optional, default 4 for each. An array with one value per rotor. How far the wake is kept downstream, rotor radii; it is lengthened to pass the rotors behind it |
-| ```convergence_type``` | Give one of: ```"wake"```, run until the wake repeats; ```"trim"```, until the thrust and hub moments do; ```"run_for"```, for the number of revolutions in the flight condition's ```run_for``` |
+| ```convergence_type``` | Optional, default `"wake"`. ```"wake"```: run until the wake repeats; ```"trim"```, until the thrust and hub moments do; ```"run_for"```, for the number of revolutions in the flight condition's ```run_for``` |
 | ```convergence_criteria``` | The change over a revolution below which the run has converged. For ```"wake"```, the root-mean-square change of the height of the tip vortex of each rotor's first blade. It is not tested before the wake is full and two revolutions more. Needed with ```"run_for"``` too |
 | ```wake_convergence_orientation``` | Optional, default ```"z"```. The coordinate that the ```"wake"``` test compares |
 | ```convergence_rotor```, ```convergence_rev_multiple``` | Optional. The index of the only rotor the ```"wake"``` test looks at, by default all; and the revolutions between tests, default 1 |
@@ -584,7 +584,7 @@ The ```flight_conditions``` field is an array of ```flight_condition``` objects 
 | ```name``` | Name of the condition. Its output goes in a directory with this name |
 | ```aoa``` | The angle of attack of the aircraft, degrees, positive nose up |
 | ```density```, ```sos```, ```V_inf``` | The density of the air (kg/m<sup>3</sup>), the speed of sound and the freestream velocity (m/s) |
-| ```motion``` | The motions of the frames, below. Each rotor needs one with its speed, in the order of the rotors in the geometry file |
+| ```motion``` | The motions of the frames, below. Each rotor needs one with its speed, in any order |
 | ```c_t``` or ```T``` | Optional. An array of thrust coefficients, or thrusts (N), to trim each rotor to |
 | ```collective``` | Optional, default 3. An array of collective pitches, degrees, one per rotor. Held without ```c_t``` or ```T```, and the starting point of the trim with them |
 | ```c_mx``` and ```c_my```, or ```Mx``` and ```My``` | Optional. Arrays of hub moment coefficients, or moments (N m), to trim the cyclic pitch to. They need ```moment_trim_const```, an array of the trim's coupling constant |

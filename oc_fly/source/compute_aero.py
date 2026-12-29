@@ -777,6 +777,15 @@ def per_rotor_inflow_orders(settings, num_rotors):
 		return [tuple(pair) for pair in value]
 	raise ValueError(f"inflow_order must be one pair [Mo, Me] of integers from 1 to {MAX_INFLOW_ORDER}, or a list of {num_rotors} such pairs, one per rotor; got {value!r}")
 
+def rotor_speeds(motions, rotors):
+	"""The rotors' angular velocities, from the 'rotation' motion of each one's
+	frame, in the order of the rotors."""
+	speeds = {m['frame']: m['omega'] for m in motions or [] if m.get('blade_element_func') == "rotation"}
+	missing = [rotor.frame.name for rotor in rotors if rotor.frame.name not in speeds]
+	if missing:
+		raise ValueError(f"no motion with blade_element_func 'rotation' for rotor frame(s) {missing}; there are some for {list(speeds)}")
+	return np.asarray([speeds[rotor.frame.name] for rotor in rotors])
+
 def shed_wake_counts(computational_parameters, omegas):
 	"""Time steps between shed vortex releases, and shed vortices kept, per
 	rotor; both must round to at least 1."""
@@ -817,11 +826,7 @@ def compute_aero(log_file, args, output_base, do_compute, case, result_queue):
 	num_wings = rotorcraft_system.wings.length()
 	print("number of wings: ", num_wings)
 
-	omegas = []
-	for m in flight_condition['motion']:
-		if ('blade_element_func' in m) and (m['blade_element_func'] == "rotation"):
-			omegas.append(m['omega'])
-	omegas = np.asarray(omegas)
+	omegas = rotor_speeds(flight_condition['motion'], rotorcraft_system.rotors)
 
 	d_psi = computational_parameters["d_psi"]*math.pi/180.0
 	dt = d_psi/np.max(np.abs(omegas))
