@@ -19,8 +19,8 @@
  +			the lift correction keeps the true Mach number.)
  +	)
  +
- +	Both are inactive unless asked for, so a model that is not wrapped, or is
- +	wrapped with default options, behaves exactly as before.
+ +	In a wrapped model the Prandtl-Glauert scaling is on by default and drag
+ +	divergence off. A model that is not wrapped has neither.
  +/
 module opencopter.airfoilmodels.compressibility;
 

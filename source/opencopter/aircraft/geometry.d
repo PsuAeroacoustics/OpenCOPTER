@@ -402,8 +402,8 @@ struct AerodynamicFrame {
  +	blade about its span, for instance to place it for the wake or the
  +	acoustics, but that rotation must not tilt the forces a second time.
  +
- +	Axes: x along the blade frame's span axis, which keeps coning, flapping,
- +	lag and sweep; z normal to the span in the plane of the span and the
+ +	Axes: x along the blade frame's span axis, which keeps coning, flapping
+ +	and lag (the sweep of the sections is not in it; see SweptAxes); z normal to the span in the plane of the span and the
  +	rotor shaft; y = z cross x, which lies in the hub plane. Signs follow
  +	the blade frame's axes, so a mirrored (left-handed) blade frame gives a
  +	mirrored aerodynamic frame.
@@ -789,11 +789,13 @@ extern (C++) struct BladeGeometryChunk {
 	 +/
 	Chunk r;
 	/++
-	 +  Radial sectional airfoil lift curve slope
+	 +  Radial sectional airfoil lift curve slope. Not used: the lift comes
+	 +  from the blade's airfoil
 	 +/
 	Chunk C_l_alpha;
 	/++
-	 +  Radial sectional 0 lift angle of attack
+	 +  Radial sectional 0 lift angle of attack. Not used: it comes from the
+	 +  blade's airfoil
 	 +/
 	Chunk alpha_0;
 	/++

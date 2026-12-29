@@ -96,9 +96,10 @@ private enum size_t group_size = 2;
  +	of its surface, with the strengths that let no air through any of them.
  +
  +	The air arriving at the fuselage is the freestream and the velocity of the
- +	rotors' blades and wake (solve), so the fuselage answers the rotor. Its own
- +	velocity (velocity_at) acts on the blades and moves the wake. Pressures on
- +	the surface come with it. There is no boundary layer and no separation, and
+ +	rotors' blades and wake and of the wings (solve), so the fuselage answers the rotor. Its own
+ +	velocity (velocity_at) acts on the blades and the wings and moves the wake.
+ +	Pressures on the surface come with it, but leave out the forces on wings,
+ +	so with wings they are wrong. There is no boundary layer and no separation, and
  +	the thickness of the blades is left out.
  +
  +	All of it works in the axes of `frame`, in m and m/s.

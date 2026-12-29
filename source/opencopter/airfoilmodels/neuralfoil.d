@@ -123,7 +123,7 @@ struct NeuralFoilOptions {
 	/// CST weights per surface fitted from the coordinates.
 	int cst_weights_per_side = 8;
 	/// Reynolds number for queries that do not supply one, and for the
-	/// lift-curve slope and zero-lift angle the circulation solution uses.
+	/// zero-lift angle the circulation solution uses.
 	double reference_reynolds = 1.0e6;
 	/// Grid of the (alpha, Re) table the coefficients are sampled from.
 	NeuralFoilTableSpec table;

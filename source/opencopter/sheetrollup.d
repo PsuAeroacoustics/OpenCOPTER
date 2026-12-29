@@ -5,7 +5,7 @@
 /// revolution, and a blade that meets it earlier meets a spread of vorticity.
 /// Each time step the bound circulation outboard of the peak is cut into
 /// particles, and their motion under their own velocity is followed in the
-/// plane normal to the wake, a two-dimensional, time-dependent problem solved
+/// plane of the blade's span and the shaft, a two-dimensional, time-dependent problem solved
 /// once at release. The wake then carries the sheet as a few filaments, groups
 /// of equal circulation: roll_up gives where each group's centre goes and how
 /// far it spreads with age, relative to the flow that convects the wake. There
@@ -146,7 +146,7 @@ struct SheetHistory {
  +	Params:
  +		grid = The ages to solve at.
  +		r = Element radii over the rotor radius, increasing.
- +		gamma = Bound circulation of the elements, over R^2 per time step.
+ +		gamma = Bound circulation of the elements, times the time step over R^2.
  +		peak = Element of the circulation peak.
  +		extreme = Element of a reversed tip's extreme, or r.length without one.
  +		core = Core radius of the particles, over the rotor radius.

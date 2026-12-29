@@ -129,11 +129,11 @@ extern (C++) struct BladeInputStateT(ArrayContainer AC) {
 	double r_0 = double.infinity;
 
 	/++
-	 +	Per-station flapping displacement (non-dim, z direction in blade frame).
+	 +	Per-station flapping displacement (over R, along z of the blade frame).
 	 +/
 	Chunk[] flap_deflection;
 	/++
-	 +	Per-station lagging displacement (non-dim, x direction in blade frame).
+	 +	Per-station lagging displacement (over R, along y of the blade frame).
 	 +/
 	Chunk[] lag_deflection;
 	/++
@@ -145,11 +145,13 @@ extern (C++) struct BladeInputStateT(ArrayContainer AC) {
 	 +/
 	Chunk[] twist_rate;
 	/++
-	 +	Per-station flapping velocity (non-dim, z direction in blade frame).
+	 +	Per-station flapping velocity (over the tip speed, positive up).
 	 +/
 	Chunk[] flap_velocity;
 	/++
-	 +	Per-station lagging velocity (non-dim, x direction in blade frame).
+	 +	Per-station lagging velocity (over the tip speed, positive toward the
+	 +	leading edge: along y of the blade frame for counter-clockwise rotation
+	 +	and against it for clockwise).
 	 +/
 	Chunk[] lag_velocity;
 
@@ -195,8 +197,8 @@ extern (C++) struct RotorInputStateT(ArrayContainer AC) {
 	double flap_hinge_offset = 0.0;
 
 	/++
-	 +	DEPRECATED: Use `blade_inputs[blade_idx].pitch` instead.
-	 +	Per-blade collective pitch (radians).
+	 +	DEPRECATED: Use `blade_inputs[blade_idx].r_0` instead.
+	 +	Per-blade initial core radius of the tip vortex, over R.
 	 +/
 	mixin ArrayDeclMixin!(AC, double, "r_0");
 	/++

@@ -71,7 +71,7 @@ struct NearWakeSettings {
     enum class Model : int { near_wake = 1 };  // OC_BOUND_CIRCULATION_*
     Model model = Model::near_wake;
     double angle = 40.0*3.14159265358979323846/180.0;   ///< near-wake length, rad of rotation
-    size_t num_trailers = 0;          ///< tip + inboard trailers; 0 = model default
+    size_t num_trailers = 0;          ///< tip + inboard trailers; 0 = default, 2
     double inboard_core_radius = 1.5; ///< inboard trailer core, average chords
     double tolerance = 1.0e-8;
     size_t max_iterations = 50;

@@ -1309,8 +1309,8 @@ extern(C) void PydMain() {
 	});
 	def!(write_wake_vtu, Docstring!q{
 		Takes the :class:`Wake` data, converts it a :class:`VtkWake`,
-		and saves it to several vtu files. One file is saved per blade tip vortex filament,
-		and one file is saved per blade shed wake.
+		and saves it to several vtu files. For each blade there is one file for its tip vortex,
+		one for its shed wake, and one for each of its other trailed filaments.
 
 		The filanames that the data is saved to is constructed by the function such that::
 
@@ -1507,8 +1507,8 @@ extern(C) void PydMain() {
 	def!(set_thickness, Docstring!q{
 		Set the spanwise thickness position distribution of a :class:`BladeGeometry` from a linear array.
 
-		:param bg: :class:`BladeGeometry` object to apply twist to.
-		:param data: List of sweep angles (in radians) for each radial station
+		:param bg: :class:`BladeGeometry` object to apply the thickness to.
+		:param data: List of thicknesses over the chord for each radial station
 	});
 
 	def!(get_thickness, Docstring!q{
@@ -1757,7 +1757,8 @@ extern(C) void PydMain() {
 	});
 	def!(fill_dC_R, void function(ref PyBladeState, double[]), Docstring!q{
 		Extract the spanwise in-plane force of the blade, outward, normalised as :math:`dC_T`: the
-		force of the flow along the span (zero unless yawed flow is set).
+		force of the flow along the span, if yawed flow is set, and on a swept section the
+		spanwise part of its lift and drag.
 
 		:param blade_state: the :class:`BladeState` to extract it from
 		:param data: numpy slice to fill
@@ -2265,11 +2266,12 @@ extern(C) void PydMain() {
 		:param ac_state: :class:`AircraftState` object holding the current state of the aircraft
 		:param aircraft: :class:`Aircraft` object describing the aircraft geometry
 		:param ac_input_state: :class:`AircraftInputState` describing the aircrafts inputs
-		:param inflows: a list of :class:`Inflow` objects. One for each rotor
 		:param wake_history: :class:`WakeHistory` object containing the current and past wake states
 		:param atmo: :class:`Atmosphere` object describing ambient atmospheric conditions
 		:param iteration: the current iteration
 		:param dt: the current timestep size
+		:param trackBWIevents: whether to record blade-wake interactions
+		:param converged: whether the run has converged; interactions are recorded from then on
 	}));
 
 	def!(create_aerodas_from_xfoil_polar);
@@ -2564,9 +2566,10 @@ extern(C) void PydMain() {
 			:param wake_history: The length of the wake history per rotor. The length of the list must match the number of rotors.
 			:param time_history: The number of timesteps to store. 2 is the minimum number.
 			:param radial_elements: The number of radial elements down the blade span.
-			:param shed_history: The number of timesteps to store the shed wake for.
+			:param shed_history: The number of shed filaments to keep. A list with one value per rotor.
+			:param shed_release: The number of timesteps between releases of a shed filament. A list with one value per rotor.
 			:param a1: Wake core growth constant.
-			:param hybrid: Use hybrid free wake/inflow advection.
+			:param hybrid: Move the trailed wake of the second rotor with the vortices of the first rotor, in place of the inflow model of the first.
 		},
 		Member!("history", Docstring!q{An array of :class:`Wake` s, one for each timestep})
 	);
@@ -2617,6 +2620,7 @@ extern(C) void PydMain() {
 			
 			:param density: Atmospheric density.
 			:param dynamic_viscosity: Atmospheric dynamic viscosity.
+			:param speed_of_sound: Atmospheric speed of sound.
 		},
 		Init!(double, double, double),
 		Member!("density", Mode!"r", Docstring!"atmospheric density"),
@@ -2658,6 +2662,7 @@ extern(C) void PydMain() {
 
 			:param num_rotors: Number of rotors the aircraft has.
 			:param num_blades: The number of blades each rotor has.
+			:param num_wings: Number of wings the aircraft has.
 		},
 		Member!("rotor_inputs", Docstring!q{An array of :class:`RotorInputState`, one for each rotor}),
 		Member!("wing_inputs", Docstring!q{An array of :class:`WingInputState`, one for each wing}),
@@ -2700,7 +2705,7 @@ extern(C) void PydMain() {
 			:param num_elements: The number of spanwise blade elements.
 			:param azimuth_offset: The azimuthal offset that this blade has relative to its rotor.
 			:param average_chord: The average chord of the blade.
-			:param r_c: The dimensional root cutout of the blade.
+			:param r_c: The root cutout of the blade, over the rotor radius.
 		},
 		Member!"chunks",
 		Member!"r_c",
@@ -2715,7 +2720,7 @@ extern(C) void PydMain() {
 			circulation model on the next step.
 
 			:param model: "near_wake" (default): Weissinger-L circulation with trailers truncated
-				after `angle` of rotation, where the own free-wake trailers of the blade take over, and
+				after `angle` of rotation, where the vortex filaments of the blade take over, and
 				with the airfoil table inside the solve, so section lift equals the Kutta-Joukowski
 				lift of the circulation. The only model; the legacy model was removed.
 			:param angle: Near-wake length in radians of rotation, rounded to whole chunks of time steps.
@@ -2744,7 +2749,7 @@ extern(C) void PydMain() {
 			:param c_d: Drag coefficient on the chord; 0 disables it.
 			:param chord: Reference chord over the rotor radius; 0 for the chord of the first section.
 		}),
-		Member!("blade_length", Docstring!q{The dimensional actual length of the blade not accounting for root cutout}),
+		Member!("blade_length", Docstring!q{The dimensional length of the blade from the root cutout to the tip}),
 		Member!"frame"
 	);
 
@@ -2849,18 +2854,18 @@ extern(C) void PydMain() {
 		Member!("dC_c", Docstring!q{A chunk of spanwise sectional chordwise force coefficient}),
 		Member!("dC_Mz", Docstring!q{A chunk of spanwise sectional x moment coefficient}),
 		Member!("dC_My", Docstring!q{A chunk of spanwise sectional y moment coefficient}),
-		Member!("u_p", Docstring!q{A chunk of spanwise sectional perpendicular inflow}),
-		Member!("u_t", Docstring!q{A chunk of spanwise sectional tangential inflow}),
+		Member!("u_p", Docstring!q{Velocity normal to the quarter-chord line, positive down through the disk, over the tip speed}),
+		Member!("u_t", Docstring!q{Velocity across the quarter-chord line in the plane of the disk, over the tip speed}),
 		Member!("aoa", Docstring!q{A chunk of spanwise sectional angle of attack}),
 		Member!("aoa_eff", Docstring!q{A chunk of spanwise sectional effective angle of attack}),
 		Member!("inflow_angle", Docstring!q{A chunk of spanwise sectional inflow angle}),
 		Member!("gamma", Docstring!q{A chunk of spanwise sectional circulation}),
-		Member!("d_gamma", Docstring!q{A chunk of spanwise sectional change in circulation}),
+		Member!("d_gamma", Docstring!q{Circulation of the previous step less that of this one}),
 		Member!("x", Docstring!q{The current x position of the blade in world space}),
 		Member!("y", Docstring!q{The current y position of the blade in world space}),
 		Member!("z", Docstring!q{The current z position of the blade in world space}),
 		Member!("theta", Docstring!q{The current pitch of the spanwise element with its twist; aoa and inflow_angle of a swept section are across the quarter chord and do not add up to it}),
-		Member!("d_gamma", Docstring!q{Spanwise change in circulation}),
+		Member!("d_gamma", Docstring!q{Circulation of the previous step less that of this one}),
 		Member!("gamma", Docstring!q{Spanwise circulation}),
 	);
 
@@ -2977,8 +2982,8 @@ extern(C) void PydMain() {
 		Member!"forces",
 		Def!(PyAircraftState.set_fuselage, void function(Frame*, const double[]), Docstring!q{
 			Put a fuselage in the flow: source panels on its surface that let no air through,
-			with the freestream and the velocity of the blades and wake of the rotors arriving at it.
-			Its velocity acts on the blades and moves the wake.
+			with the freestream and the velocity of the blades and wake of the rotors and of the wings
+			arriving at it. Its velocity acts on the blades and the wings and moves the wake.
 
 			:param frame: The axes of the corners. Must outlive the state
 			:param corners: x, y and z of the four corners of each panel, m, in one list,
@@ -2991,7 +2996,8 @@ extern(C) void PydMain() {
 		}),
 		Def!(PyAircraftState.fuselage_pressures, double[] function(), Docstring!q{
 			Pressure at the center of each panel of the fuselage less that far upstream, over
-			density, m^2/s^2.
+			density, m^2/s^2. It leaves out the forces on wings, so it is wrong for an aircraft
+			that has any.
 		}),
 		Def!(PyAircraftState.fuselage_velocities, double[] function(), Docstring!q{
 			Velocity of the air at the center of each panel of the fuselage, m/s: x, y and z in
@@ -3025,9 +3031,10 @@ extern(C) void PydMain() {
 
 			Constructor:
 
-			:param Mo: The number of odd modes used in the model. 4 typically works well.
-			:param Me: The number of even modes used in the model. 2 typically works well.
+			:param Mo: The highest harmonic of the terms that carry the pressure (m + n odd). 4 typically works well; 2 for two blades.
+			:param Me: The highest harmonic of the mass source terms (m + n even). 2 typically works well; 1 for two blades.
 			:param rotor: The geometry of the rotor this inflow model is modeling.
+			:param rotor_input: The input state of that rotor.
 			:param dt: The timestep of the simulation.
 		},
 		Def!(HuangPeters.update, Docstring!q{
@@ -3055,8 +3062,6 @@ extern(C) void PydMain() {
 				:param x: A chunk of x positions to compute the induced velocity at.
 				:param y: A chunk of y positions to compute the induced velocity at.
 				:param z: A chunk of z positions to compute the induced velocity at.
-				:param x_e: A chunk of x_e positions to compute the induced velocity at. Unused in this inflow model.
-				:param angle_of_attack: Current angle of attack of the rotor. Unused in this inflow model.
 				:return: A chunk of z induced velocities.
 			}
 		),
@@ -3110,15 +3115,12 @@ extern(C) void PydMain() {
 		//Init!(long, long, PyRotorGeometry*, PyRotorState*, PyRotorInputState*, double),
 		Init!(PyRotorGeometry*, PyRotorInputState*),
 		Docstring!q{
-			This class instantiates a dynamic inflow model for a single rotor.
-			One of these will be needed for each rotor in the aircraft.
+			An inflow model that induces no velocity. The wake is then moved by the other velocities alone.
 
 			Constructor:
 
-			:param Mo: The number of odd modes used in the model. 4 typically works well.
-			:param Me: The number of even modes used in the model. 2 typically works well.
-			:param rotor: The geometry of the rotor this inflow model is modeling.
-			:param dt: The timestep of the simulation.
+			:param rotor: The geometry of the rotor.
+			:param rotor_input: The input state of that rotor.
 		},
 		Def!(NullInflow.update, Docstring!q{
 			Updates the inflow model by one timestep
@@ -3145,8 +3147,6 @@ extern(C) void PydMain() {
 				:param x: A chunk of x positions to compute the induced velocity at.
 				:param y: A chunk of y positions to compute the induced velocity at.
 				:param z: A chunk of z positions to compute the induced velocity at.
-				:param x_e: A chunk of x_e positions to compute the induced velocity at. Unused in this inflow model.
-				:param angle_of_attack: Current angle of attack of the rotor. Unused in this inflow model.
 				:return: A chunk of z induced velocities.
 			}
 		),

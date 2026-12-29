@@ -297,7 +297,8 @@ extern (C++) struct BladeStateChunk {
 	 +/
 	Chunk dC_T;
 	/++
-	 +  Spanwise drag coefficient distribution in blade frame
+	 +  Spanwise in-plane force coefficient, across the span and positive
+	 +  against the rotation, in the axes of BladeLoadFrame
 	 +/
 	Chunk dC_Db;
 	/++
@@ -308,19 +309,20 @@ extern (C++) struct BladeStateChunk {
 	 +/
 	Chunk dC_R;
 	/++
-	 +  Spanwise drag coefficient distribution in blade frame
+	 +  The part of dC_Db from the lift of the sections
 	 +/
 	Chunk dC_Db_induced;
 	/++
-	 +  Spanwise drag coefficient distribution in blade frame
+	 +  The part of dC_Db from the drag of the sections and the friction of
+	 +  yawed flow
 	 +/
 	Chunk dC_Db_profile;
 	/++
-	 +  Spanwise drag coefficient distribution in blade frame
+	 +  Not computed
 	 +/
 	Chunk dynamic_dC_Db_induced;
 	/++
-	 +  Spanwise drag coefficient distribution in blade frame
+	 +  Not computed
 	 +/
 	Chunk dynamic_dC_Db_profile;
 	/++
@@ -363,7 +365,8 @@ extern (C++) struct BladeStateChunk {
 	Chunk dC_Mz;
 	Chunk dC_My;
 	/++
-	 +  Spanwise sectional non-dimensional moment coefficient (airfoil pitch moment)
+	 +  Pitching moment of the section, normalised as dC_L: C_m in place of
+	 +  C_l. Multiply it by the chord over R for a moment on the scale of dC_My
 	 +/
 	Chunk dC_M;
 	/++
@@ -373,25 +376,42 @@ extern (C++) struct BladeStateChunk {
 	 +  the first step.
 	 +/
 	Chunk gust_moment;
+	/++
+	 +	Velocity of the air past the section normal to its quarter-chord line
+	 +	and to u_t, positive down through the disk, with the flapping
+	 +	velocity, over the tip speed.
+	 +/
 	Chunk u_p;
+	/// Not computed.
 	Chunk dynamic_u_p;
+	/++
+	 +	The part of the normal velocity that the shed wake and the other
+	 +	blades' bound vortices induce, positive up, the opposite of u_p.
+	 +/
 	Chunk shed_u_p;
+	/++
+	 +	Velocity of the air past the section across its quarter-chord line in
+	 +	the plane of the disk, positive for rotation in still air, over the
+	 +	tip speed.
+	 +/
 	Chunk u_t;
 	/++
-	 +	Spanwise (radial) velocity of the air past the section, along the
-	 +	blade's span axis, positive outward, over the tip speed.
+	 +	Velocity of the air past the section along its quarter-chord line,
+	 +	positive outward, over the tip speed.
 	 +/
 	Chunk u_r;
 	/++
-	 +	Spanwise angle of attack
+	 +	Angle of attack from the motion of the section and the velocity of the
+	 +	wake beyond the near wake, without the angle its pitch rate adds
 	 +/
 	Chunk aoa;
 	/++
-	 +	Spanwise angle of attack
+	 +	Angle of attack the airfoil is read at: aoa with the pitch rate's
+	 +	angle and the near wake's downwash
 	 +/
 	Chunk aoa_eff;
 	/++
-	 +	Spanwise angle of attack
+	 +	Inflow angle, atan2(u_p, u_t)
 	 +/
 	Chunk inflow_angle;
 	/++
@@ -399,7 +419,8 @@ extern (C++) struct BladeStateChunk {
 	 +/
 	Chunk gamma;
 	/++
-	 +	Spanwise change in circulation
+	 +	Circulation of the previous step less that of this one; 0 at the first
+	 +	and last elements of the blade
 	 +/
 	Chunk d_gamma;
 
@@ -447,9 +468,6 @@ template is_blade_state(A) {
 
 alias BladeState = BladeStateT!(ArrayContainer.none);
 /++
- +	Current state of the blade physics properties
- +/
-/++
  +	The frame a blade's section loads are components in: its aerodynamic
  +	frame (see aerodynamic_frame) when the loads were computed, and the sign
  +	of the chordwise velocity of the rotation in it. Every consumer of the
@@ -462,6 +480,9 @@ struct BladeLoadFrame {
 	double rotation_sign = 1.0;
 }
 
+/++
+ +	Current state of the blade physics properties
+ +/
 extern (C++) struct BladeStateT(ArrayContainer AC) {
 	/++
 	 +	Span wise blade data. Chunked together for cache locality and vectorization.
@@ -577,7 +598,8 @@ extern (C++) struct BladeStateT(ArrayContainer AC) {
 	 +/
 	double C_T;
 	/++
-	 +  Power coefficient for single blade.
+	 +  Torque coefficient for single blade, positive against the rotation. Equal
+	 +  to its power coefficient.
 	 +/
 	double C_Q;
 	/++

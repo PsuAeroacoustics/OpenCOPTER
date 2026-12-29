@@ -104,8 +104,8 @@ extern(C++) struct ShedVortexT(ArrayContainer AC) {
 
 /++
  +	A set of trailed vortex filaments released by one blade. RotorWakeT keeps
- +	the tip vortex in tip_vortices and the trailers that represent the
- +	inboard vortex sheet here, root first.
+ +	the tip vortex, or the outermost filament of the outboard sheet, in
+ +	tip_vortices and the blade's other trailed filaments here.
  +/
 extern(C++) struct TipVortexT(ArrayContainer AC) {
 	mixin ArrayDeclMixin!(AC, VortexFilamentT!(AC), "trailing_filaments");
@@ -164,9 +164,10 @@ extern(C++) struct RotorWakeT(ArrayContainer AC) {
 	mixin ArrayDeclMixin!(AC, VortexFilamentT!(AC), "tip_vortices");
 	mixin ArrayDeclMixin!(AC, ShedVortexT!(AC), "shed_vortices");
 	/++
-	 +	Per blade, the trailers of the inboard vortex sheet, root first. Empty
-	 +	unless the blade's NearWakeSettings ask for more than the tip vortex;
-	 +	update_wake sizes them.
+	 +	Per blade, the trailed filaments besides the one in tip_vortices: the
+	 +	trailers of the inboard vortex sheet, root first, then the other
+	 +	filaments of the outboard sheet, from the tip in, and the reversed tip
+	 +	vortex. The blade's NearWakeSettings set how many; update_wake sizes them.
 	 +/
 	mixin ArrayDeclMixin!(AC, TipVortexT!(AC), "inboard_trailers");
 	// 09/02: Nitya
@@ -1783,7 +1784,9 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 			}
 
 			// Trail the tip vortex from the (possibly deformed) blade,
-			// interpolating the blade state's positions. It leaves from the
+			// interpolating the blade state's positions. With an outboard
+			// sheet its outermost filament replaces this below. A single tip
+			// vortex leaves from the
 			// |dGamma|-weighted centroid of the outboard circulation drop, from
 			// the peak to the tip, the rule the inboard trailers follow: its
 			// first moment, and so the far-wake impulse, then matches the

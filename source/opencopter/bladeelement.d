@@ -176,7 +176,7 @@ unittest {
 /// Section lift and drag, and their thrust and in-plane components.
 struct SectionForces {
 	Chunk dC_L, dC_D;
-	/// Direction cosines of the effective relative wind.
+	/// Direction cosines of the wind at the bound vortex.
 	Chunk cos_inflow, sin_inflow;
 	/// Normal (thrust) and in-plane (drag, torque) components.
 	Chunk dC_T, dC_Db;
@@ -388,16 +388,16 @@ unittest {
 
 /++
  +	Resolve the section's lift and drag coefficients C_l, C_d into thrust
- +	and in-plane force. Lift is normal and drag parallel to the effective
- +	relative wind, at theta - aoa_eff from the hub plane; the dynamic
+ +	and in-plane force. Lift is normal and drag parallel to the wind at the
+ +	bound vortex, at theta - aoa_wind from the hub plane; the dynamic
  +	pressure uses the same velocity, u_t and u_p with flapping included,
  +	as the angle. Continuous in every quadrant; zero at zero speed.
  +/
-SectionForces section_forces(const Chunk u_p, const Chunk u_t, const Chunk C_l, const Chunk C_d, const Chunk chord, const Chunk theta, const Chunk aoa_eff) {
+SectionForces section_forces(const Chunk u_p, const Chunk u_t, const Chunk C_l, const Chunk C_d, const Chunk chord, const Chunk theta, const Chunk aoa_wind) {
 	SectionForces f;
 	f.dC_L = steady_sectional_model(u_p, u_t, C_l, chord);
 	f.dC_D = steady_sectional_model(u_p, u_t, C_d, chord);
-	Chunk inflow_angle = theta[] - aoa_eff[];
+	Chunk inflow_angle = theta[] - aoa_wind[];
 	f.cos_inflow = cos(inflow_angle);
 	f.sin_inflow = sin(inflow_angle);
 	f.dC_T[] = f.dC_L[]*f.cos_inflow[] - f.dC_D[]*f.sin_inflow[];
@@ -408,7 +408,8 @@ SectionForces section_forces(const Chunk u_p, const Chunk u_t, const Chunk C_l, 
 /++
  +	Onset speed, as a fraction of the tip speed, below which a section takes
  +	no part in the near-wake solve. Near the reverse-flow boundary the
- +	section lift from the circulation, cl = (b/c) G/u, is otherwise
+ +	section lift from the circulation, cl = (b/c) G/u with c the chord across
+ +	the quarter-chord line, is otherwise
  +	unbounded.
  +/
 enum double near_wake_min_onset_speed = 1.0e-3;
@@ -454,8 +455,9 @@ enum double near_wake_largest_turn = 20.0*std.math.PI/180.0;
  +
  +	where alpha is the section angle from the blade-element kinematics, with
  +	the angle its pitch rate adds (see pitch_rate_angle), which
- +	already includes the free wake beyond the near wake. The section lift of
- +	the circulation is cl_KJ = (b/c) G/u, and the effective angle is the one
+ +	already includes the vortex wake beyond the near wake. The section lift of
+ +	the circulation is cl_KJ = (b/c) G/u, with c the chord across the
+ +	quarter-chord line, and the effective angle is the one
  +	at which a 2 pi section with offset delta gives it,
  +	alpha_eff = alpha_0 + (cl_KJ - delta)/(2 pi). delta is iterated to
  +	cl_table(alpha_eff) - 2 pi (alpha_eff - alpha_0), so at convergence the
@@ -1274,8 +1276,10 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 }
 
 /++
- +	With a given rotor angual velocity and angular acceleration, compute the lift, torque, power of the rotor.
- +	This is intended to by wrapped in some sort of trim algo.
+ +	The loads of every blade of a rotor, and their sums in the rotor's
+ +	non-rotating hub frame: the thrust C_T, the torque C_Q, positive against
+ +	the rotation, and the hub moments C_Mx and C_My. The blades are solved in
+ +	turn, and each one's circulation acts on those after it in the same step.
  +/
  //extern (C++) void compute_rotor_properties(RG, RS, RIS, AS, I, W)      (auto ref RG rotor, auto ref RS rotor_state, auto ref RIS rotor_input, auto ref AS ac_state, I inflow, auto ref W wake, double C_Ti,double C_Qi, double time, double dt, size_t rotor_idx, immutable Atmosphere atmo, bool trackBWIevents, bool converged)
 void compute_rotor_properties(RG, RS, RIS, AS, WIS, WG, W)(auto ref RG rotor, auto ref RS rotor_state, auto ref RIS rotor_input, auto ref AS ac_state,  auto ref WIS wing_input_states, auto ref WG wings, auto ref W wake, double C_Ti,double C_Qi, size_t iteration, double dt, size_t rotor_idx, immutable Atmosphere atmo, bool trackBWIevents, bool converged)

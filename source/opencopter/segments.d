@@ -66,7 +66,7 @@ struct SegmentCache {
 			block.core2[] = 1;
 			foreach(k; 0..chunk_size) {
 				immutable size_t i = c*chunk_size + k;
-				// The youngest end of a filament still growing has no segment after its last.
+				// The oldest end of a filament still growing has no segment after its last.
 				if(!(i + 1 < n && (i + 2 < n || n == points))) continue;
 				immutable a = at(i), b = at(i + 1);
 				immutable before = i > 0 ? at(i - 1) : a, after = i + 2 < n ? at(i + 2) : b;

@@ -20,7 +20,7 @@ module opencopter.inflow.huangpeters.streamtube;
  +	  peak fills the tube, and the jet is about flat out to the vortex.
  +	- Outside the tube, the mean of the model's field the same distance
  +	  outside the cylinder.
- +	- Across edge_width on either side of R the two blend, so that a tip
+ +	- Across edge_width, a fraction of R(z), on either side of it the two blend, so that a tip
  +	  vortex on the edge moves at about the mean of the jet and the still air
  +	  outside it.
  +

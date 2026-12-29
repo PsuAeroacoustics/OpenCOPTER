@@ -1,21 +1,29 @@
 High Level Overview
 ===================
 
-At a high level, this method uses a dynamic inflow model that is capable of quickly computing the induced velocity of a rotor, to advect vortex elements downstream. These released vortex elements are then used to compute the inflow at the rotor. This allows us to quickly compute a dynamically reacting wake without the cost of computing the influence of each vortex element with all other vortex elements. The dynamic inflow model is based on potential flow theory, which allows the use of linear superposition to create a combined multirotor flow field.
+OpenCOPTER computes the loads of rotors, and of wings and a fuselage in their flow, with vortex methods. Each blade is a lifting line whose circulation is solved together with the airfoil tables of its sections. It leaves a wake of vortex filaments, which act on every blade through the Biot-Savart law.
+
+The filaments are not moved by each other's velocity, which would take a time that grows with the square of their number. They are carried by a dynamic inflow model, which gives the velocity a rotor induces anywhere in the flow from a small set of states. The model is based on potential flow theory, so the fields of several rotors add up to the flow of a multirotor.
+
+Each kind of source is thus represented once for each use: the wake is moved by the inflow models, and the blades, wings and fuselage take the velocity of the vortex filaments.
 
 Solution Procedure
 ===================
-The present model is inspired by Van der Wall's :cite:p:`van_der_wall_extensions_2012` generalization of Beddoes' inflow prescribed wake model :cite:p:`beddoes_wake_1985`. A high-level flow chart outlining the solution procedure is shown in figure :numref:`opencopter_flow`. The convection of the wake is loosely coupled to a  nonuniformly loaded actuator disk dynamic inflow model. The coupled models are stepped until a quasi-steady state is achieved. The simulation is initialized with no trailed wake and uses a simple harmonic solution to equations :eq:`main_system` and :eq:`adjoint_system` to initialize the dynamic inflow model states. At the start of each timestep the inflow on the blades is computed from the Biot-Savart integration of the wake (this is initially zero) and blade loads are computed. With the blade loads known the circulation model can then be updated. The wake model then releases new vortex elements at the blade tips. The dynamic inflow model will then be used to compute the induced velocity at each vortex element. The blade loads are then integrated into the pressure coefficients needed by the dynamic inflow model. Finally equations :eq:`main_system`, :eq:`adjoint_system`, and :eq:`wake_convect` are updated to the next timestep.
+The present model is inspired by Van der Wall's :cite:p:`van_der_wall_extensions_2012` generalization of Beddoes' prescribed wake model :cite:p:`beddoes_wake_1985`, with a nonuniformly loaded actuator disk in place of an empirical inflow. A run starts with no wake, and with the inflow states in equilibrium with a small load. It is stepped in time until the loads repeat. Each time step does the following:
 
-.. _opencopter_flow:
+#. The frames, and with them the blades, are moved to their new positions.
+#. For each blade, the velocity at its sections is summed from the wake left by the previous step, the bound vortices of the other blades, the wings, the fuselage and the freestream.
+#. The blade's circulation is solved together with the airfoil tables, and the section loads follow from it (`Lift Model`_ and `Circulation Model`_).
+#. New trailed vortex elements, and at set intervals a new shed filament, leave the blade. All wake elements are moved with the velocity of the inflow models, the wings, the fuselage and the freestream (`Wake Model`_).
+#. If there is a fuselage and it is due, its panels are solved in the new flow (`Fuselage`_).
+#. The blade loads are integrated into the pressure coefficients of each rotor's inflow model, and its states, equations :eq:`main_system` and :eq:`adjoint_system`, are advanced (`Dynamic Inflow Model`_).
+#. The wings' vortex lattices are solved.
 
-.. figure:: opencopter_flow.png
-
-	High level flow chart of the model
+The wake moves with the inflow, wing and fuselage states of the previous step, and the blades see the fuselage and the wings as the previous step left them. The states and the wake are advanced with the forward Euler method.
 
 Dynamic Inflow Model
 --------------------
-The dynamic inflow model used for this work is an implementation of the model developed in the following references Huang et al. :cite:p:`huang_converged_2015` with extensions provided by Gunar et al. :cite:p:`guner_approximate_2021`. It provides the inflow caused by an actuator disk anywhere in space through a blending of several different inflow solutions depending on where they are best suited. As part of the Peters dynamic inflow model lineage, this model solves the incompressible potential flow equations along the free-steam line. By the nature of the potential flow equations being a form of Laplace's equation, the system can be solved in ellipsoidal coordinates for the pressure discontinuity on the disk using a separation of variables solution with the pressure potential being one of either:
+The dynamic inflow model used for this work is an implementation of the model developed in the following references Huang et al. :cite:p:`huang_converged_2015` with extensions provided by Gunar et al. :cite:p:`guner_approximate_2021`. It gives the velocity an actuator disk induces anywhere in space by blending several solutions, each used where it is best suited. As part of the Peters dynamic inflow model lineage, this model solves the incompressible potential flow equations along the free-stream line. By the nature of the potential flow equations being a form of Laplace's equation, the system can be solved in ellipsoidal coordinates for the pressure discontinuity on the disk using a separation of variables solution with the pressure potential being one of either:
 
 .. math::
       \Phi^m_n &= \frac{1}{\nu}P^m_n(\nu)Q^m_n(i\eta)\cos(m\psi)
@@ -24,6 +32,8 @@ The dynamic inflow model used for this work is an implementation of the model de
 
 The first form is used with Nowak-He (NH) state variables and the second with Morillo-Duffy (MD) state variables. The NH form converges well on the disk while the MD form converges well everywhere else.
 
+The model works in coordinates normalized by the rotor radius, with :math:`x` positive upstream, :math:`z` positive down through the disk, and time in radians of rotor rotation.
+
 The derivation of the model will largely be skipped here for brevity, but an overview of the implementation details follows. There are two base velocity formulations and their adjoints that the rest of the solution builds upon, based on the two different potential forms:
 
 .. math::
@@ -31,14 +41,14 @@ The derivation of the model will largely be skipped here for brevity, but an ove
 
 	\begin{align}
 		V_{MD} &= \sum_{m,n}^\infty a^m_n P^m_n(\nu)Q^m_n(i\eta)\cos(m\psi) \\
-		V_{NH} &= \sum_{m+n=odd}^\infty \alpha^m_n \frac{1}{\nu}P^m_n(\nu)Q^m_n(i\eta)\cos(m\psi) \nonumber \\
-		&+ \sum_{m+n=even}^\infty a^m_n P^m_n(\nu)Q^m_n(i\eta)\cos(m\psi)  \\
+		V_{NH} &= \sum_{m+n=odd}^\infty \alpha^m_n \frac{1}{\nu}P^m_n(\nu)Q^m_{m+1}(i\eta)\cos(m\psi) \nonumber \\
+		&+ \sum_{m+n=even}^\infty a^m_n P^m_n(\nu)Q^m_{m+1}(i\eta)\cos(m\psi)  \\
 		V_{MD}^* &= \sum_{m,n}^\infty \Delta^m_n P^m_n(\nu)Q^m_n(i\eta)\cos(m\psi) \\
-		V_{NH}^* &= \sum_{m+n=odd}^\infty \Lambda^m_n \frac{1}{\nu}P^m_n(\nu)Q^m_n(i\eta)\cos(m\psi) \nonumber \\
-		&+ \sum_{m+n=even}^\infty \Delta^m_n P^m_n(\nu)Q^m_n(i\eta)\cos(m\psi)
+		V_{NH}^* &= \sum_{m+n=odd}^\infty \Lambda^m_n \frac{1}{\nu}P^m_n(\nu)Q^m_{m+1}(i\eta)\cos(m\psi) \nonumber \\
+		&+ \sum_{m+n=even}^\infty \Delta^m_n P^m_n(\nu)Q^m_{m+1}(i\eta)\cos(m\psi)
 	\end{align}
 
-where :math:`a^m_n` are the MD state variables and :math:`\alpha^m_n` are the NH state variables and :math:`\Delta^m_n` and :math:`\Lambda^m_n` are their respective adjoint states. These state variables are transformations of one-another through the following relation:
+where :math:`a^m_n` are the MD state variables and :math:`\alpha^m_n` are the NH state variables and :math:`\Delta^m_n` and :math:`\Lambda^m_n` are their respective adjoint states. The sums are truncated at a highest harmonic :math:`M_o` for the terms with :math:`m+n` odd, which carry the pressure, and :math:`M_e` for those with :math:`m+n` even, the mass sources. This pair is the order of the model. Only the cosine terms are written here; each with :math:`m > 0` has a sine counterpart with states of its own, which obey the same equations. These state variables are transformations of one-another through the following relation:
 
 .. math::
 	:nowrap:
@@ -46,7 +56,7 @@ where :math:`a^m_n` are the MD state variables and :math:`\alpha^m_n` are the NH
 	\begin{align}
 		&\{a^m_j\} = [A^m_{nj}]^{-1}\{\alpha^m_n\} \\
 		&\{\Delta^m_j\} = [A^m_{nj}]^{-1}\{\Lambda^m_n\} \\
-		&[A^m_{nj}] = \frac{(-1)^\frac{n + j - 2m}{2}2\sqrt{2n + 1}\sqrt{2j + 1}}{\sqrt{H^m_n}\sqrt{H^m_j}(n + j)(n + j + 2)\left[(n + j)^2 - 1 \right]} \\
+		&[A^m_{nj}] = \frac{(-1)^\frac{n + j - 2m}{2}2\sqrt{2n + 1}\sqrt{2j + 1}}{\sqrt{H^m_n}\sqrt{H^m_j}(n + j)(n + j + 2)\left[(n - j)^2 - 1 \right]} \\
 		&H^m_n = \frac{(n + m - 1)!!(n - m - 1)!!}{(n + m)!!(n - m)!!}
 	\end{align}
 
@@ -73,19 +83,35 @@ Where :math:`\boldsymbol{V}` is the diagonal mass flow matrix:
    &&& \ddots
    \end{bmatrix}
 
-Where :math:`V_T` is the total average flow at the rotor and :math:`V` is the mass-flow parameter:
+Where :math:`V_T`, for the first state, is the total flow at the rotor and :math:`V`, for all the others, is the mass-flow parameter:
 
 .. math::
-	&V_T = \sqrt{V^2_\infty\sin^2{\chi} + (V_\infty\cos{\chi} + \bar v_z)^2}
+	:label: mass_flow
 
-	&V = \frac{V^2_\infty\sin^2{\chi} + (V_\infty\cos{\chi} + \bar v_z)(V_\infty\cos{\chi} + 2\bar v_z)}{V_T}
+	&V_T = \sqrt{\mu^2 + (\lambda_f + \bar v_z)^2}
 
-:math:`\bar v_z` is the average induced velocity at the rotor:
+	&V = \frac{\mu^2 + (\lambda_f + \bar v_z)(\lambda_f + 2\bar v_z)}{V_T}
+
+Here :math:`\mu` and :math:`\lambda_f` are the components of the freestream in the plane of the disk and down through it, over the tip speed, and :math:`\bar v_z` is the average induced velocity at the rotor:
 
 .. math::
-	\bar v_z = \sqrt{3}\begin{bmatrix}
+	\bar v_z = \frac{2}{\sqrt{3}}\begin{bmatrix}
 		1 & 0 & \hdots
 	\end{bmatrix}\boldsymbol{L}^{-1}\boldsymbol{M}_{NH}\{\alpha\}
+
+The matrix :math:`\boldsymbol L` and the blends below depend on the wake skew angle
+
+.. math::
+	\chi = \tan^{-1}\left(\frac{\mu}{\lambda_f + \bar v_z}\right)
+
+which is zero in hover and near 90° in fast edgewise flight. When the net flow is up through the disk, :math:`\chi > 90°`, the closed-form :math:`\boldsymbol L` does not hold. The field is then the mirror image in the plane of the disk of the one at :math:`180° - \chi`.
+
+The loads enter through the pressure coefficients, integrals over the blades of the section thrust :math:`\mathrm{d}C_T` along the rotor's axis:
+
+.. math::
+	\tau^m_n = c_m \sum_{k=1}^{N_B} \int_{r_c}^1 \frac{\mathrm{d}C_{T_k}}{\mathrm{d}r}\phi^m_n(r)\cos(m\psi_k)\,\mathrm{d}r, \qquad c_0 = \tfrac{1}{4}, \quad c_{m>0} = \tfrac{1}{2}
+
+where :math:`\phi^m_n` is the radial shape function of the term and :math:`\psi_k` is the azimuth of the section, which on a swept blade includes the offset of its quarter chord. These factors, and the :math:`2/\sqrt 3` above, give the velocity field that the rotor's thrust calls for :cite:p:`peters_finite_1989`. An older scale is kept as an option (``inflow_thrust_scaled_loads`` set to ``false`` in OC Fly): it uses :math:`1/(2\pi)`, :math:`1/\pi` and :math:`\sqrt 3`, which give nearly the same average inflow, but a field away from the disk only :math:`2/\pi` as strong.
 
 The equations for the rest of the matrices can be found in reference :cite:p:`morillo_velocity_2002`.
         
@@ -125,15 +151,15 @@ Next, the downstream solution is constructed to account for the fact that the tr
 .. math::
 	:label: downstream_vel
 
-	V_{DS}(x, y, z, y) &= V_{BL}(-s_0, y, z, t - \sigma\sin{\chi}) \\
-	& + V_{BL}^*(+s_0, -y, z, t - \sigma\sin{\chi})  \\
+	V_{DS}(x, y, z, t) &= V_{BL}\left(-s_0, y, z, t - \frac{\sigma\sin{\chi}}{V}\right) \\
+	& + V_{BL}^*\left(+s_0, -y, z, t - \frac{\sigma\sin{\chi}}{V}\right)  \\
 	& - V_{BL}^*(\sigma+s_0, -y, z, t)
 
 .. math::
 	:label: downstream_vel_adjoint
 
-	V_{DS}^*(x, y, z, y) &= V_{BL}^*(-s_0, y, z, t + \sigma\sin{\chi}) \\
-	& + V_{BL}(+s_0, -y, z, t + \sigma\sin{\chi}) \\
+	V_{DS}^*(x, y, z, t) &= V_{BL}^*\left(-s_0, y, z, t + \frac{\sigma\sin{\chi}}{V}\right) \\
+	& + V_{BL}\left(+s_0, -y, z, t + \frac{\sigma\sin{\chi}}{V}\right) \\
 	& - V_{BL}(\sigma+s_0, -y, z, t)
 
 where :math:`s_0` is the x-distance downstream where the blended solution is converged:
@@ -145,14 +171,14 @@ where :math:`s_0` is the x-distance downstream where the blended solution is con
 		0 & \text{if } y^2 + z^2 \geq 1
 	\end{cases}
 
-and :math:`\sigma` is the distance downstream to the desired point from :math:`s_0`, such that :math:`\sigma = -x - s_0`. The final velocity and its adjoint are then given by
+and :math:`\sigma` is the distance downstream to the desired point from :math:`s_0`, such that :math:`\sigma = -x - s_0`. A disturbance is carried along the wake at the mass-flow parameter :math:`V`, so it takes a time :math:`\sigma\sin\chi/V` to get there. The final velocity and its adjoint are then given by
 
 .. math::
 	:label: final_vel
 
-	V_F = V_{BL}[1 - f(s_0, \chi, y)] + V_{DS}[f(s_0, \chi, y)]
+	V_F = V_{BL}[1 - f(\sigma, \chi, y)] + V_{DS}[f(\sigma, \chi, y)]
 	
-	V_F^* = V_{BL}^*[1 - f(s_0, \chi, y)] + V_{DS}^*[f(s_0, \chi, y)]
+	V_F^* = V_{BL}^*[1 - f(\sigma, \chi, y)] + V_{DS}^*[f(\sigma, \chi, y)]
 
 where
 
@@ -169,71 +195,88 @@ and
 
 	g(\chi) = 1.84\cos^{1/2}{\chi} - 4.06\cos{\chi} + 11.84\cos^{3/2}{\chi}
 
+Upstream of the downstream region, :math:`\sigma < 0`, :math:`f` is zero.
+
 
 For the flow above the rotor disk, equation :eq:`final_vel` is all that is needed. Below the disk one last application of the adjoint theorem is required:
 
 .. math::
-	:nowrap:
 	:label: final_dyn_vel
-	
-	\begin{align}
-		V(x, y, z, t) &= V(z, r, \psi, t) \nonumber \\
-		& = V_F(t - s, 0, r, \psi) \nonumber \\
-		& + V_F^*(t - s, 0, r, \psi + \pi) \nonumber \\
-		& - V_F^*(t, -z, r, \psi + \pi)
-	\end{align}
-	
-where :math:`s` is the distance from the desired point to the point on the rotor along the free-stream line.
 
-As seen in equations :eq:`downstream_vel`, :eq:`downstream_vel_adjoint`, and :eq:`final_dyn_vel`, data from previous times is required to compute the velocity both below and downstream of the rotor disk. Further, equation :eq:`adjoint_system` is unstable in forward integration due to the nagative sign. To address these issues an extension developed by Guner et al. :cite:p:`guner_approximate_2021`. In this extension employs a quasi-steady approximation to compute the adjoint states at the current time, as well as a scheme to avoid reverse integration to compute past data. This is done by dropping the derivative terms of equations :eq:`main_system` and :eq:`adjoint_system`. Then solving equation :eq:`adjoint_system` for the adjoint states yields:
+	V(x, y, z, t) = V_F\left(x_0, y, 0, t - \frac{s}{V}\right) + V_F^*\left(-x_0, -y, 0, t - \frac{s}{V}\right) - V_F^*(-x, -y, -z, t)
+
+where :math:`x_0 = x + z\tan\chi` is where the free-stream line through the point meets the disk and :math:`s = z\sqrt{1 + \tan^2\chi}` is the distance along it.
+
+Equations :eq:`downstream_vel` and :eq:`final_dyn_vel` need the states at earlier times. They are stored at every step and interpolated linearly. The mass-flow parameter of the present is used for the whole delay, so a wake that speeds up below the disk, and fast maneuvers, are approximate.
+
+Adjoint States
+^^^^^^^^^^^^^^
+
+Equation :eq:`adjoint_system` has the opposite sign on its time derivative, so it is stable only when it is integrated backward in time :cite:p:`huang_potential-flow_2015`. At every time step it is marched back over the last twelve revolutions, and replaces the adjoint states stored for them. The march needs a start in the future. It begins three revolutions ahead of the present, with the loads of the last revolution repeated, from the steady solution of equation :eq:`adjoint_system` for their mean. That start is exact for a steady load. For a periodic one the three revolutions let the periodic part settle. This replaces the quasi-steady approximation of Guner et al. :cite:p:`guner_approximate_2021`, which earlier versions used.
+
+Equation :eq:`downstream_vel_adjoint` asks for states at later times. These are taken from the latest whole number of revolutions earlier that is not in the future.
+
+In-Plane Velocity
+^^^^^^^^^^^^^^^^^
+
+The equations above give the velocity along the rotor's axis. The two in-plane components can be computed as well, from the gradient of the same MD potentials, with no new states and with compositions like :eq:`downstream_vel` and :eq:`final_dyn_vel` :cite:p:`huang_potential-flow_2015`. The radial component is what contracts the wake. In OC Fly it is used in hover, through the streamtube map below; ``inflow_in_plane`` turns it on everywhere. In forward flight it is not validated.
+
+Streamtube Map
+^^^^^^^^^^^^^^
+
+In the linear theory the wake of a hovering rotor is a cylinder of the disk's radius, in which the velocity doubles without the wake contracting. In OC Fly the field below a hovering rotor is therefore mapped into the streamtube that the rotor's own tip vortices bound. The radius of the tube :math:`R_t(z)` is the mean radius of the rotor's tip vortices at each depth. Inside the tube the axial velocity is
 
 .. math::
+	v_z(r, z) = k(z)\,\bar V\!\left(r_p(z)\frac{r}{R_t(z)}, z\right)
 
-	\{\Lambda^m_n\} = \boldsymbol{M}_{NH}^{-1}\boldsymbol{L}\boldsymbol{V}^{-1} 
-	\begin{bmatrix}\ddots & & \\ & (-1)^{j + 1} & \\ & & \ddots\end{bmatrix}\{\tau^m_n\}
-
-The solving the quasi-steady equation :eq:`main_system` for :math:`\{\tau^m_n\}` and plugging into the previous equation yields:
+where :math:`\bar V` is the azimuthal mean of the model's velocity. The factor :math:`r_p` goes from 1 at the disk to the radius of the peak of the far wake's profile at 0.1 radii below it, since the part of the sheet outboard of the peak rolls up into the tip vortex. The factor :math:`k` keeps the flux through the tube equal to that through the disk:
 
 .. math::
-	:label: adjoint_qs
+	k(z) = \frac{(\lambda_f + \bar v_{disk})/R_t^2(z) - \lambda_f}{\bar v_{tube}(z)}
 
-	\{\Lambda^m_n\} = \boldsymbol{M}_{NH}^{-1}\boldsymbol{L}\boldsymbol{V}^{-1} 
-	\begin{bmatrix}\ddots & & \\ & (-1)^{j + 1} & \\ & & \ddots\end{bmatrix}\boldsymbol{V}\boldsymbol{L}^{-1}\boldsymbol{M}_{NH}\{\tau^m_n\}
-	
+where :math:`\bar v_{disk}` and :math:`\bar v_{tube}` are the means of the model's velocity over the disk, and of the stretched profile over the tube. Outside the tube the velocity is the model's outside its cylinder, and the two blend linearly between 0.9 and 1.1 of the tube's radius, so a tip vortex moves at about the mean of the jet and the still air. Above the disk the map gives way to the model's own field over 0.1 radii. In-plane components are scaled in the same proportion as the axial one. :math:`R_t` follows the vortices with a relaxation of 2% per step and is held between 0.5 and 1.05, and :math:`k` between 0.3 and 2.
 
-To avoid reverse integration past states are stored and an interpolation is performed to the desired time. Then by equation :eq:`adjoint_qs`, the past adjoint states are also computed.
+The map has a weight, one in hover, that falls to zero between 5° and 15° of wake skew, and between 2 and 5 times the average induced velocity of axial freestream. In forward flight and in cruise as a propeller the model is as without it. With the same weight it brings in the in-plane velocity and the thrust's load factors where they are not already on, and the mean axial velocity of the other rotors at the disk, which is added to :math:`\lambda_f`.
 
-There are also instances where data from a future time are required. These instances arise when computing the downstream velocity very close to the disk. This largely avoided due to the downstream blending function, but there is a small region where the blending function hasn't fully removed the downstream solution. For this another quasi-steady approximation is used. When data for a future time are required, they are instead approximated using the states from one full rotor revolution in the past.
-        
-        
+The map does not contract the wake itself. The tube is only as narrow as the in-plane velocity has made it, which after the first blade passage is too slow against measurements.
+
+The map is off by default in the library and on in OC Fly (``inflow_streamtube``). It can be set from D and Python.
+
 Lift Model
 ----------
 
-Blade loads are computed using blade element theory. The lift at each blade element is computed as
+Blade loads are computed using blade element theory. The lift, drag and pitching moment of each blade element come from the coefficients of its airfoil,
 
 .. math::
 
-	\mathrm{d}L = \frac{1}{2}\rho ||{\boldsymbol U}||^2 c C_l \mathrm{d}y
+	\mathrm{d}L = \frac{1}{2}\rho U_n^2 c\, C_l(\alpha_{eff})\, \mathrm{d}r
 
-The local blade element flow velocity :math:`\boldsymbol U` is defined as
+and likewise for the drag, with :math:`c` the chord along the wind of an unswept section and :math:`\mathrm{d}r` a step along the radius.
+
+Velocity of the Section
+^^^^^^^^^^^^^^^^^^^^^^^
+
+The wind a section meets is the velocity of the air there less that of the section itself:
 
 .. math::
 
-	\boldsymbol U = u_t \hat x + u_p\hat z
+	\boldsymbol U = \boldsymbol V_\infty + \boldsymbol v - \boldsymbol\Omega\times\boldsymbol x - \boldsymbol V_b
 
-The component :math:`u_t` is the local flow velocity tangent to the rotor tip-path plane (TPP) and normal to the blade element. The component :math:`u_p` is the flow velocity perpendicular to the TPP. The tangential velocity component is computed as
+The induced velocity :math:`\boldsymbol v` is the Biot-Savart sum over the vortex filaments (see `Velocity Induced by the Wake`_), with that of the wings and the fuselage. The inflow model does not act on the blades directly. The velocity of the blade's motion :math:`\boldsymbol V_b` comes from its flapping, lead-lag and pitching rates.
+
+:math:`\boldsymbol U` is resolved on the quarter-chord line of the deflected blade, which a swept blade's pitch moves out of the plane of the span: :math:`u_t` is across the line, positive for rotation in still air, :math:`u_p` is normal to the line and to that direction, positive down through the disk, and :math:`u_r` is along the line, positive outward. All three are normalized by the tip speed. The section sees only the flow across the line, of speed
 
 .. math::
 
-	u_t = \Omega y + V_\infty\cos(\alpha_s)\cos(\psi)
+	U_n = \Omega R\sqrt{u_t^2 + u_p^2}
 
-The perpendicular velocity is computed through the Biot-Savart integration of both the shed and trailed wake. This is discussed in detail below. The non-circulatory unsteady portion of the lift is taken care of through the shed-wake vortex elements allowing the use of the steady lift equation here.
+which also sets its Mach number. Its Reynolds number uses the chord across the line, :math:`c\cos\Lambda`, with :math:`\Lambda` the local sweep.
 
 The inflow angle into the blade element is computed as
 
 .. math::
 
-	\phi = \tan^{-1}\left(\frac{u_p}{u_t}\right) 
+	\phi = \tan^{-1}\left(\frac{u_p}{u_t}\right)
 
 which then allows the computation of the local angle of attack
 
@@ -241,26 +284,90 @@ which then allows the computation of the local angle of attack
 
 	\alpha = \theta - \phi
 
-where :math:`\theta` is the local blade twist angle. This angle of attack is then fed into the circulation model to compute the blade bound vortex strength.
+where :math:`\theta` is the angle of the section across the quarter-chord line, from the blade's pitch and its twist, built-in and elastic. The twist is that of the section along the wind of an unswept blade, so across a swept line it counts as twist over :math:`\cos\Lambda`. On an unswept blade :math:`\theta` is the sum of pitch and twist. This angle of attack is then fed into the circulation model.
+
+A pitching section meets the air at its three-quarter chord at a different angle. This adds :math:`\Delta\alpha_q \approx c\dot\theta/(2U_n)` to the angle that sets the circulation. It does not turn the forces.
+
+Forces
+^^^^^^
+
+The section loads are those of its airfoil at the effective angle of attack :math:`\alpha_{eff}` that the circulation model finds. The lift is normal to the wind at the quarter chord, where the bound vortex is. That wind is turned from :math:`\phi` by the angle :math:`\varepsilon` which the blade's own near wake induces there:
+
+.. math::
+
+	\mathrm{d}T &= \mathrm{d}L\cos(\phi + \varepsilon) - \mathrm{d}D\sin(\phi + \varepsilon)
+
+	\mathrm{d}D_b &= \mathrm{d}L\sin(\phi + \varepsilon) + \mathrm{d}D\cos(\phi + \varepsilon)
+
+These act across the quarter-chord line. On a swept blade they are turned into the axes of the blade, which gives a force along the span as well. Two options add drag: the skin friction of the flow along the span, and the drag of the shank between the hub and the first section.
+
+Unsteady Lift
+^^^^^^^^^^^^^
+
+The lift responds to a change of the flow with a lag, since the shed wake it leaves opposes the change. This *circulatory* part comes from the shed filaments themselves, so the airfoil coefficients are used as they are in steady flow; an indicial model in addition would count it twice.
+
+The *noncirculatory* lift is modelled only for the vortices that pass a blade. The velocity of the trailed filaments is taken at several points along the chord, four by default, and averaged with the weights of thin-airfoil theory, with :math:`\xi` from -1 at the leading edge to 1 at the trailing edge:
+
+.. math::
+
+	\bar w = \frac{1}{\pi}\int_{-1}^{1} w(\xi)\sqrt{\frac{1 + \xi}{1 - \xi}}\,\mathrm{d}\xi, \qquad
+	M = \frac{1}{\pi}\int_{-1}^{1} w(\xi)\sqrt{1 - \xi^2}\,\mathrm{d}\xi
+
+:math:`\bar w` sets the circulation, and
+
+.. math::
+
+	\Delta C_l = \frac{2\pi b}{(\Omega R u_t)^2}\frac{\mathrm{d}M}{\mathrm{d}t}
+
+with :math:`b = \frac{1}{2}c\cos\Lambda` is added to the lift but not to the circulation. It is left out where :math:`u_t < 0.1`. The apparent mass of the blade's own motion is not modelled, nor is dynamic stall.
+
+Airfoil Coefficients
+^^^^^^^^^^^^^^^^^^^^
+
+The coefficients of a section come from one of these models:
+
+- thin airfoil theory, :math:`C_l = 2\pi(\alpha - \alpha_0)` without drag;
+- AERODAS, fitted to a polar;
+- C81 tables of angle of attack and Mach number;
+- NeuralFoil, a neural network trained on XFOIL, tabulated once over angle of attack and Reynolds number and extended past stall.
+
+C81 tables contain the effects of compressibility. For the others, corrections can be added: the Prandtl-Glauert factor on the lift, and a rise of the drag past a drag-divergence Mach number,
+
+.. math::
+
+	\Delta C_d = k_{dd}\left(M - \Delta M_{tip} - M_{dd}\right)^3, \qquad M_{dd} = M_{dd_0} - k_\alpha|\alpha - \alpha_0|
+
+where :math:`\Delta M_{tip}` is the relief the flow gets near the tip. The relief acts on the drag only, of C81 tables too. The README describes these options and their constants.
 
 Circulation Model
 -----------------
-To compute the bound circulation on the blade the Weissinger-L model :cite:p:`weissinger_lift_1947` is used with extensions provided by Wickenheiser and Garcia :cite:p:`wickenheiser_aerodynamic_2007`. The Weissinger-L model treats a tapered and swept blade as a lifting line with a known angle of attack at each blade section. The extensions provided by Wickenheiser and Garcia allow for arbitrarily curved blade planforms. The blade is divided into :math:`N` colocation points with a cosine spacing such that:
+To compute the bound circulation on the blade the Weissinger-L model :cite:p:`weissinger_lift_1947` is used with extensions provided by Wickenheiser and Garcia :cite:p:`wickenheiser_aerodynamic_2007`. The Weissinger-L model treats a tapered and swept blade as a lifting line with a known angle of attack at each blade section. The extensions provided by Wickenheiser and Garcia allow for arbitrarily curved blade planforms. Two changes adapt it to a rotor: the trailers behind the blade end after a set angle of rotation, where the vortex filaments of the wake take over, and the lift of each section is that of its airfoil rather than :math:`2\pi\alpha`.
+
+Near Wake
+^^^^^^^^^
+
+The blade is divided into :math:`N` collocation points with a cosine spacing such that:
 
 .. math::
 
 	\phi_\nu &= \frac{\nu\pi}{N + 1}
 
-	r &= \cos(\phi_\nu)
+	y_\nu &= \cos(\phi_\nu)
 
-where :math:`\nu = 0,...,N` and :math:` -1 < r < 1`. The local angle of attack at the blade is then related to the normalized circulation strength :math:`G` and blade geometry through the following integral:
+where :math:`\nu = 1,...,N` and :math:`-1 < y < 1` from the root to the tip, neither of which has a point. The local angle of attack at the blade is then related to the normalized circulation strength :math:`G` and blade geometry through the following integral:
 
 .. math::
 	:label: circ_int
 
-	\alpha(\phi_\nu) = \frac{1}{2\pi}\int_0^\pi \frac{G'(\phi)}{\cos(\phi) - \cos(\phi_\nu)}\mathrm{d}\phi - \frac{1}{4\pi}\int_0^\pi P(\phi_\nu, \phi) G'(\phi)\mathrm{d}\phi + \frac{R}{4\pi c(\phi_\nu)}\int_0^\pi P(\phi_\nu, \phi) G'(\phi)\mathrm{d}\phi
+	\alpha(\phi_\nu) = \frac{1}{2\pi}\int_0^\pi \frac{G'(\phi)}{\cos(\phi) - \cos(\phi_\nu)}\mathrm{d}\phi - \frac{1}{4\pi}\int_0^\pi P(\phi_\nu, \phi) G'(\phi)\mathrm{d}\phi + \frac{A_\nu^2}{4\pi}\int_0^\pi R(\phi_\nu, \phi) G(\phi)\sin(\phi)\mathrm{d}\phi
 
-Where :math:`G'` is the derivative of the circulation strength of the bound vortex. It has the form:
+with the circulation normalized by the length of the blade :math:`l_b = R - R_c`, from its root at :math:`R_c` to the tip,
+
+.. math::
+
+	G = \frac{\Gamma}{\frac{1}{2}l_b U_n}, \qquad A_\nu = \frac{l_b}{2c(\phi_\nu)}
+
+:math:`G'` is the derivative of the circulation strength of the bound vortex. It has the form:
 
 .. math::
 	:label: circ_der
@@ -278,54 +385,78 @@ where
 	f_n(\phi) &= \frac{2}{1 + N}\sum_{k=1}^N \sin(k\phi_n)\sin(k\phi)
 
 
-The functions :math:`P` and :math:`R` are functions of the blade geometry
+The functions :math:`P` and :math:`R` are functions of the blade geometry. With
 
 .. math::
 
-	P(\phi_\nu, \phi) &= \frac{1}{\cos(\phi_\nu) - \cos(\phi)}\left[\frac{\xi(\phi_\nu) - \xi(\phi) + \frac{1}{2}}{\sqrt{\left[\xi(\phi_\nu) - \xi(\phi) + \frac{1}{2}\right]^2 + \left[R/c(\phi_\nu)\right]^2[\cos(\phi_\nu) - \cos(\phi)]^2}} - 1\right]
+	d &= \xi(\phi_\nu) - \xi(\phi) + \tfrac{1}{2}
 
-	R(\phi_\nu, \phi) &= \frac{\xi(\phi_\nu) - \xi(\phi) + \frac{1}{2} + \xi'(\phi)(\cos(\phi) - \cos(\phi_\nu))}{\left(\left[\xi(\phi_\nu) - \xi(\phi) + \frac{1}{2}\right]^2 + \left[R/c(\phi_\nu)\right]^2[\cos(\phi_\nu) - \cos(\phi)]^2\right)}
+	y &= \cos(\phi_\nu) - \cos(\phi)
+
+they are
+
+.. math::
+
+	P(\phi_\nu, \phi) &= \frac{1}{y}\left[\frac{d}{\sqrt{d^2 + A_\nu^2 y^2}} - 1 + \frac{L - d}{\sqrt{(L - d)^2 + A_\nu^2 y^2}} - 1\right]
+
+	R(\phi_\nu, \phi) &= \frac{d - \xi'(\phi)\,y}{\left(d^2 + A_\nu^2 y^2\right)^{3/2}}
 
 where :math:`\xi(\phi) = x(\phi)/c(\phi_\nu)` is the position of the blade quarter chord line, positive aft, normalized by the chord at the collocation station :math:`\phi_\nu` and :math:`\xi'(\phi)` is its derivative with respect to :math:`\cos(\phi)`.
 
-A system of equations can be assembled by plugging in equation :eq:`circ_der` into equation :eq:`circ_int` and applying trapezoidal integration to the second two integrals. The first integral can be solved analytically. This results in the following equation:
+:math:`L` is the length of the trailer that leaves the blade at :math:`\phi`, in the same chords. It is the arc that point sweeps in the near-wake angle :math:`\Delta\psi_{nw}`, and at least one chord:
+
+.. math::
+
+	L(\phi) = \max\left(1, \frac{r(\phi)\Delta\psi_{nw}}{c(\phi_\nu)}\right)
+
+The angle is 40° by default, rounded to whole groups of eight elements of the wake. With :math:`L \to \infty` the last two terms of :math:`P` vanish and the model is that of a fixed wing.
+
+A system of equations can be assembled by plugging in equation :eq:`circ_der` into equation :eq:`circ_int`. The first integral can be solved analytically, and the other two are computed with the midpoint rule at :math:`M = 2(N + 1)` points, which keeps them clear of the collocation points:
+
+.. math::
+
+	\phi_\mu = \frac{\left(\mu + \frac{1}{2}\right)\pi}{M}, \qquad \mu = 0,...,M - 1
+
+This results in a coefficient matrix :math:`\boldsymbol A`:
 
 .. math::
 
 	\begin{split}
-		\alpha(\phi_\nu) =& \frac{1}{1 + N}\sum_{n=1}^N G_n \sum_{k=1}^N \frac{k\sin(k\phi_n)\sin(k\phi_\nu)}{\sin(\phi_\nu)} \\
-		&- \frac{1}{4(M + 1)}\sum_{n=1}^N G_n \left[\frac{P(\phi_\nu, 0)h_n(0) - P(\phi_\nu, \pi)h_n(\pi)}{2} + \sum_{\mu=1}^{M}P(\phi_\nu, \phi_\mu)h_n(\phi_\mu)\right] \\
-		&+ \frac{1}{4(M + 1)}\left(\frac{R}{c(\phi_\nu)}\right)^2\sum_{n=1}^N G_n \sum_{\mu=1}^M R(\phi_\nu, \phi_\mu) f_n(\phi_\mu)\sin(\phi_\mu)
+		A_{\nu n} =& \frac{1}{1 + N} \sum_{k=1}^N \frac{k\sin(k\phi_n)\sin(k\phi_\nu)}{\sin(\phi_\nu)}
+		- \frac{1}{4M}\sum_{\mu=0}^{M-1}P(\phi_\nu, \phi_\mu)h_n(\phi_\mu) \\
+		&+ \frac{A_\nu^2}{4M}\sum_{\mu=0}^{M-1} R(\phi_\nu, \phi_\mu) f_n(\phi_\mu)\sin(\phi_\mu)
 	\end{split}
 
-where :math:`M` is the number of integral points to compute and
+The angle :math:`\varepsilon` that turns the lift is the one induced at the quarter chord, by the trailers alone:
 
 .. math::
 
-	\phi_\mu = \frac{\mu\pi}{M + 1}
+	\varepsilon_\nu = \sum_{n=1}^N B_{\nu n}G_n, \qquad
+	B_{\nu n} = \frac{1}{2(1 + N)} \sum_{k=1}^N \frac{k\sin(k\phi_n)\sin(k\phi_\nu)}{\sin(\phi_\nu)}
+		- \frac{1}{4M}\sum_{\mu=0}^{M-1}\frac{h_n(\phi_\mu)}{y}\left[\frac{L}{\sqrt{L^2 + A_\nu^2 y^2}} - 1\right]
 
-This can now be assembled as a system of linearly independent equations in the form
+The velocity a swept bound vortex induces on itself is left out here.
 
-.. math::
-	\boldsymbol\alpha = \boldsymbol A \boldsymbol G
+Coupling to the Airfoils
+^^^^^^^^^^^^^^^^^^^^^^^^
 
-Where the coefficient matrix :math:`\boldsymbol A` is built as such:
-
-.. math::
-
-	\begin{split}
-		\boldsymbol A =& \frac{1}{1 + N} \sum_{k=1}^N \frac{k\sin(k\phi_n)\sin(k\phi_\nu)}{\sin(\phi_\nu)} \\
-		&- \frac{1}{4(M + 1)}\left[\frac{P(\phi_\nu, 0)h_n(0) - P(\phi_\nu, \pi)h_n(\pi)}{2} + \sum_{\mu=1}^{M}P(\phi_\nu, \phi_\mu)h_n(\phi_\mu)\right] \\
-		&+ \frac{1}{4(M + 1)}\left(\frac{R}{c(\phi_\nu)}\right)^2\sum_{\mu=1}^M R(\phi_\nu, \phi_\mu) f_n(\phi_\mu)\sin(\phi_\mu)
-	\end{split}
-
-After solving the system the vector :math:`\boldsymbol G = G_n` contains the normalized circulation strength at the blade colocation points. Once the circulation on the blade is known, the tip vortex strength is estimated to be the maximum :math:`G_n`:
+For thin airfoils of zero camber the circulation would follow from :math:`\boldsymbol\alpha = \boldsymbol A\boldsymbol G`. In general it must agree with the lift that the airfoil has at the effective angle of attack,
 
 .. math::
+	:label: kutta_joukowski
 
-	\Gamma_v = u_t R \max(G_n)
+	\frac{2\Gamma}{U_n c\cos\Lambda} = C_l(\alpha_{eff})
 
-The strength of the shed wake can also be computed by taking the difference of the current blade bound circulation strength and the previous timestep's circulation strength. This ensures that the total circulation is conserved. Further it accounts for the unsteady loading on the blade when the induced inflow contribution from the shed wake is computed.
+while the near wake sets that angle:
+
+.. math::
+	:label: near_wake_coupled
+
+	\sum_{n=1}^N A_{\nu n}\frac{\Gamma_n}{\frac{1}{2}l_b U_{n,\nu}} = \left[\alpha + \Delta\alpha_q - \alpha_{eff} + \frac{C_l(\alpha_{eff})}{2\pi}\right]_\nu
+
+where :math:`U_{n,\nu}` is the speed across the line at the collocation point, since on a rotor it differs from section to section. The same speed divides the circulations in :math:`\varepsilon_\nu`. For :math:`C_l = 2\pi\alpha_{eff}` this is the linear system again. The two equations are solved together at every blade and time step with Newton's method, starting from the last step's solution. Past stall, where the lift falls with the angle, there can be several solutions or none that the iteration reaches. The solver then starts again from the lift of the sections without their near wake. If that fails too, it holds the difference between the lift of separated sections and the linear lift at the value it has there, a few sections at a time. Sections slower than 0.1% of the tip speed carry no circulation. If no solution is found the step stops with an error.
+
+The circulation sets the strength of the trailed and shed filaments, as described in `Wake Model`_.
 
 Vortex Core Model
 -----------------
@@ -337,11 +468,13 @@ The vortex core model used in this work is based on the model developed by Ramas
 
 	r_c = \sqrt{r_0^2 + 4\alpha_L \nu \delta \int_{\zeta_0}^{\zeta} \frac{1}{\Omega(1 + \varepsilon)}\mathrm{d}\zeta}
 
-where :math:`r_0` is the initial core radius, :math:`\alpha_L` is Lamb's constant (:math:`\alpha_L = 1.25643`), :math:`\nu` is the kinematic viscosity, and :math:`\varepsilon` is the filament strain:
+where :math:`r_0` is the initial core radius, :math:`\zeta` is the wake age in radians of rotation, :math:`\alpha_L` is Lamb's constant (:math:`\alpha_L = 1.25643`), :math:`\nu` is the kinematic viscosity, and :math:`\varepsilon` is the filament strain:
 
 .. math::
 
 	\varepsilon = \frac{\Delta l}{l}
+
+taken over each time step. Trailed filaments grow in this way. The core of a shed filament stays as it was released. Where a filament carries a part of the rolling-up sheet (see `Wake Model`_), :math:`\Gamma_v` is its own circulation and :math:`r_0^2` includes the square of the rms radius that part has spread to.
 
 The parameter :math:`\delta` is the ratio of apparent viscosity to actual viscosity. This accounts for core growth due to turbulent eddies present in the vortex core. Squire :cite:p:`squire_growth_1965` assumed that the eddy viscosity is only function of the kinematic viscosity and vortex circulation yielding the following expression for :math:`\delta`
 
@@ -349,7 +482,7 @@ The parameter :math:`\delta` is the ratio of apparent viscosity to actual viscos
 
 	\delta = 1 + a_1\left(\frac{\Gamma_v}{\nu}\right) = 1 + a_1 Re_v
 
-The constant :math:`a_1` is another empirical parameter that depends on the way eddy viscosity varies radially in the vortex core. Ramasamy and Leishman :cite:p:`ramasamy_generalized_2006` found it lies in a broad range from :math:`5\times 10^{-5}` to :math:`4\times 10^{-4}`. A value of :math:`a_1 = 6.5\times 10^-5` was used in this work.
+The constant :math:`a_1` is another empirical parameter that depends on the way eddy viscosity varies radially in the vortex core. Ramasamy and Leishman :cite:p:`ramasamy_generalized_2006` found it lies in a broad range from :math:`5\times 10^{-5}` to :math:`4\times 10^{-4}`. The default is :math:`a_1 = 6.5\times 10^{-5}`.
 
 To avoid integrating the strain integral over the wake age every timestep, the integral is transformed into an ODE that can be time-marched. The integral is assigned a variable :math:`\eta` and the wake age derivative is taken:
 
@@ -381,43 +514,84 @@ Wake Model
 
 .. figure:: wake_components.png
 
-	A component view of both the trailed tip wake and shed wake vortex filaments of a single blade
+	The tip vortex and the shed wake of a single blade. The outboard sheet that rolls up into the tip vortex and the inboard trailers are not shown
 
-The rotor wake consists of two components: the shed wake and the trailed tip wake. The shed wake accounts for the circulation left behind a blade that undergoes a change in circulation. The trailed tip wake accounts for the tip vortex rolled up at the end of blade. Both components of the wake are comprised of straight vortex filament segments that are emitted from the blade at every timestep. :numref:`wake_components` shows a breakdown of the wake components for a single blade. The trailed tip vortex elements are advected downstream by the induced velocities computed from each rotor's dynamic inflow model and the freestream velocity. As the dynamic inflow model is derived from potential flow theory, the flow field of each rotors dynamic inflow model can be superimposed to get the aggregate flow field of the whole system. The shed wake is advected by the induced velocity of its own rotor's dynamic inflow model and freestream velocity allowing it to deform as well. Thus the total induced velocity acting upon a trailed vortex element is:
+The wake of a blade is made of straight vortex segments and has three parts: the sheet trailed outboard of the peak of the bound circulation, which rolls up into the tip vortex; the sheet trailed inboard of it; and the shed wake, left behind when the circulation changes. :numref:`wake_components` shows the tip vortex and the shed wake of one blade.
+
+Trailed Wake
+^^^^^^^^^^^^
+
+Let :math:`\Gamma_p` be the circulation of largest magnitude on the blade, with its sign, and :math:`r_p` its radius. A new point is added to every trailed filament at each time step, on the quarter-chord line of the blade as it is deflected.
+
+*Outboard sheet.* The circulation between :math:`r_p` and the tip is divided among a few filaments, four by default, of equal circulation. The sheet they stand for winds up over about a revolution. That motion is computed once for each release, in two dimensions, in the plane of the blade's span and the rotor's shaft. The sheet is cut into 64 particles, which move under their own velocity,
 
 .. math::
+	\boldsymbol v(\boldsymbol x_i) = \sum_{j} \frac{\gamma_j}{2\pi}\frac{\hat{\boldsymbol k}\times(\boldsymbol x_i - \boldsymbol x_j)}{|\boldsymbol x_i - \boldsymbol x_j|^2 + r_0^2}
 
-	\boldsymbol v_i(x, y, z) = \sum_{j = 0}^{N_R} V_j(x, y, z)
+for two revolutions or the length of the wake, whichever is shorter. The path of the center of each filament's particles is added to the filament's motion, and their rms distance from the center enters its core. Nothing in this is fitted. The curvature of the wake, its stretching and the other vortices are left out.
 
-and for a shed vortex element
+*Reversed tip.* On the advancing side the tip can carry a circulation of the opposite sign. If it exceeds 2% of :math:`\Gamma_p`, the sheet between the peak and that extreme is divided among the four filaments, which then carry more than :math:`\Gamma_p`, and a fifth carries the rest, of the opposite sign. Otherwise the fifth has no circulation.
 
-.. math::
+*Inboard sheet.* The span from the root to :math:`r_p` is divided into bins of equal width, one by default. Each has a filament with the change of circulation across the bin, released at its centroid. Together they carry :math:`-\Gamma_p`, so the circulation a blade trails sums to zero.
 
-	\boldsymbol v_i(x, y, z) = V_r(x, y, z)
+Shed Wake
+^^^^^^^^^
 
-where :math:`r` in this case is index of the rotor that shed the vortex element. This gives the final expression for the advection velocity of each vortex element
+At set intervals a filament along the span is shed. Its circulation is the difference between the bound circulation at the previous release and now, which conserves the total circulation. The shed wake gives the lag of the lift in unsteady flow. For that its core must be small: the default is 0.25 chords, with which the lift of a section follows Theodorsen's function closely up to the frequencies of blade-vortex interaction. Shed filaments are kept for part of a revolution.
+
+Motion of the Wake
+^^^^^^^^^^^^^^^^^^
+
+All the elements of the wake, trailed and shed, move with the velocity
 
 .. math::
 	:label: wake_convect
 
-	\boldsymbol v_{\mathrm{ve}} = \boldsymbol{\dot x}_{\mathrm{ve}} = \boldsymbol{v}_i + \boldsymbol{V}_\infty
+	\boldsymbol{\dot x} = \boldsymbol V_\infty + \sum_{j = 1}^{N_R} \boldsymbol V_j(\boldsymbol x) + \sum_{w = 1}^{N_W} \boldsymbol V_w(\boldsymbol x) + \boldsymbol V_f(\boldsymbol x)
 
-Which can the be time-marched :cite:p:`greenwood_semiempirical_2015` to yield to wake geometry. This can be integrated using the same time-marching integrator as the systems in equations :eq:`main_system` and :eq:`adjoint_system`. This is the same basic concept behind Beddoes' wake model :cite:p:`beddoes_wake_1985`, but using a dynamic inflow model to solve for the velocity induced by a nonuniformly loaded actuator disk in place of an empirical inflow model.
+where :math:`\boldsymbol V_j` is the velocity of the inflow model of rotor :math:`j`, :math:`\boldsymbol V_w` that of wing :math:`w`, and :math:`\boldsymbol V_f` that of the fuselage. The filaments do not move each other, apart from the roll-up above. The equation is time-marched :cite:p:`greenwood_semiempirical_2015` with the forward Euler method. This is the same basic concept behind Beddoes' wake model :cite:p:`beddoes_wake_1985`, but using a dynamic inflow model to solve for the velocity induced by a nonuniformly loaded actuator disk in place of an empirical inflow model.
 
-The induced velocity that is used to compute the blade loading is computed from the both the shed and trailed tip wake vortex filaments. This is computed via the Biot-Savart law with a finite vortex core radius to remove singularities:
+An option, the hybrid wake, moves the trailed wake of the second rotor with the Biot-Savart velocity of the first rotor's trailed filaments in place of the first rotor's inflow model.
+
+Velocity Induced by the Wake
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The velocity a filament induces on a blade, a wing or the fuselage follows from the Biot-Savart law with a finite vortex core. A segment from :math:`\boldsymbol a` to :math:`\boldsymbol b` with circulation :math:`\Gamma` and midpoint :math:`\boldsymbol m` contributes, at a distance :math:`\boldsymbol d = \boldsymbol x - \boldsymbol m`,
 
 .. math::
+	:label: biot_savart
 
-	\boldsymbol v_v = \frac{\Gamma_v}{4\pi(h^2 + r_c^2)}\left[\hat l_v\cdot(\hat r_1 - \hat r_2)\right]\left(\hat r_1 \times \hat r_2\right)
+	\boldsymbol v(\boldsymbol x) = \frac{\Gamma}{4\pi}\frac{\left\langle(\boldsymbol b - \boldsymbol a)\times\boldsymbol d\right\rangle}{\left(\left\langle|\boldsymbol d|^2\right\rangle + \langle r_c\rangle^2\right)^{3/2}}
 
-where :math:`h` is the distance from the vortex element to the point of interest, :math:`\hat l_v` is the normalized element length vector, :math:`\hat r_1, \hat r_2` are the normalized vectors between the element endpoints and the point of interest, and :math:`r_c` is the vortex core radius. Thus the full Biot-Savart integration for any point on some rotor :math:`r` is:
+where :math:`\langle\,\rangle` is the average over the segment and its two neighbors along the filament, which smooths the velocity close to it. Near a long straight vortex the velocity is :math:`\Gamma h/[2\pi(h^2 + r_c^2)]` at a distance :math:`h`.
+
+A blade takes the velocity of all the filaments of all the rotors and of the other blades' bound vortices, except for its own trailed filaments younger than the near-wake angle, which are part of the circulation solution (see `Circulation Model`_). To save time, trailed elements farther than six chords from the point act with the filaments of the outboard sheet lumped at their center.
+
+Wings
+-----
+
+A wing is a vortex lattice, solved at each step in the flow of the rotors' filaments, the other wings, the fuselage and the freestream. Its trailing legs are straight and end two spans behind it: a wing leaves no wake that moves. It acts on the blades, the rotors' wakes, the other wings and the fuselage, but not on the inflow models' loads or mass flow.
+
+Fuselage
+--------
+
+A fuselage is a closed surface of flat panels, each with a source of constant strength :cite:p:`hess_calculation_1967`. The strengths :math:`\sigma` make the velocity normal to the surface zero at the center of each panel:
 
 .. math::
+	\sum_j A_{ij}\sigma_j = -\left(\boldsymbol V_\infty + \boldsymbol v\right)\cdot\hat{\boldsymbol n}_i
 
-	\boldsymbol v_{i_r}(x, y, z) = \sum_{j = 0}^{N_R} \sum_{k = 0}^{N_B} \sum_{l=0}^{N_v} \boldsymbol v_v(\Gamma_{v_{j_{k_l}}}, x, y, z) + \sum_{k = 0}^{N_B} \sum_{s = 0}^{N_S} \sum_{l = 0}^{N_v} \boldsymbol v_v(\Gamma_{v_{r_{k_{s_l}}}}, x, y, z)
+where :math:`A_{ij}` is the normal velocity panel :math:`j` induces at panel :math:`i`, and :math:`\boldsymbol v` is the velocity of the rotors' filaments and the wings. The matrix is inverted once. The library solves for the strengths at every step by default; OC Fly does so every 5° of rotation, and at every step once it saves results. The panels act on the blades, the wake and the wings from the next step on. They do not act on the inflow models.
 
-where :math:`N_R` is the number of rotors in the system, :math:`N_B` is the number of blades on the rotor, :math:`N_v` is the number of elements in the vortex filament, and :math:`N_S` is the number of shed vortex filaments. 
-        
+The pressure on the surface comes from the unsteady Bernoulli equation. With :math:`\boldsymbol u` the total velocity,
 
+.. math::
+	\frac{p - p_\infty}{\rho} = \frac{V_\infty^2 - |\boldsymbol u|^2}{2} + \frac{p_r}{\rho} + \boldsymbol V_\infty\cdot\boldsymbol v - \frac{\partial\phi_f}{\partial t}
+
+where :math:`\phi_f` is the potential of the panels and :math:`p_r` is the pressure field of the forces :math:`\boldsymbol F_k` that the blade elements exert on the air, each at :math:`\boldsymbol d_k` from the panel:
+
+.. math::
+	p_r = \sum_k \frac{\boldsymbol F_k\cdot\boldsymbol d_k}{4\pi|\boldsymbol d_k|^3}
+
+The potential of the wake is not used, as the shed wake is kept for only part of a revolution. The forces of wings are not in :math:`p_r`, so the pressures are not right for an aircraft with wings; the velocities are. Boundary layers, separation and the thickness of the blades are not modelled.
 
 .. bibliography::

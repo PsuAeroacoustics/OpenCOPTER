@@ -26,20 +26,21 @@ Input (JSON/JSON5) → oc_fly (Python frontend) → C API → D Core Library
 - Chunked memory layout for SIMD vectorization
 
 ### 3. Inflow Models (`inflow/`)
-- **huangpeters/**: Full Beddoes-Leishman dynamic stall model with system/iteration solvers
-- **beddos.d**: Simplified Beddoes-Leishman model
-- **wingingflow.d**: Wing-induced velocity calculations
+- **huangpeters/**: Huang-Peters finite-state dynamic inflow; `streamtube.d` maps its field into the contracting wake in hover
+- **winginflow.d**: Wing-induced velocity calculations
 - **simplewing.d**: Simplified wing inflow for fast simulation
 
 ### 4. Airfoil Models (`airfoilmodels/`)
 - **aerodas.d**: AeroDAS lookup table interpolation (Cl, Cd vs alpha, Mach)
 - **c81.d**: Edgewise dynamic stall model (C81 polar format)
 - **thinaf.d**: Thin airfoil theory (constant Cl_alpha, zero drag)
+- **neuralfoil.d**: libNeuralFoil, tabulated over alpha and Reynolds number
+- **compressibility.d**: Prandtl-Glauert, drag divergence and tip relief, around another model
 
 ### 5. Lift Models (`liftmodels/`)
-- **steadylift.d**: Steady lift surface calculations
-- **vortexlattice.d**: Vortex lattice method for wing aerodynamics
-- **weissingerl.d**: Weissinger L-method for low-speed lifting surface theory
+- **steadylift.d**: Steady section loads
+- **../vortexlattice.d**: Vortex lattice method for wing aerodynamics
+- **../weissingerl.d**: Weissinger-L circulation of the blades, with the near wake
 
 ### 6. Math Utilities (`math/`)
 - **sleef.d**: SLEEF SIMD math functions (trig, sqrt, etc.)
@@ -52,7 +53,13 @@ Input (JSON/JSON5) → oc_fly (Python frontend) → C API → D Core Library
 - Wake field visualization (induced velocity, vorticity)
 - Per-frame and per-simulation output modes
 
-### 8. Trim (`trim.d`)
+### 8. Velocities (`velocityfield.d`, `segments.d`, `sheetrollup.d`, `fuselage.d`)
+- `velocityfield.d` sums every source of velocity (freestream, rotors, wings, fuselage) for every receiver
+- `segments.d`: Biot-Savart sums over the vortex filaments
+- `sheetrollup.d`: roll-up of the vortex sheet outboard of the circulation peak
+- `fuselage.d`: source panels on a fuselage
+
+### 9. Trim (in `oc_fly/source/simulate_aircraft.py`)
 - Collective trim to match target C_T per rotor
 - Iterative correction with convergence criteria
 
@@ -66,7 +73,7 @@ Objects are created via factory functions (e.g., `oc_huang_peters_create`, `oc_a
 
 ### Strategy Pattern for Inflow Models
 `OC_Inflow` is an abstract interface implemented by different strategies:
-- `OC_HuangPeters` - full dynamic stall
+- `OC_HuangPeters` - finite-state dynamic inflow
 - `OC_NullInflow` - zero induced velocity
 - `OC_WingInflow` - wing-induced flow
 
@@ -85,20 +92,22 @@ Aircraft Root Frame
 ## Data Flow
 
 ### Simulation Step (`oc_simulation_step`)
-1. Update inflow models with current wake state
-2. Compute induced velocities at blade element points
-3. Calculate angle of attack and effective velocity for each element
-4. Look up airfoil coefficients (Cl, Cd) from polar data
-5. Integrate blade element forces (dC_T, dC_Q, dC_L, dC_D)
-6. Update wake filaments based on shed/release criteria
-7. Apply convergence check on wake positions
+1. Move the frames and the blade stations
+2. For each blade, sum the velocity of the previous step's wake, the wings, the fuselage and the freestream
+3. Solve the circulation together with the airfoil tables, then the section loads
+4. Release new wake elements and convect the wake with the inflow, wing, fuselage and freestream velocities
+5. Solve the fuselage panels, if there is a fuselage and it is due
+6. Update the inflow models from the new loads
+7. Solve the wings' vortex lattices
+
+Convergence is checked by the caller (oc_fly).
 
 ### Wake Update Flow
 ```
-oc_simulation_step → oc_inflow_update
-    → compute_velocities_at_blade_points
-    → update_vortex_filament_positions
-    → converge_wake (iteration loop)
+step (bladeelement.d)
+    → compute_rotor_properties → compute_blade_properties (each blade)
+    → update_wake (wake.d)
+    → inflow.update (each rotor)
 ```
 
 ## Key Technical Decisions

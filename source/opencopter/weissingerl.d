@@ -442,7 +442,6 @@ enum NearWakeSolveStatus : int {
 	nonfinite = 2,
 }
 
-/// In-place LU factorization with partial pivoting; pivot[k] is the row swapped into k.
 /++
  +	Work arrays of the near_wake solve (see solve_near_wake_circulation),
  +	held by the blade's circulation model so a step does not allocate.
@@ -490,6 +489,7 @@ struct NearWakeWork {
 	}
 }
 
+/// In-place LU factorization with partial pivoting; pivot[k] is the row swapped into k.
 void lu_factor(double[][] a, size_t[] pivot) {
 	immutable size_t n = a.length;
 	foreach(k; 0..n) {

@@ -40,7 +40,7 @@
 
 ## What Worked
 - ✅ Multirotor aerodynamic simulation (blade element + vortex wake)
-- ✅ Huang-Peters dynamic stall inflow model
+- ✅ Huang-Peters finite-state dynamic inflow model
 - ✅ AeroDAS airfoil polar interpolation (XFoil format)
 - ✅ Thin airfoil theory model
 - ✅ C81 Edgewise dynamic stall model
@@ -66,9 +66,9 @@
 - ⚠️ BladeAirfoil Cl values off by ~2π - may be correct thin airfoil theory, test expectations wrong
 - ⚠️ AeroDas GetCd returns 0 for some inputs
 - ⚠️ `NullInflow` wake_skew returns NaN instead of 0.0
-- ⏳ C/C++/Python bindings for the new `blade_inputs` fields (pitch/flapping/flapping_rate/r_0 + flap/lag/twist deflection) — D-side only so far; legacy arrays remain the settable API
+- ⏳ C/C++/Python bindings for the new `blade_inputs` fields (pitch/flapping/flapping_rate/r_0 + flap/lag/twist deflection) — C and C++ done; Python has pitch, pitch rate, twist deflection and twist rate, not the flap and lag deflections
 - ⏳ Windows native support (requires WSL/WSL2 currently)
-- ⏳ Additional validation cases beyond HART-II
+- ✅ Validation cases beyond HART-II: Caradonna-Tung, Harrington, H-34, AH-1/OLS and ROBIN (`oc_fly/example`)
 - ⏳ VTK 9.2+ compatibility (currently locked to 9.1 due to Ubuntu 22.04 repos)
 - ⏳ VTK API test coverage needed
 

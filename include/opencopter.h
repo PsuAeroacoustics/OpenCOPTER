@@ -430,8 +430,9 @@ void oc_aircraft_state_get_freestream(const OC_AircraftState* state, OC_Vec4* re
 /*
  * A fuselage, in potential flow: source panels on its surface that let no air
  * through, with the freestream and the velocity of the rotors' blades and wake
- * arriving at it. Its velocity acts on the blades and moves the wake. There is
- * none by default.
+ * and of the wings arriving at it. Its velocity acts on the blades and the
+ * wings and moves the wake. Its pressures leave out the forces on wings, so
+ * they are wrong for an aircraft with wings. There is none by default.
  *
  * set_fuselage: corners holds x, y and z of the four corners of each panel, m,
  * in the axes of frame, counter-clockwise seen from outside (12*num_panels

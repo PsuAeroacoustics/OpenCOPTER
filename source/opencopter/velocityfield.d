@@ -10,8 +10,9 @@
 /// field or by the Biot-Savart velocity of its vortex filaments. A receiver
 /// takes exactly one of them for each rotor, so no vorticity is counted twice;
 /// representation() is the policy that chooses. The wake is convected by the
-/// inflow models (no free-wake self-induction yet); loads (blades, wings, the
-/// fuselage) take the filaments.
+/// inflow models, but for the hybrid wake, where rotor 0's filaments convect
+/// rotor 1's trailed wake; loads (blades, wings, the fuselage) take the
+/// filaments.
 module opencopter.velocityfield;
 
 import opencopter.aircraft;
@@ -188,7 +189,7 @@ struct VelocityField(AS, W) {
 	AS* ac_state;
 	/// The wake whose filaments act where a rotor is represented by them.
 	W* vortex_wake;
-	/// Rotor 0's vortex filaments convect rotor 1's wake (see representation).
+	/// Rotor 0's vortex filaments convect rotor 1's trailed wake (see representation).
 	bool hybrid;
 
 	/// How rotor source_rotor's vorticity acts on receiver q.
