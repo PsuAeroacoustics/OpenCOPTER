@@ -758,7 +758,7 @@ package Chunk[2] compute_velocities_md_in_plane(ArrayContainer AC, T)(HuangPeter
 
 /// The in-plane counterpart of compute_velocities_final, after Huang,
 /// "Potential-flow Inflow Model Including Wake Distortion and Contraction"
-/// (D.Sc. thesis, Washington University in St. Louis, 2015), eqs. (4.7),
+/// (Ph.D. dissertation, Washington University in St. Louis, 2015), eqs. (4.7),
 /// (4.10)-(4.13), (4.16) and (4.17). The downstream composition of the axial
 /// form is v(a) = v(b) + v*(R b) - v*(R a), with R the half turn about the
 /// rotor axis. R reverses the in-plane components of a gradient, so here the

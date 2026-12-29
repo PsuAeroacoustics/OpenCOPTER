@@ -1,6 +1,6 @@
 This code is setup as library so that it can be easily integrated with other codes that provide rotor dynamics, acoustics, or even things like optimizers for rotor optimization. The scripts in ``examples`` show how to set up and run a simulation from Python, C and C++.
 
-OC Fly, in the ``oc_fly`` folder, is a complete program on top of the library. It reads an aircraft and its flight conditions from JSON5 files, trims the rotors, and writes the results and the inputs for PSU-WOPWOP. The README describes its files and its validation cases.
+OC Fly, in the ``oc_fly`` folder, is a complete program on top of the library. It reads an aircraft and its flight conditions from JSON5 files, trims the rotors, and writes the results and the inputs for the noise code PSU-WOPWOP :cite:p:`bres_maneuvering_2004`. The README describes its files and its validation cases.
 
 Normalizations
 ==============

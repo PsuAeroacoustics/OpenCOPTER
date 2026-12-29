@@ -33,6 +33,7 @@ OpenCOPTER (COupled Potential Theory Extensions for Rotors) is a library for fas
 	4. [AH-1/OLS Blade-Vortex Interaction Noise](#ah-1ols-blade-vortex-interaction-noise)
 	5. [Harrington Rotor 1 in Hover](#harrington-rotor-1-in-hover)
 	6. [ROBIN Fuselage Pressures](#robin-fuselage-pressures)
+8. [References](#references)
 
 ## Dependencies
 
@@ -114,7 +115,7 @@ Building the library with vtk support links libvtk through the `dependencies/vtk
 
 ### Example/Validation Project Dependencies
 
-The examples and validation cases run through [OC Fly](#oc-fly) and need its dependencies. Their comparison scripts also use matplotlib, and the noise cases PSU-WOPWOP, with our coupling library wopwopd (https://github.com/PsuAeroacoustics/wopwopd.git, the submodule `oc_fly/dependencies/wopwopd`).
+The examples and validation cases run through [OC Fly](#oc-fly) and need its dependencies. Their comparison scripts also use matplotlib, and the noise cases PSU-WOPWOP [[1](#ref-1)], with our coupling library wopwopd (https://github.com/PsuAeroacoustics/wopwopd.git, the submodule `oc_fly/dependencies/wopwopd`).
 
 ## Building
 
@@ -197,7 +198,7 @@ Each blade gets a `BladeAirfoil`, which assigns airfoil models to spanwise exten
 | Model                 | Data                                                                   |
 |-----------------------|------------------------------------------------------------------------|
 | `ThinAirfoil`         | 2&pi; lift slope, no drag                                              |
-| `AeroDAS`             | A single polar (e.g. from XFOIL), extended post stall by the AERODAS model |
+| `AeroDAS`             | A single polar (e.g. from XFOIL), extended post stall by the AERODAS model [[2](#ref-2)] |
 | `C81`                 | A C81 deck tabulated against angle of attack and Mach number           |
 | `NeuralFoil`          | libNeuralFoil, from the airfoil's coordinates, against angle of attack and Reynolds number |
 | `CompressibleAirfoil` | Wraps any of the above with compressibility corrections                |
@@ -206,27 +207,27 @@ The section Reynolds number passed to the models is computed from the chord and 
 
 ### libNeuralFoil
 
-[libNeuralFoil](https://github.com/ramcdona/libNeuralFoil) is a C++ implementation of Peter Sharpe's [NeuralFoil](https://github.com/peterdsharpe/NeuralFoil), a neural network trained on XFOIL results. It is the `dependencies/libNeuralFoil` submodule and is built automatically when the submodule is checked out. To leave it out, configure with `cmake -B build -DOPENCOPTER_ENABLE_LIBNEURALFOIL=OFF` before the first `dub build`, in which case creating a NeuralFoil model fails with an explanatory error.
+[libNeuralFoil](https://github.com/ramcdona/libNeuralFoil) is a C++ implementation of Peter Sharpe's [NeuralFoil](https://github.com/peterdsharpe/NeuralFoil) [[3](#ref-3)], a neural network trained on XFOIL results [[4](#ref-4)]. It is the `dependencies/libNeuralFoil` submodule and is built automatically when the submodule is checked out. To leave it out, configure with `cmake -B build -DOPENCOPTER_ENABLE_LIBNEURALFOIL=OFF` before the first `dub build`, in which case creating a NeuralFoil model fails with an explanatory error.
 
 The model works as follows:
 
-- The coordinates (Selig order: trailing edge, upper surface, leading edge, lower surface, trailing edge) are normalized and fitted with Kulfan CST parameters by libNeuralFoil.
+- The coordinates (Selig order: trailing edge, upper surface, leading edge, lower surface, trailing edge) are normalized and fitted with Kulfan CST parameters [[5](#ref-5)] by libNeuralFoil.
 - The network is precomputed once per airfoil onto an (&alpha;, log Re) table and sampled bilinearly. A direct inference costs about 0.2 ms, which is far too slow to call per element per time step. The table takes under a second to build and is shared by every model of the same airfoil.
-- Past each Reynolds number's stall points the network is extrapolating, so the table replaces it there with a Viterna-Corrigan extension to &plusmn;180&deg;, giving reverse-flow sections a physical polar. The pitching moment is zero there.
+- Past each Reynolds number's stall points the network is extrapolating, so the table replaces it there with a Viterna-Corrigan extension [[6](#ref-6)] to &plusmn;180&deg;, giving reverse-flow sections a physical polar. The pitching moment is zero there.
 - The zero-lift angle used by the circulation solution is evaluated at `reference_reynolds` (default 10<sup>6</sup>).
 
 The weights are read from the submodule (`external/NeuralFoil/neuralfoil/nn_weights_and_biases`) by default; set `OPENCOPTER_NEURALFOIL_DIR`, or in C and C++ the `data_file` and `scale_file` options, to point elsewhere.
 
 NeuralFoil is incompressible. For rotors, wrap it in a `CompressibleAirfoil` as shown below.
 
-Transition matters more than compressibility for rotor power. With the default free transition (`xtr_upper = xtr_lower = 1`, `n_crit = 9`), the NeuralFoil drag of the HART-II section near zero lift is about 0.006, against 0.0104 in the C81 deck; tripping both surfaces at 5% chord brings it to 0.0106. On the HART-II baseline (BL) case, the free-transition profile power is more than a third below that of the C81 deck, and the tripped section's is within 2% of it. Choose `xtr` and `n_crit` to match the transition the blades actually see. XFOIL's default `n_crit` of 9 represents a quiet wind tunnel. A rotor blade flies through its own and the other blades' wakes; `n_crit = 4` corresponds to about 0.55% turbulence (Mack: n<sub>crit</sub> = &minus;8.43 &minus; 2.4 ln Tu) but its drag on the HART-II blades is still about 25% below that of the table DLR supplied, so the HART-II example trips both surfaces at 5% chord (see [HART-II Airloads and Noise](#hart-ii-airloads-and-noise)).
+Transition matters more than compressibility for rotor power. With the default free transition (`xtr_upper = xtr_lower = 1`, `n_crit = 9`), the NeuralFoil drag of the HART-II section near zero lift is about 0.006, against 0.0104 in the C81 deck; tripping both surfaces at 5% chord brings it to 0.0106. On the HART-II baseline (BL) case, the free-transition profile power is more than a third below that of the C81 deck, and the tripped section's is within 2% of it. Choose `xtr` and `n_crit` to match the transition the blades actually see. XFOIL's default `n_crit` of 9 represents a quiet wind tunnel. A rotor blade flies through its own and the other blades' wakes; `n_crit = 4` corresponds to about 0.55% turbulence (n<sub>crit</sub> = &minus;8.43 &minus; 2.4 ln Tu [[7](#ref-7)]) but its drag on the HART-II blades is still about 25% below that of the table DLR supplied, so the HART-II example trips both surfaces at 5% chord (see [HART-II Airloads and Noise](#hart-ii-airloads-and-noise)).
 
 ### Compressibility Corrections
 
 `CompressibleAirfoil` applies two compressibility corrections, plus tip relief for the second:
 
-- **Prandtl-Glauert** scaling of lift by &beta;<sub>ref</sub>/&beta;, from the Mach number the data was produced at (`reference_mach`, 0 for XFOIL or NeuralFoil data) to the section Mach number, or to the drag-divergence Mach number M<sub>dd</sub> at the section's angle where that is lower, so the factor stays finite through M = 1. It is tapered out over 5&deg; past stall so that separated lift is not inflated, and reversed sections have none. It is refused for a C81 deck, which already contains its Mach dependence.
-- **Drag divergence**: &Delta;c<sub>d</sub> = k<sub>dd</sub>(M &minus; &Delta;M<sub>tip</sub> &minus; M<sub>dd</sub>)<sup>3</sup> above M<sub>dd</sub> = m<sub>dd0</sub> &minus; k<sub>&alpha;</sub>|&alpha; &minus; &alpha;<sub>0</sub>|. The standard constants, m<sub>dd0</sub> = 0.76, k<sub>&alpha;</sub> = 1.35 and k<sub>dd</sub> = 30, are fitted to rotor profile-power data: the zero-lift profile-power rise OVERFLOW-2 computed for the H-34 rotor, and Carpenter's hover at M<sub>tip</sub> = 0.70. The `prandtl_glauert_drag_divergence` preset uses them. M<sub>dd</sub> is not taken below 0.3. Drag divergence is off by default.
+- **Prandtl-Glauert** scaling of lift [[8](#ref-8)] by &beta;<sub>ref</sub>/&beta;, from the Mach number the data was produced at (`reference_mach`, 0 for XFOIL or NeuralFoil data) to the section Mach number, or to the drag-divergence Mach number M<sub>dd</sub> at the section's angle where that is lower, so the factor stays finite through M = 1. It is tapered out over 5&deg; past stall so that separated lift is not inflated, and reversed sections have none. It is refused for a C81 deck, which already contains its Mach dependence.
+- **Drag divergence**: &Delta;c<sub>d</sub> = k<sub>dd</sub>(M &minus; &Delta;M<sub>tip</sub> &minus; M<sub>dd</sub>)<sup>3</sup> above M<sub>dd</sub> = m<sub>dd0</sub> &minus; k<sub>&alpha;</sub>|&alpha; &minus; &alpha;<sub>0</sub>|. The standard constants, m<sub>dd0</sub> = 0.76, k<sub>&alpha;</sub> = 1.35 and k<sub>dd</sub> = 30, are fitted to rotor profile-power data: the zero-lift profile-power rise OVERFLOW-2 computed for the H-34 rotor [[9](#ref-9)] (Appendix 11.13), and Carpenter's hover at M<sub>tip</sub> = 0.70 [[10](#ref-10)]. The `prandtl_glauert_drag_divergence` preset uses them. M<sub>dd</sub> is not taken below 0.3. Drag divergence is off by default.
 - **Tip relief**: &Delta;M<sub>tip</sub> ramps from zero, one chord inboard of the tip, to 0.08 at the tip in the standard relief. It is set per blade with `set_tip_relief` and acts on drag only. It delays the drag-divergence correction, and a C81 deck, whose drag rise is in its tables, looks its drag up at the relieved Mach M &minus; &Delta;M<sub>tip</sub>, though not below the first Mach number of its drag table. Lift is looked up at the true Mach.
 
 Compressibility enters through the sectional c<sub>l</sub> and c<sub>d</sub>. The table, corrections included, is inside the circulation solve (see [Bound Circulation and Near Wake](#bound-circulation-and-near-wake)), so the bound circulation and the wake see it too.
@@ -257,7 +258,7 @@ OC_AirfoilModel* airfoil = oc_compressible_airfoil_create(nf, &copt);
 
 ### Yawed Flow
 
-Section lift and the table drag come from the flow across the quarter-chord line, u<sub>t</sub> and u<sub>p</sub>, by the independence principle. The flow along that line, u<sub>r</sub>, positive outward, is about &mu; cos &psi; in edgewise flight. The tables were measured with no spanwise flow, so they leave out any force it causes. Writing U<sub>n</sub> = (u<sub>t</sub><sup>2</sup> + u<sub>p</sub><sup>2</sup>)<sup>1/2</sup> and U = (U<sub>n</sub><sup>2</sup> + u<sub>r</sub><sup>2</sup>)<sup>1/2</sup>, the yawed-flow setting chooses how that force is modelled:
+Section lift and the table drag come from the flow across the quarter-chord line, u<sub>t</sub> and u<sub>p</sub>, by the independence principle [[11](#ref-11)]. The flow along that line, u<sub>r</sub>, positive outward, is about &mu; cos &psi; in edgewise flight. The tables were measured with no spanwise flow, so they leave out any force it causes. Writing U<sub>n</sub> = (u<sub>t</sub><sup>2</sup> + u<sub>p</sub><sup>2</sup>)<sup>1/2</sup> and U = (U<sub>n</sub><sup>2</sup> + u<sub>r</sub><sup>2</sup>)<sup>1/2</sup>, the yawed-flow setting chooses how that force is modelled:
 
 - `off` (the default): no spanwise force.
 - `friction`: skin friction, with the section's zero-lift drag coefficient c<sub>d0</sub> as its coefficient, acts along the whole in-plane velocity. This adds a spanwise force dC<sub>R</sub> = &frac12;(c/&pi;) c<sub>d0</sub> U u<sub>r</sub>, and raises the drag by &frac12;(c/&pi;) c<sub>d0</sub> (U &minus; U<sub>n</sub>) U<sub>n</sub>, because the table's friction is at U<sub>n</sub>. Pressure drag stays with the flow across the line.
@@ -284,7 +285,7 @@ A zero c<sub>d</sub>, the default, disables it.
 
 ## Bound Circulation and Near Wake
 
-Each blade's bound circulation comes from a Weissinger-L lifting-line solution. The `near_wake` model couples it to the airfoil table and to the vortex wake. That wake's filaments are convected by the freestream and the velocity of every rotor's dynamic inflow, the wings and the fuselage, and they act on the blades through Biot-Savart. The earlier `legacy` model was removed; the git tag `last-legacy-circulation` is the last version with it.
+Each blade's bound circulation comes from a Weissinger-L lifting-line solution [[12](#ref-12), [13](#ref-13)]. The `near_wake` model couples it to the airfoil table and to the vortex wake. That wake's filaments are convected by the freestream and the velocity of every rotor's dynamic inflow, the wings and the fuselage, and they act on the blades through Biot-Savart. The earlier `legacy` model was removed; the git tag `last-legacy-circulation` is the last version with it.
 
 - **Near wake.** The Weissinger-L trailers are cut off after the blade has turned through the near-wake angle (40&deg; by default, rounded to whole chunks of time steps). Beyond that, the blade's own vortex-wake trailers take over. Each part of the trailed wake therefore acts on the blade once, whatever the angle.
   The trailers are integrated by the midpoint rule in the spanwise angle, with every section halfway between two points. A near wake shorter than a chord is taken as one chord long, since the equations are close to singular for shorter ones; at the default angle that never applies.
@@ -297,7 +298,7 @@ Each blade's bound circulation comes from a Weissinger-L lifting-line solution. 
 - **Section kinematics.** The blade's flapping velocity (r &minus; e)&beta;&#775;, about a flap hinge at e from the shaft (oc_fly takes e from the frame the flapping motion drives; `flap_hinge_offset` on the rotor input otherwise), is part of the relative velocity, and the inflow angle is atan2(u<sub>P</sub>, u<sub>T</sub>), so the angle of attack (wrapped to &plusmn;180&deg;), section speed, Mach and Reynolds numbers, dynamic pressure and force direction are consistent and finite in every quadrant, including u<sub>T</sub> = 0 in reverse flow. At zero relative speed the inflow angle is zero and the section carries no load.
 - **Sweep.** The influence matrix follows the swept quarter-chord line. A swept section meets the wind across that line, U cos&Lambda;, at about the pitch and twist over cos&Lambda;, and its chord is c cos&Lambda;, so its lift per unit radius is &rho;U&Gamma;. The airfoil table is taken as that of the section across the line, at that angle and Mach number. The blade's pitch turns the swept part of the quarter-chord line about the span axis, out of the hub plane, and the stations, the wake they release, the sections' axes and the pitch rate's velocity follow it; twist, built in or elastic, is given as that of the section along the wind. It turns the sections about the line and does not move it. The influence matrix keeps the line of the unpitched blade. The sections' forces are turned from the swept axes to thrust, in-plane and spanwise force, so a swept section's lift and drag have a spanwise part.
 - **Pitch rate.** The flow-tangency condition is met at the three-quarter chord, so a section pitching at &theta;&#775; about its quarter chord gains &theta;&#775;c/(2U) in the angle that sets its circulation. The rate is the blade's own pitch rate (`set_blade_pitch_rate`) plus the elastic twist rate at each station (`set_blade_twist_rate`), both in rad/s; oc_fly sets them from the cyclic, the higher-harmonic control, the prescribed elastic twist and the pitch-flap coupling. It does not turn the force, and it is left out in reverse flow. The apparent-mass lift is not included. On HART-II it is estimated to peak at about 0.06&deg; in BL and 0.3&deg; in MN and MV.
-- **Shed wake.** The unsteady lift lag comes from the shed wake, so there is no indicial function. Its core, `shed_core_radius` in average chords, is 0.25 by default. In a two-dimensional check at 0.87 R against Theodorsen's |C(k)|, the lift ratio at 10, 20 and 30/rev is 0.65, 0.54 and 0.51 with 0.25 chord (exact: 0.67, 0.58, 0.55), but 0.84, 0.86 and 0.97 with the 1.5 chord used before, which removed most of the lag at blade-vortex interaction frequencies.
+- **Shed wake.** The unsteady lift lag comes from the shed wake, so there is no indicial function. Its core, `shed_core_radius` in average chords, is 0.25 by default. In a two-dimensional check at 0.87 R against Theodorsen's |C(k)| [[14](#ref-14)], the lift ratio at 10, 20 and 30/rev is 0.65, 0.54 and 0.51 with 0.25 chord (exact: 0.67, 0.58, 0.55), but 0.84, 0.86 and 0.97 with the 1.5 chord used before, which removed most of the lag at blade-vortex interaction frequencies.
 - **Trailed vorticity.** Each blade trails a tip vortex carrying the peak circulation, the signed circulation of largest magnitude found over the whole span at element resolution, plus `num_trailers` &minus; 1 inboard trailers (one by default, at the root). The sheet outboard of the peak, which becomes the tip vortex, is carried by several filaments [as it rolls up](#roll-up-of-the-outboard-sheet). The inboard trailers lump the inboard sheet into equal radial bins between the root and the circulation peak, each released at its bin's centroid. All trailers leave from the blade state's positions, so they follow blade deflections. Together the inboard trailers return the tip vortex's circulation, so the blade's trailed circulation sums to zero. Inboard trailers start with a core of `inboard_core_radius` average chords and are convected like the tip vortex. An unloaded blade releases no circulation. Equal-width bins lump the inboard sheet's circulation, so opposite gradients within one bin cancel; for a non-monotonic distribution, more trailers are needed to keep the sheet's first moment.
 
 The removed `legacy` model solved the Weissinger-L circulation of a 2&pi; section with semi-infinite trailers, scaled by one half because the vortex-wake tip vortex also acted on the blade and counted the near wake twice, and converted it to an effective angle with the airfoil's lift-curve slope, so the table's lift differed from the circulation's. It trailed only the tip vortex, from 1 &minus; r<sub>0</sub>/16. The comparisons with it below were made with the tagged version.
@@ -340,7 +341,7 @@ oc_blade_geometry_set_near_wake(blade, &nw);   /* 0 on success */
 
 A blade does not trail a tip vortex but a sheet, from the circulation peak to the tip, that winds up into one over about a revolution. A blade that meets it earlier meets a spread of vorticity, and it is the outermost part, which leaves at the tip, that starts highest and moves in over the rest. `sheet_filaments` filaments (4 by default) carry the sheet, each with an equal share of the drop in circulation from the peak to the tip, and one more carries a reversed tip's (below).
 
-At each step the sheet just released is cut into 64 particles and their motion under their own velocity is followed for two revolutions, or the length of the wake if that is shorter, in the plane of the blade's span and the shaft. That gives how the centre of each filament's share moves and how far the share spreads about it, which goes into the filament's core: r<sub>c</sub><sup>2</sup> = r<sub>0</sub><sup>2</sup> + (rms radius)<sup>2</sup>, before viscous growth. This motion is added to the filaments' convection. The calculation is two-dimensional: the curvature of the wake, the other blades' vortices and the stretching of the sheet are left out. It has no constants to fit, conserves the sheet's circulation and first moment, and takes a small part of the run time.
+At each step the sheet just released is cut into 64 particles and their motion under their own velocity is followed for two revolutions, or the length of the wake if that is shorter, in the plane of the blade's span and the shaft [[15](#ref-15)]. That gives how the centre of each filament's share moves and how far the share spreads about it, which goes into the filament's core: r<sub>c</sub><sup>2</sup> = r<sub>0</sub><sup>2</sup> + (rms radius)<sup>2</sup>, before viscous growth. This motion is added to the filaments' convection. The calculation is two-dimensional: the curvature of the wake, the other blades' vortices and the stretching of the sheet are left out. It has no constants to fit, conserves the sheet's circulation and first moment, and takes a small part of the run time.
 
 At speed the tip of the advancing blade can be loaded the other way from the rest of the blade (by more than 2% of the circulation peak, here). The sheet between the peak and the reversed extreme then carries more than the peak circulation, and that from the extreme to the tip has the opposite sign: the blade trails a pair of opposite vortices, as the test's PIV shows for HART-II's MN and MV. The last filament carries the second one, and has no circulation elsewhere.
 
@@ -624,7 +625,7 @@ The surface is only for drawing. An airfoil's shape comes from its `coordinates`
 
 ### Inflow Order
 
-The Huang&ndash;Peters field convects the wake, and its order sets how sharply it resolves the blades. Below the disk the field depends on the loads of the past: they reach a point a distance s down the wake after s/V, with V the model's mass flow parameter (twice the mean inflow in hover), and on the adjoint states, which are marched back in time at every step, from three revolutions ahead of the present with the last revolution's loads repeated (Huang, 2015, eq. 3.27; Fei, 2013, eq. 4.41). The unit tests compare the field of unsteady loads with the linear momentum equation integrated along the streamlines (`scripts/huang_peters_unsteady_reference.py` computes the reference values). At order (4, 2), for a load turning once per revolution at a mass flow parameter of 0.06, the axial velocity is within about 15% of the amplitude of the unsteady velocity and the in-plane components within about 30&ndash;45%, and weak in-plane components are not resolved. For a load switched on, the axial velocity is within about 6%, and for a slow variation of thrust in hover, within about 5%.
+The Huang&ndash;Peters field convects the wake, and its order sets how sharply it resolves the blades. Below the disk the field depends on the loads of the past: they reach a point a distance s down the wake after s/V, with V the model's mass flow parameter (twice the mean inflow in hover), and on the adjoint states, which are marched back in time at every step, from three revolutions ahead of the present with the last revolution's loads repeated ([[16](#ref-16)], Eq. (3.27); [[17](#ref-17)], Eq. (4.41)). The unit tests compare the field of unsteady loads with the linear momentum equation integrated along the streamlines (`scripts/huang_peters_unsteady_reference.py` computes the reference values). At order (4, 2), for a load turning once per revolution at a mass flow parameter of 0.06, the axial velocity is within about 15% of the amplitude of the unsteady velocity and the in-plane components within about 30&ndash;45%, and weak in-plane components are not resolved. For a load switched on, the axial velocity is within about 6%, and for a slow variation of thrust in hover, within about 5%.
 
 - **Hover.** With the [streamtube map](#streamtube-map), the default, keep the default order: the map sets the field below the disk from its azimuthal mean. On the Caradonna&ndash;Tung rotor at 8&deg; the thrust is within 0.5% at `[2, 1]` and `[6, 4]`, and the tip vortex is 0.095 R down at a wake age of 180&deg; with `[2, 1]` and 0.068 R with `[6, 4]`, against 0.087 R measured. Without the map, use `[6, 4]` or higher: with two blades `[2, 1]` does not resolve the tip vortex's slow descent before the next blade passes (0.167 R down at 180&deg;, against 0.099 R with `[6, 4]`).
 - **Forward flight.** Keep the default with two blades. At a wake skew near 90&deg; a few states resolve the field of loads at the blade passage frequency poorly, and the higher states kink the wake: on the AH-1/OLS rotor at &mu; = 0.164 a tip vortex departs from its smoothed path by up to 0.14 chords with `[2, 1]`, 1.7 with `[4, 2]` and 2.6 with `[6, 4]`.
@@ -633,9 +634,9 @@ The wake is taken as straight and moving at the present V, so the delay does not
 
 ### In-Plane Inflow
 
-The Huang&ndash;Peters model normally supplies only the induced velocity along the rotor axis. With `inflow_in_plane` set, the two in-plane components are taken from the gradient of the same velocity potentials, with no new states, following Huang's thesis (Washington University in St. Louis, 2015): the potential gradient above the disk, the adjoint theorem below it, and his downstream composition and blend for the in-plane components. The axial component is unchanged. The radial component is the wake's contraction.
+The Huang&ndash;Peters model normally supplies only the induced velocity along the rotor axis. With `inflow_in_plane` set, the two in-plane components are taken from the gradient of the same velocity potentials, with no new states, following Huang's dissertation [[16](#ref-16)]: the potential gradient above the disk, the adjoint theorem below it, and his downstream composition and blend for the in-plane components. The axial component is unchanged. The radial component is the wake's contraction.
 
-It is meant for hover and low speed, where the wake is convected by the inflow model alone and otherwise does not contract. For the HART-II rotor in hover at C<sub>T</sub> = 0.0046 (`huang_peters`, 40 revolutions), against Landgrebe's generalized hover wake:
+It is meant for hover and low speed, where the wake is convected by the inflow model alone and otherwise does not contract. For the HART-II rotor in hover at C<sub>T</sub> = 0.0046 (`huang_peters`, 40 revolutions), against Landgrebe's generalized hover wake [[18](#ref-18)]:
 
 | | Tip-vortex r/R at a wake age of 180&deg; / 360&deg; / 720&deg; | Descent z/R at 180&deg; / 360&deg; / 720&deg; | Power | Figure of merit |
 |---|---|---|---|---|
@@ -649,7 +650,7 @@ In forward flight the in-plane components are not validated and are off in the e
 
 ### Field Strength
 
-The blade loads enter the Huang&ndash;Peters model with the factors 1/4 (steady) and 1/2 (harmonics) its pressure jump calls for, and the mean inflow is 2/&radic;3 times the first pressure term (Peters and He, 1989). `inflow_thrust_scaled_loads`, the default, uses these. The old scale, with it `false`, uses 1/(2&pi;), 1/&pi; and &radic;3. Those give nearly the right mean inflow, 3/&pi; of momentum theory's (4.5% low), but a velocity field off the disk 2/&pi; of what the thrust needs (36% low); the unit tests check both against momentum theory. The [streamtube map](#streamtube-map) needs the thrust's scale and turns it on in hover even with the setting `false`. In forward flight the old scale was the default for as long as the blades trailed a single rolled-up tip vortex: that starts too far inboard and too low, and the weak field made up for it. With the [outboard sheet](#roll-up-of-the-outboard-sheet) as it leaves the blade, the wake heights are right with the field the thrust calls for. The two belong together: with one of them alone the wake of HART-II is worse.
+The blade loads enter the Huang&ndash;Peters model with the factors 1/4 (steady) and 1/2 (harmonics) its pressure jump calls for, and the mean inflow is 2/&radic;3 times the first pressure term, so that it is C<sub>T</sub>/(2V<sub>T</sub>). These are the pressure integrals of Peters and He [[19](#ref-19)], who print 1/(2&pi;) and 1/&pi; because they divide the load by &rho;&Omega;<sup>2</sup>R<sup>3</sup> (&pi; times dC<sub>T</sub>) and have 2V in the equations in place of V. `inflow_thrust_scaled_loads`, the default, uses these. The old scale, with it `false`, uses 1/(2&pi;), 1/&pi; and &radic;3. Those give nearly the right mean inflow, 3/&pi; of momentum theory's (4.5% low), but a velocity field off the disk 2/&pi; of what the thrust needs (36% low); the unit tests check both against momentum theory. The [streamtube map](#streamtube-map) needs the thrust's scale and turns it on in hover even with the setting `false`. In forward flight the old scale was the default for as long as the blades trailed a single rolled-up tip vortex: that starts too far inboard and too low, and the weak field made up for it. With the [outboard sheet](#roll-up-of-the-outboard-sheet) as it leaves the blade, the wake heights are right with the field the thrust calls for. The two belong together: with one of them alone the wake of HART-II is worse.
 
 ### Streamtube Map
 
@@ -702,11 +703,11 @@ From an OpenVSP model, the panels are each component's own tessellation (`Num_U`
 
 An `obj` file has triangles and quadrilaterals, with the corners of each counter-clockwise seen from outside.
 
-Each panel is a source of constant strength, set so that no air crosses the surface at the panels' centers (Hess and Smith, 1967). What the panels have to turn away is the freestream and the velocity of the rotors' wakes and bound vortices and of the wings, so the fuselage responds to the rotor's downwash. Its velocity acts on the blades, the wake and the wings one step later. The panels' far field is summed in groups, which keeps it within about 1% of the exact sum.
+Each panel is a source of constant strength, set so that no air crosses the surface at the panels' centers [[20](#ref-20)]. What the panels have to turn away is the freestream and the velocity of the rotors' wakes and bound vortices and of the wings, so the fuselage responds to the rotor's downwash. Its velocity acts on the blades, the wake and the wings one step later. The panels' far field is summed in groups, which keeps it within about 1% of the exact sum.
 
 The pressure on the panels comes from the unsteady Bernoulli equation. The rotor's own part is the pressure field of the forces on the blades, and includes the pulse of each passing blade; the panels' part is the change of their potential. `-ws` writes it for ParaView (see [ParaView Output](#paraview-output)), and with it, or with `results: {fuselage_pressure_history: true}`, `results.mat` has `fuselage_c_p` (step &times; panel, over the freestream's dynamic pressure), `fuselage_force` (step &times; 3, N) and the panels' `fuselage_panel_center`, `fuselage_panel_normal` and `fuselage_panel_area`, and `fuselage_rotor_azimuth` (step &times; rotor, the azimuth of the first blade, radians, 0 downstream). From Python, `aircraft_state.set_fuselage(...)`, `fuselage_pressures()` and `fuselage_velocities()` do the same; C and C++ have matching functions.
 
-`oc_fly/example/hart_ii/fuselage.vsp3` is an OpenVSP model of the HART-II test stand, made by `fuselage_model.py`: a smooth body of ten rounded sections, without the sting, with a round end on the boom where the stand is cut off square, and the hub fairing, a short upright cylinder with sharp edges (van der Wall et al., NASA/CR-2015-218840, fig. 4). `fuselage.obj` is its 1196 panels, which the example uses. On HART-II, trimmed, with a single rolled-up tip vortex, `r_0` of 0.85 and the earlier shed-wake core of 1.5 chords, for BL / MN / MV:
+`oc_fly/example/hart_ii/fuselage.vsp3` is an OpenVSP model of the HART-II test stand, made by `fuselage_model.py`: a smooth body of ten rounded sections, without the sting, with a round end on the boom where the stand is cut off square, and the hub fairing, a short upright cylinder with sharp edges ([[21](#ref-21)], Fig. 4). `fuselage.obj` is its 1196 panels, which the example uses. On HART-II, trimmed, with a single rolled-up tip vortex, `r_0` of 0.85 and the earlier shed-wake core of 1.5 chords, for BL / MN / MV:
 
 | | no fuselage | fuselage | measured |
 |---|---|---|---|
@@ -722,7 +723,7 @@ The fuselage column is with the flapping velocity taken about the flap hinge, (r
 
 Panels on the surface points DLR publishes for the stand give the same results within 0.01&deg;, 0.03 kW and 0.03 dB. A model without the hub fairing, with a smooth hump there instead, changed the MN noise to &minus;1.1 dB and its 10&ndash;50/rev airloads to 0.93.
 
-The measured controls are from Smith et al., CEAS Aeronautical Journal 4 (2013), Table 6. The fuselage's largest effect is on the lateral cyclic. The shift of 0.29&ndash;0.33&deg; agrees with the rotor simulation of van der Wall et al. (NASA/CR-2015-218840), about 0.3&deg; at this speed (fig. 63c), and closes about a third of the gap to the measurement. The power does not agree: that simulation has it rise by somewhat under 1 kW (fig. 65), and here it falls by 0.5&ndash;0.7 kW, away from the measurement. Which of the two is right is not established.
+The measured controls are from Table 6 of Smith et al. [[22](#ref-22)]. The fuselage's largest effect is on the lateral cyclic. The shift of 0.29&ndash;0.33&deg; agrees with the rotor simulation of van der Wall et al. [[21](#ref-21)], about 0.3&deg; at this speed (their Fig. 63c), and closes about a third of the gap to the measurement. The power does not agree: that simulation has it rise by somewhat under 1 kW (their Fig. 65), and here it falls by 0.5&ndash;0.7 kW, away from the measurement. Which of the two is right is not established.
 
 - The flow is inviscid and stays attached: there is no wake behind the fuselage, and the mean drag of the pressures is not the fuselage's drag.
 - The wake is not kept out of the fuselage. A vortex close to the surface or inside it gives wrong pressures there.
@@ -735,7 +736,7 @@ The measured controls are from Smith et al., CEAS Aeronautical Journal 4 (2013),
 
 ### HART-II Airloads and Noise
 
-Two scripts in `oc_fly/example/hart_ii` compare oc_fly runs with DLR's HART-II measurements: M<sup>2</sup>c<sub>n</sub> at 87% radius (`CnM2_<case>_ca.tec`) and the BVI noise on the microphone traverse (`<case>-contour-meas.tec`) for the BL, MN and MV cases. DLR's data may not be redistributed, so they are not in the repository: request them from DLR, install them with `hart_data.py install PATH_TO_DLR_DATA` (see `oc_fly/example/hart_ii/data/README.md`), and the scripts read them from that directory, `$HART2_DATA` or `--data DIR`. The runs to compare are oc_fly runs of `hart_ii.json5` with `hart_ii_params.json5` (all three cases), each in its own directory:
+Two scripts in `oc_fly/example/hart_ii` compare oc_fly runs with DLR's HART-II measurements [[23](#ref-23)]: M<sup>2</sup>c<sub>n</sub> at 87% radius (`CnM2_<case>_ca.tec`) and the BVI noise on the microphone traverse (`<case>-contour-meas.tec`) for the BL, MN and MV cases. DLR's data may not be redistributed, so they are not in the repository: request them from DLR, install them with `hart_data.py install PATH_TO_DLR_DATA` (see `oc_fly/example/hart_ii/data/README.md`), and the scripts read them from that directory, `$HART2_DATA` or `--data DIR`. The runs to compare are oc_fly runs of `hart_ii.json5` with `hart_ii_params.json5` (all three cases), each in its own directory:
 
 ```
 	python3 oc_fly/oc_fly --aero -input_geom oc_fly/example/hart_ii.json5 -input_param oc_fly/example/hart_ii_params.json5
@@ -805,7 +806,7 @@ No HART-II run outside the three is included.
 
 ### Caradonna&ndash;Tung Rotor in Hover
 
-`oc_fly/example/caradonna_tung` holds the two-bladed model rotor of NASA TM-81232 (Caradonna and Tung, 1981) in hover: untwisted, untapered NACA 0012 blades of aspect ratio 6, rigid, at collectives of 2&deg; to 12&deg; and tip Mach numbers of 0.23 to 0.89. The data are the section lift at five radii (`section_lift.csv`), the thrust coefficient where the report gives it, and the tip-vortex radius and descent against wake age at 5&deg;, 8&deg; and 12&deg; (`wake_geometry.csv`, digitized). Torque was not measured, so this case checks thrust, loading and wake geometry, but not power or figure of merit.
+`oc_fly/example/caradonna_tung` holds the two-bladed model rotor of Caradonna and Tung [[24](#ref-24)] in hover: untwisted, untapered NACA 0012 blades of aspect ratio 6, rigid, at collectives of 2&deg; to 12&deg; and tip Mach numbers of 0.23 to 0.89. The data are the section lift at five radii (`section_lift.csv`), the thrust coefficient where the report gives it, and the tip-vortex radius and descent against wake age at 5&deg;, 8&deg; and 12&deg; (`wake_geometry.csv`, digitized). Torque was not measured, so this case checks thrust, loading and wake geometry, but not power or figure of merit.
 
 `caradonna_tung.py` runs the measured collective, rotor speed and tip Mach number, with no trim, and compares:
 
@@ -839,7 +840,7 @@ Without the map the wake is convected in the Huang&ndash;Peters cylinder, where 
 
 ### H-34 at High Advance Ratio
 
-`oc_fly/example/h34` holds the full-scale H-34 rotor tests of NASA TN D-4632 (McCloud and Biggers, 1968) at advance ratios from 0.46 to 1.05. The data are as reduced in NASA/CR-2008-215370 (Harris, 2008), Appendix 11.6. The rotor's cyclic was set to zero the once-per-revolution flapping at a fixed collective and shaft angle. `h34_code_comparison.csv` has the CAMRAD II, CHARM and RCAS results for the same points from the same report (Appendices 11.10&ndash;11.12). All three codes used the standard NACA 0012 C81 deck of Appendix 11.9, which is `oc_fly/example/polars/NACA0012_standard.C81`.
+`oc_fly/example/h34` holds the full-scale H-34 rotor tests of McCloud et al. [[25](#ref-25)] at advance ratios from 0.46 to 1.05. The data are as reduced by Harris [[9](#ref-9)], Appendix 11.6. The rotor's cyclic was set to zero the once-per-revolution flapping at a fixed collective and shaft angle. `h34_code_comparison.csv` has the CAMRAD II, CHARM and RCAS results for the same points from the same report (Appendices 11.10&ndash;11.12). All three codes used the standard NACA 0012 C81 deck of Appendix 11.9, which is `oc_fly/example/polars/NACA0012_standard.C81`.
 
 `h34_trim.py` trims oc_fly the way the test was. It holds the measured collective and shaft angle and prescribes the flapping (coning only), with the coning from the mean flap-hinge moment balance. It then drives the once-per-revolution aerodynamic hinge moment to zero with the cyclic, taking the hub loads from the blade-load history:
 
@@ -873,7 +874,7 @@ With the removed `legacy` circulation model (tag `last-legacy-circulation`) the 
 
 ### AH-1/OLS Blade-Vortex Interaction Noise
 
-`oc_fly/example/ols` holds run 3017 of the 1/7-scale AH-1/OLS model rotor test in the DNW (1982; DFVLR IB 129-83/13; Boxwell et al., JAHS 1987): a two-bladed teetering rotor with stiff blades, at &mu; = 0.164, C<sub>T</sub> = 0.0054, M<sub>H</sub> = 0.664 and the tip-path plane 1&deg; aft, a descent condition with strong blade-vortex interaction. Its blades are close to rigid, which makes it a rigid-blade acoustics case. The data are the in-flow microphone time histories (`ols_3017_microphones.csv`, digitized from the report's plots, so the sharpest spikes are undersampled) and the blade surface pressures at 96% radius and 3% chord (`ols_3017_le_pressure.csv`). The test's performance was not published; this is the one point with published controls.
+`oc_fly/example/ols` holds run 3017 of the 1/7-scale AH-1/OLS model rotor test in the DNW (1982; report DFVLR IB 129-83/13, and Boxwell et al. [[26](#ref-26)]): a two-bladed teetering rotor with stiff blades, at &mu; = 0.164, C<sub>T</sub> = 0.0054, M<sub>H</sub> = 0.664 and the tip-path plane 1&deg; aft, a descent condition with strong blade-vortex interaction. Its blades are close to rigid, which makes it a rigid-blade acoustics case. The data are the in-flow microphone time histories (`ols_3017_microphones.csv`, digitized from the report's plots, so the sharpest spikes are undersampled) and the blade surface pressures at 96% radius and 3% chord (`ols_3017_le_pressure.csv`). The test's performance was not published; this is the one point with published controls.
 
 `ols_trim.py` prescribes the measured flapping, trims the collective and cyclic to the measured thrust and zero once-per-revolution teeter moment, reruns the trimmed point with PSU-WOPWOP (`wopwop3` on the PATH), and compares:
 
@@ -910,7 +911,7 @@ Over the five microphones below the rotor (3, 4, 7, 9, 10) the BVISPL error is +
 
 ### Harrington Rotor 1 in Hover
 
-`oc_fly/example/harrington` holds Harrington's rotor 1 (NACA TN 2318, 1951) in hover, both alone and as a coaxial pair: two blades, R = 3.81 m, tapered and untwisted, thickness from 30% at the root to 13% at the tip, tip speed 152 m/s, rotors 0.19R apart. The report gives the polar of thrust against torque, not pitch, so `harrington.py` trims each point to its C<sub>T</sub> and compares the torque and the figure of merit with the polar digitized in `harrington_rotor1.csv`. Each coaxial rotor is trimmed to half the thrust; the test balanced their torques.
+`oc_fly/example/harrington` holds Harrington's rotor 1 [[27](#ref-27)] in hover, both alone and as a coaxial pair: two blades, R = 3.81 m, tapered and untwisted, thickness from 30% at the root to 13% at the tip, tip speed 152 m/s, rotors 0.19R apart. The report gives the polar of thrust against torque, not pitch, so `harrington.py` trims each point to its C<sub>T</sub> and compares the torque and the figure of merit with the polar digitized in `harrington_rotor1.csv`. Each coaxial rotor is trimmed to half the thrust; the test balanced their torques.
 
 ```
 	python3 oc_fly/example/harrington/harrington.py run OUT [--config single coaxial] [--xtr X] [--inflow default|no_streamtube|thrust_scaled] [--order MO ME] [--wake-trail 4]
@@ -937,9 +938,9 @@ Without the map (`--inflow no_streamtube`, from before the outboard sheet) the t
 
 ### ROBIN Fuselage Pressures
 
-`oc_fly/example/robin` holds the ROBIN (Rotor Body Interaction) fuselage of the NASA Langley tests with a four-bladed rotor in forward flight, at &mu; = 0.151 and 0.231, C<sub>T</sub>/&sigma; = 0.040, 0.066 and 0.082, shaft 3&deg; forward (Mineck and Gorton, NASA/TM-2000-210286). The data are from the report's tables, as C<sub>p,mod</sub> = (p &minus; p<sub>&infin;</sub>)/(&rho;V<sub>tip</sub><sup>2</sup>) &times; 100, the report's form: `robin_steady_pressures.csv` has the mean pressures at 52 orifices around the body at four stations (also for the report's two lower advance ratios), and `robin_unsteady_pressures.csv` the pressures over a revolution at 20 orifices, along the top centreline and around the body and pylon at x/l 0.895. The headers of the files note three places where the report's tables are at odds with themselves.
+`oc_fly/example/robin` holds the ROBIN (Rotor Body Interaction) fuselage of the NASA Langley tests with a four-bladed rotor in forward flight, at &mu; = 0.151 and 0.231, C<sub>T</sub>/&sigma; = 0.040, 0.066 and 0.082, shaft 3&deg; forward [[28](#ref-28)]. The data are from the report's tables, as C<sub>p,mod</sub> = (p &minus; p<sub>&infin;</sub>)/(&rho;V<sub>tip</sub><sup>2</sup>) &times; 100, the report's form: `robin_steady_pressures.csv` has the mean pressures at 52 orifices around the body at four stations (also for the report's two lower advance ratios), and `robin_unsteady_pressures.csv` the pressures over a revolution at 20 orifices, along the top centreline and around the body and pylon at x/l 0.895. The headers of the files note three places where the report's tables are at odds with themselves.
 
-`robin_body.py` writes the body and its pylon as panels (`robin_body.obj`) from the analytic super-ellipse definition, with the corrected coefficients of Hillier, Stock and Gharakhani (AIAA J. 59(10), 2021) and the report's pylon, the body yawed 1.2&deg; and set at the hub position of the test. The rotor has rigid blades (NACA 0012, &minus;8&deg; twist, root cutout 0.24R, NeuralFoil) trimmed to the thrust and zero hub moments; the test trimmed its articulated rotor to zero first-harmonic flapping.
+`robin_body.py` writes the body and its pylon as panels (`robin_body.obj`) from the analytic super-ellipse definition, with the corrected coefficients of Hillier et al. [[29](#ref-29)] and the report's pylon, the body yawed 1.2&deg; and set at the hub position of the test. The rotor has rigid blades (NACA 0012, &minus;8&deg; twist, root cutout 0.24R, NeuralFoil) trimmed to the thrust and zero hub moments; the test trimmed its articulated rotor to zero first-harmonic flapping.
 
 ```
 	python3 oc_fly/oc_fly --aero -input_geom oc_fly/example/robin/robin.json5
@@ -957,7 +958,7 @@ Without the map (`--inflow no_streamtube`, from before the outboard sheet) the t
 | Top centreline, RMS error in C<sub>p,mod</sub> &times; 100 | 0.22 | 0.48 |
 | the same without x/l = 1.001 | 0.12 | 0.30 |
 
-The longitudinal cyclic is within 0.3&deg; of the test and the lateral 0.9&deg; and 1.2&deg; off, in opposite directions; the collective is 3.6&deg; low, against 0.2&ndash;0.3&deg; on HART-II. Smith et al. (35th European Rotorcraft Forum, 2009) found the same of this test: a Navier-Stokes and a vorticity-transport code both needed 4&ndash;5&deg; less collective than reported. That points to the reported angle rather than to the rotor model here. At &mu; = 0.151 the pressures fall within the range measured over a revolution along most of the body: the nose, the pylon and the tail boom. Two places differ, both at the ends of the pylon, where the inviscid, attached panel flow (see [Fuselage](#fuselage)) meets corners the real flow does not follow. The pylon starts bluntly at x/l = 0.4, and the flow stagnates there and then overshoots in suction over its shoulder: at x/l = 0.467 oc_fly gives &minus;0.70 against &minus;0.04 at &mu; = 0.231. At the pylon's aft end, x/l &asymp; 1.0, its closure meets the body in a concave corner, which the panel flow turns into a stagnation point (+0.44 and +0.66 against a measured suction of &minus;0.18 and &minus;0.61); the real flow leaves the pylon there. The nose stagnation pressure is also about 1.5 times the measured value at both speeds.
+The longitudinal cyclic is within 0.3&deg; of the test and the lateral 0.9&deg; and 1.2&deg; off, in opposite directions; the collective is 3.6&deg; low, against 0.2&ndash;0.3&deg; on HART-II. Smith et al. [[30](#ref-30)] found the same of this test: a Navier-Stokes and a vorticity-transport code both needed 4&ndash;5&deg; less collective than reported. That points to the reported angle rather than to the rotor model here. At &mu; = 0.151 the pressures fall within the range measured over a revolution along most of the body: the nose, the pylon and the tail boom. Two places differ, both at the ends of the pylon, where the inviscid, attached panel flow (see [Fuselage](#fuselage)) meets corners the real flow does not follow. The pylon starts bluntly at x/l = 0.4, and the flow stagnates there and then overshoots in suction over its shoulder: at x/l = 0.467 oc_fly gives &minus;0.70 against &minus;0.04 at &mu; = 0.231. At the pylon's aft end, x/l &asymp; 1.0, its closure meets the body in a concave corner, which the panel flow turns into a stagnation point (+0.44 and +0.66 against a measured suction of &minus;0.18 and &minus;0.61); the real flow leaves the pylon there. The nose stagnation pressure is also about 1.5 times the measured value at both speeds.
 
 **Rotor effect on the mean pressures.** The change of the ring pressures from the low to the high thrust takes out the body's own flow. Averaged around each ring (C<sub>p,mod</sub> &times; 100):
 
@@ -982,6 +983,70 @@ The average over the body is right at &mu; = 0.231 (0.080 / 0.079) and low at 0.
 | Pylon, aft end (1) | 1.30 | 0.13 | 1.11 | &minus;0.12 |
 | Tail boom, top (3) | 1.09 | 0.98 | 0.95 | 0.98 |
 
-The pulses are good on the nose and the tail boom, and not on the pylon. The correlations are after one shift common to all orifices of a condition, fitted on the nose and the tail boom: the measured pulses are 29&ndash;32&deg; of azimuth later than oc_fly's in all six conditions. The report has them 35&deg; (nose) and 28&deg; (tail boom) behind the blades, where oc_fly's are within about 6&deg; of the blade passage. Smith et al. shift the same data by 252&deg; for a phase lag of the test, equivalent to 72&deg; with four blades, which would leave a difference of about 13&deg;. The lag is the same at every orifice, speed and thrust to within a few degrees, as one in the measurement would be, but that has not been established.
+The pulses are good on the nose and the tail boom, and not on the pylon. The correlations are after one shift common to all orifices of a condition, fitted on the nose and the tail boom: the measured pulses are 29&ndash;32&deg; of azimuth later than oc_fly's in all six conditions. The report has them 35&deg; (nose) and 28&deg; (tail boom) behind the blades, where oc_fly's are within about 6&deg; of the blade passage. Smith et al. [[30](#ref-30)] shift the same data by 252&deg; for a phase lag of the test, equivalent to 72&deg; with four blades, which would leave a difference of about 13&deg;. The lag is the same at every orifice, speed and thrust to within a few degrees, as one in the measurement would be, but that has not been established.
 
 When you write a geometry by hand, place each blade's frame at its root cutout (see *Where the blade starts* under [Geometry File](#geometry-file)): this case first had its pitch hinge at the hub, needed 23&deg; of collective in hover instead of 10&deg;, and its moment trim diverged.
+
+## References
+
+The references are numbered in the order they are cited here. The [manual](pyhtml/theory.rst) has a list of its own, numbered separately; both are printed from `pyhtml/biblio.bib`.
+
+<a id="ref-1"></a>[1] Brès, G. A., Brentner, K. S., Perez, G., and Jones, H. E., “Maneuvering Rotorcraft Noise Prediction,” *Journal of Sound and Vibration*, Vol. 275, No. 3–5, 2004, pp. 719–738. https://doi.org/10.1016/j.jsv.2003.07.005
+
+<a id="ref-2"></a>[2] Spera, D. A., “Models of Lift and Drag Coefficients of Stalled and Unstalled Airfoils in Wind Turbines and Wind Tunnels,” NASA CR-2008-215434, Oct. 2008.
+
+<a id="ref-3"></a>[3] Sharpe, P., and Hansman, R. J., “NeuralFoil: An Airfoil Aerodynamics Analysis Tool Using Physics-Informed Machine Learning,” arXiv:2503.16323 [preprint], 2025. https://doi.org/10.48550/arXiv.2503.16323
+
+<a id="ref-4"></a>[4] Drela, M., “XFOIL: An Analysis and Design System for Low Reynolds Number Airfoils,” *Low Reynolds Number Aerodynamics*, edited by T. J. Mueller, Vol. 54, Lecture Notes in Engineering, Springer, Berlin, 1989, pp. 1–12. https://doi.org/10.1007/978-3-642-84010-4_1
+
+<a id="ref-5"></a>[5] Kulfan, B. M., “Universal Parametric Geometry Representation Method,” *Journal of Aircraft*, Vol. 45, No. 1, 2008, pp. 142–158. https://doi.org/10.2514/1.29958
+
+<a id="ref-6"></a>[6] Viterna, L. A., and Corrigan, R. D., “Fixed Pitch Rotor Performance of Large Horizontal Axis Wind Turbines,” *Large Horizontal-Axis Wind Turbines*, NASA CP-2230, 1982, pp. 69–85.
+
+<a id="ref-7"></a>[7] Mack, L. M., “Transition and Laminar Instability,” NASA CR-153203 (JPL Publication 77-15), May 1977.
+
+<a id="ref-8"></a>[8] Glauert, H., “The Effect of Compressibility on the Lift of an Aerofoil,” *Proceedings of the Royal Society of London, Series A*, Vol. 118, No. 779, 1928, pp. 113–119. https://doi.org/10.1098/rspa.1928.0039
+
+<a id="ref-9"></a>[9] Harris, F. D., “Rotor Performance at High Advance Ratio: Theory versus Test,” NASA CR-2008-215370, Oct. 2008.
+
+<a id="ref-10"></a>[10] Carpenter, P. J., “Lift and Profile-Drag Characteristics of an NACA 0012 Airfoil Section as Derived from Measured Helicopter-Rotor Hovering Performance,” NACA TN-4357, Sept. 1958.
+
+<a id="ref-11"></a>[11] Jones, R. T., “Effects of Sweepback on Boundary Layer and Separation,” NACA TR-884, 1947.
+
+<a id="ref-12"></a>[12] Weissinger, J., “The Lift Distribution of Swept-Back Wings,” NACA TM-1120, March 1947.
+
+<a id="ref-13"></a>[13] Wickenheiser, A. M., and Garcia, E., “Aerodynamic Modeling of Morphing Wings Using an Extended Lifting-Line Analysis,” *Journal of Aircraft*, Vol. 44, No. 1, 2007, pp. 10–16. https://doi.org/10.2514/1.18323
+
+<a id="ref-14"></a>[14] Theodorsen, T., “General Theory of Aerodynamic Instability and the Mechanism of Flutter,” NACA TR-496, 1935.
+
+<a id="ref-15"></a>[15] Krasny, R., “Computation of Vortex Sheet Roll-Up in the Trefftz Plane,” *Journal of Fluid Mechanics*, Vol. 184, 1987, pp. 123–155. https://doi.org/10.1017/S0022112087002830
+
+<a id="ref-16"></a>[16] Huang, J., “Potential-Flow Inflow Model Including Wake Distortion and Contraction,” Ph.D. Dissertation, Department of Mechanical Engineering and Materials Science, Washington University in St. Louis, St. Louis, MO, 2015. https://doi.org/10.7936/K74M92PW
+
+<a id="ref-17"></a>[17] Fei, Z., “A Rigorous Solution for Finite-State Inflow throughout the Flowfield,” Ph.D. Dissertation, Department of Mechanical Engineering and Materials Science, Washington University in St. Louis, St. Louis, MO, 2013. https://doi.org/10.7936/K74T6GD6
+
+<a id="ref-18"></a>[18] Landgrebe, A. J., “The Wake Geometry of a Hovering Helicopter Rotor and Its Influence on Rotor Performance,” *Journal of the American Helicopter Society*, Vol. 17, No. 4, 1972, pp. 3–15. https://doi.org/10.4050/JAHS.17.4.3
+
+<a id="ref-19"></a>[19] Peters, D. A., and He, C. J., “Correlation of Measured Induced Velocities with a Finite-State Wake Model,” *Journal of the American Helicopter Society*, Vol. 36, No. 3, 1991, pp. 59–70. https://doi.org/10.4050/JAHS.36.59
+
+<a id="ref-20"></a>[20] Hess, J. L., and Smith, A. M. O., “Calculation of Potential Flow About Arbitrary Bodies,” *Progress in Aerospace Sciences*, Vol. 8, 1967, pp. 1–138. https://doi.org/10.1016/0376-0421(67)90003-6
+
+<a id="ref-21"></a>[21] van der Wall, B. G., Jung, S. N., Rajagopalan, G., Solis, E., and Castro, A., “Fuselage-Induced Velocity Model for LRTA, RTA, and HART Fuselages,” NASA CR-2015-218840, June 2015.
+
+<a id="ref-22"></a>[22] Smith, M. J., Lim, J. W., van der Wall, B. G., Baeder, J. D., Biedron, R. T., Boyd, D. D., Jayaraman, B., Jung, S. N., and Min, B.-Y., “The HART II International Workshop: An Assessment of the State of the Art in CFD/CSD Prediction,” *CEAS Aeronautical Journal*, Vol. 4, No. 4, 2013, pp. 345–372. https://doi.org/10.1007/s13272-013-0078-8
+
+<a id="ref-23"></a>[23] Yu, Y. H., Tung, C., van der Wall, B., Pausder, H.-J., Burley, C., Brooks, T., Beaumier, P., Delrieux, Y., Mercker, E., and Pengel, K., “The HART-II Test: Rotor Wakes and Aeroacoustics with Higher-Harmonic Pitch Control (HHC) Inputs—The Joint German/French/Dutch/US Project,” *58th Annual Forum of the American Helicopter Society*, Montreal, Canada, June 2002. https://doi.org/10.4050/VFS-F58-00084
+
+<a id="ref-24"></a>[24] Caradonna, F. X., and Tung, C., “Experimental and Analytical Studies of a Model Helicopter Rotor in Hover,” NASA TM-81232, Sept. 1981.
+
+<a id="ref-25"></a>[25] McCloud, J. L., III, Biggers, J. C., and Stroub, R. H., “An Investigation of Full-Scale Helicopter Rotors at High Advance Ratios and Advancing Tip Mach Numbers,” NASA TN D-4632, July 1968.
+
+<a id="ref-26"></a>[26] Boxwell, D. A., Schmitz, F. H., Splettstoesser, W. R., and Schultz, K. J., “Helicopter Model Rotor-Blade Vortex Interaction Impulsive Noise: Scalability and Parametric Variations,” *Journal of the American Helicopter Society*, Vol. 32, No. 1, 1987, pp. 3–12. https://doi.org/10.4050/JAHS.32.1.3
+
+<a id="ref-27"></a>[27] Harrington, R. D., “Full-Scale-Tunnel Investigation of the Static-Thrust Performance of a Coaxial Helicopter Rotor,” NACA TN-2318, March 1951.
+
+<a id="ref-28"></a>[28] Mineck, R. E., and Gorton, S. A., “Steady and Periodic Pressure Measurements on a Generic Helicopter Fuselage Model in the Presence of a Rotor,” NASA TM-2000-210286, June 2000.
+
+<a id="ref-29"></a>[29] Hillier, B. B., Stock, M. J., and Gharakhani, A., “Robust and Corrected Coefficients for the ROtor-Body-INteraction Body,” *AIAA Journal*, Vol. 59, No. 10, 2021, pp. 4281–4283. https://doi.org/10.2514/1.J060303
+
+<a id="ref-30"></a>[30] Smith, M. J., Shenoy, R., Kenyon, A. R., and Brown, R. E., “Vorticity-Transport and Unstructured RANS Investigation of Rotor-Fuselage Interactions,” *35th European Rotorcraft Forum*, Hamburg, Germany, Sept. 2009. https://strathprints.strath.ac.uk/27435/

@@ -28,7 +28,7 @@ import std.range;
 import std.stdio;
 import std.typecons;
 
-/// The mass flow parameters (Peters and He, 1991) from the in-plane advance
+/// The mass flow parameters (Peters and He, J. AHS 36(3), 1991, eqs. 33-35) from the in-plane advance
 /// ratio mu, the freestream's through-flow lambda_f (positive down through the
 /// disk, as the wake skew angle takes it) and the mean inflow lambda_m:
 /// V_T = sqrt(mu^2 + (lambda_f + lambda_m)^2) for the mean state and
@@ -71,7 +71,7 @@ void build_vlm_matrix(ArrayContainer AC)(HuangPetersInflowT!AC infl, double adva
 		//debug writeln("advance_ratio: ", advance_ratio, " infl.average_inflow: ", infl.average_inflow, " axial_advance_ratio: ", axial_advance_ratio, " infl.chi: ", infl.chi*(180.0/PI));
 	}
 
-	// The closed-form influence coefficients (Peters and He, 1989) are for a
+	// The closed-form influence coefficients (Peters and He, 1991) are for a
 	// wake leaving the disk downward, tan|chi/2| <= 1. Past 90 deg (net flow
 	// up through the disk) the linearised field of the same loading is the
 	// mirror image in the disk plane of the field at 180 deg - chi (the
@@ -593,7 +593,7 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 	}
 
 	/// The mean inflow over the first term of L^-1 M alpha: 2/sqrt(3), for
-	/// C_T/(2 V_T) in steady flow (Peters and He, 1989), with
+	/// C_T/(2 V_T) in steady flow (Peters and He, 1991, eq. 35), with
 	/// thrust_scaled_loads; sqrt(3), the old scale, without.
 	package double mean_inflow_scale() const {
 		immutable double w = thrust_scale_weight;
@@ -1519,7 +1519,7 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 	///
 	/// They solve the equation of the states with the sign of the time
 	/// derivative reversed (Huang's eq. 3.27; Fei, "A Rigorous Solution for
-	/// Finite-State Inflow throughout the Flowfield", D.Sc. thesis, Washington
+	/// Finite-State Inflow throughout the Flowfield", Ph.D. dissertation, Washington
 	/// University in St. Louis, 2013, eq. 4.41), which is stable only backward
 	/// in time, so they are marched back from now at every step. The march
 	/// starts adjoint_lead revolutions ahead of now, with the loads of the last

@@ -13,6 +13,9 @@
 import os
 import sys
 sys.path.insert(0, os.path.abspath('../'))
+sys.path.insert(0, os.path.abspath('.'))
+
+import aiaa_style  # registers the 'aiaa' reference style
 
 
 # -- Project information -----------------------------------------------------
@@ -57,6 +60,7 @@ math_number_all = True
 html_static_path = ['_static']
 
 bibtex_bibfiles = ['biblio.bib']
+bibtex_default_style = 'aiaa'
 
 
 latex_elements = {

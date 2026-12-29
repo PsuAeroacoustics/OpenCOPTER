@@ -23,7 +23,7 @@ The wake moves with the inflow, wing and fuselage states of the previous step, a
 
 Dynamic Inflow Model
 --------------------
-The dynamic inflow model used for this work is an implementation of the model developed in the following references Huang et al. :cite:p:`huang_converged_2015` with extensions provided by Gunar et al. :cite:p:`guner_approximate_2021`. It gives the velocity an actuator disk induces anywhere in space by blending several solutions, each used where it is best suited. As part of the Peters dynamic inflow model lineage, this model solves the incompressible potential flow equations along the free-stream line. By the nature of the potential flow equations being a form of Laplace's equation, the system can be solved in ellipsoidal coordinates for the pressure discontinuity on the disk using a separation of variables solution with the pressure potential being one of either:
+The dynamic inflow model used for this work is an implementation of the model of Huang et al. :cite:p:`huang_converged_2015`, with extensions by Guner et al. :cite:p:`guner_approximate_2021`. It gives the velocity an actuator disk induces anywhere in space by blending several solutions, each used where it is best suited. As part of the Peters dynamic inflow model lineage :cite:p:`peters_finite_1989,peters_correlation_1991,morillo_velocity_2002`, this model solves the incompressible potential flow equations along the free-stream line. By the nature of the potential flow equations being a form of Laplace's equation, the system can be solved in ellipsoidal coordinates for the pressure discontinuity on the disk using a separation of variables solution with the pressure potential being one of either:
 
 .. math::
       \Phi^m_n &= \frac{1}{\nu}P^m_n(\nu)Q^m_n(i\eta)\cos(m\psi)
@@ -83,7 +83,7 @@ Where :math:`\boldsymbol{V}` is the diagonal mass flow matrix:
    &&& \ddots
    \end{bmatrix}
 
-Where :math:`V_T`, for the first state, is the total flow at the rotor and :math:`V`, for all the others, is the mass-flow parameter:
+Where :math:`V_T`, for the first state, is the total flow at the rotor and :math:`V`, for all the others, is the mass-flow parameter :cite:p:`peters_correlation_1991`:
 
 .. math::
 	:label: mass_flow
@@ -104,14 +104,14 @@ The matrix :math:`\boldsymbol L` and the blends below depend on the wake skew an
 .. math::
 	\chi = \tan^{-1}\left(\frac{\mu}{\lambda_f + \bar v_z}\right)
 
-which is zero in hover and near 90° in fast edgewise flight. When the net flow is up through the disk, :math:`\chi > 90°`, the closed-form :math:`\boldsymbol L` does not hold. The field is then the mirror image in the plane of the disk of the one at :math:`180° - \chi`.
+which is zero in hover and near 90° in fast edgewise flight. When the net flow is up through the disk, :math:`\chi > 90°`, the closed-form :math:`\boldsymbol L` :cite:p:`peters_correlation_1991` does not hold. The field is then the mirror image in the plane of the disk of the one at :math:`180° - \chi`.
 
 The loads enter through the pressure coefficients, integrals over the blades of the section thrust :math:`\mathrm{d}C_T` along the rotor's axis:
 
 .. math::
 	\tau^m_n = c_m \sum_{k=1}^{N_B} \int_{r_c}^1 \frac{\mathrm{d}C_{T_k}}{\mathrm{d}r}\phi^m_n(r)\cos(m\psi_k)\,\mathrm{d}r, \qquad c_0 = \tfrac{1}{4}, \quad c_{m>0} = \tfrac{1}{2}
 
-where :math:`\phi^m_n` is the radial shape function of the term and :math:`\psi_k` is the azimuth of the section, which on a swept blade includes the offset of its quarter chord. These factors, and the :math:`2/\sqrt 3` above, give the velocity field that the rotor's thrust calls for :cite:p:`peters_finite_1989`. An older scale is kept as an option (``inflow_thrust_scaled_loads`` set to ``false`` in OC Fly): it uses :math:`1/(2\pi)`, :math:`1/\pi` and :math:`\sqrt 3`, which give nearly the same average inflow, but a field away from the disk only :math:`2/\pi` as strong.
+where :math:`\phi^m_n` is the radial shape function of the term and :math:`\psi_k` is the azimuth of the section, which on a swept blade includes the offset of its quarter chord. These factors, and the :math:`2/\sqrt 3` above, give the velocity field that the rotor's thrust calls for, with a mean inflow of :math:`C_T/(2V_T)`. They are the pressure integrals of Peters and He :cite:p:`peters_correlation_1991`, whose factors are printed as :math:`1/(2\pi)` and :math:`1/\pi`: there the load is divided by :math:`\rho\Omega^2R^3`, which makes it :math:`\pi\,\mathrm{d}C_T`, and the equations have :math:`2V` in place of :math:`V`. An older scale is kept as an option (``inflow_thrust_scaled_loads`` set to ``false`` in OC Fly): it uses :math:`1/(2\pi)`, :math:`1/\pi` and :math:`\sqrt 3`, which give nearly the same average inflow, but a field away from the disk only :math:`2/\pi` as strong.
 
 The equations for the rest of the matrices can be found in reference :cite:p:`morillo_velocity_2002`.
         
@@ -146,7 +146,7 @@ and
 
 A value of :math:`\varepsilon = 0.01` was used in this work.
 
-Next, the downstream solution is constructed to account for the fact that the trailed rotor wake does not immediately decay to zero in edgewise flight. Leveraging the adjoint theorem and the blended solution the downstream velocity and its adjoint are given by
+Next, the downstream solution is constructed to account for the fact that the trailed rotor wake does not immediately decay to zero in edgewise flight. Leveraging the adjoint theorem :cite:p:`fei_rigorous_2013,huang_potential-flow_2015` and the blended solution the downstream velocity and its adjoint are given by
 
 .. math::
 	:label: downstream_vel
@@ -212,7 +212,7 @@ Equations :eq:`downstream_vel` and :eq:`final_dyn_vel` need the states at earlie
 Adjoint States
 ^^^^^^^^^^^^^^
 
-Equation :eq:`adjoint_system` has the opposite sign on its time derivative, so it is stable only when it is integrated backward in time :cite:p:`huang_potential-flow_2015`. At every time step it is marched back over the last twelve revolutions, and replaces the adjoint states stored for them. The march needs a start in the future. It begins three revolutions ahead of the present, with the loads of the last revolution repeated, from the steady solution of equation :eq:`adjoint_system` for their mean. That start is exact for a steady load. For a periodic one the three revolutions let the periodic part settle. This replaces the quasi-steady approximation of Guner et al. :cite:p:`guner_approximate_2021`, which earlier versions used.
+Equation :eq:`adjoint_system` has the opposite sign on its time derivative, so it is stable only when it is integrated backward in time :cite:p:`fei_rigorous_2013`. At every time step it is marched back over the last twelve revolutions, and replaces the adjoint states stored for them. The march needs a start in the future. It begins three revolutions ahead of the present, with the loads of the last revolution repeated, from the steady solution of equation :eq:`adjoint_system` for their mean. That start is exact for a steady load. For a periodic one the three revolutions let the periodic part settle. This replaces the quasi-steady approximation of Guner et al. :cite:p:`guner_approximate_2021`, which earlier versions used.
 
 Equation :eq:`downstream_vel_adjoint` asks for states at later times. These are taken from the latest whole number of revolutions earlier that is not in the future.
 
@@ -264,7 +264,7 @@ The wind a section meets is the velocity of the air there less that of the secti
 
 The induced velocity :math:`\boldsymbol v` is the Biot-Savart sum over the vortex filaments (see `Velocity Induced by the Wake`_), with that of the wings and the fuselage. The inflow model does not act on the blades directly. The velocity of the blade's motion :math:`\boldsymbol V_b` comes from its flapping, lead-lag and pitching rates.
 
-:math:`\boldsymbol U` is resolved on the quarter-chord line of the deflected blade, which a swept blade's pitch moves out of the plane of the span: :math:`u_t` is across the line, positive for rotation in still air, :math:`u_p` is normal to the line and to that direction, positive down through the disk, and :math:`u_r` is along the line, positive outward. All three are normalized by the tip speed. The section sees only the flow across the line, of speed
+:math:`\boldsymbol U` is resolved on the quarter-chord line of the deflected blade, which a swept blade's pitch moves out of the plane of the span: :math:`u_t` is across the line, positive for rotation in still air, :math:`u_p` is normal to the line and to that direction, positive down through the disk, and :math:`u_r` is along the line, positive outward. All three are normalized by the tip speed. By the independence principle :cite:p:`jones_effects_1947` the section sees only the flow across the line, of speed
 
 .. math::
 
@@ -306,7 +306,7 @@ Unsteady Lift
 
 The lift responds to a change of the flow with a lag, since the shed wake it leaves opposes the change. This *circulatory* part comes from the shed filaments themselves, so the airfoil coefficients are used as they are in steady flow; an indicial model in addition would count it twice.
 
-The *noncirculatory* lift is modelled only for the vortices that pass a blade. The velocity of the trailed filaments is taken at several points along the chord, four by default, and averaged with the weights of thin-airfoil theory, with :math:`\xi` from -1 at the leading edge to 1 at the trailing edge:
+The *noncirculatory* lift is modelled only for the vortices that pass a blade. The velocity of the trailed filaments is taken at several points along the chord, four by default, and averaged with the weights of thin-airfoil theory :cite:p:`von_karman_airfoil_1938`, with :math:`\xi` from -1 at the leading edge to 1 at the trailing edge:
 
 .. math::
 
@@ -327,17 +327,17 @@ Airfoil Coefficients
 The coefficients of a section come from one of these models:
 
 - thin airfoil theory, :math:`C_l = 2\pi(\alpha - \alpha_0)` without drag;
-- AERODAS, fitted to a polar;
+- AERODAS :cite:p:`spera_models_2008`, fitted to a polar;
 - C81 tables of angle of attack and Mach number;
-- NeuralFoil, a neural network trained on XFOIL, tabulated once over angle of attack and Reynolds number and extended past stall.
+- NeuralFoil :cite:p:`sharpe_neuralfoil_2025`, a neural network trained on XFOIL :cite:p:`drela_xfoil_1989`, tabulated once over angle of attack and Reynolds number and extended past stall by the method of Viterna and Corrigan :cite:p:`viterna_fixed_1982`.
 
-C81 tables contain the effects of compressibility. For the others, corrections can be added: the Prandtl-Glauert factor on the lift, and a rise of the drag past a drag-divergence Mach number,
+C81 tables contain the effects of compressibility. For the others, corrections can be added: the Prandtl-Glauert factor :cite:p:`glauert_effect_1928` on the lift, and a rise of the drag past a drag-divergence Mach number,
 
 .. math::
 
 	\Delta C_d = k_{dd}\left(M - \Delta M_{tip} - M_{dd}\right)^3, \qquad M_{dd} = M_{dd_0} - k_\alpha|\alpha - \alpha_0|
 
-where :math:`\Delta M_{tip}` is the relief the flow gets near the tip. The relief acts on the drag only, of C81 tables too. The README describes these options and their constants.
+where :math:`\Delta M_{tip}` is the relief the flow gets near the tip. The relief acts on the drag only, of C81 tables too. The constants are fitted to rotor profile power :cite:p:`carpenter_lift_1958,harris_rotor_2008`. The README describes these options.
 
 Circulation Model
 -----------------
@@ -482,7 +482,7 @@ The parameter :math:`\delta` is the ratio of apparent viscosity to actual viscos
 
 	\delta = 1 + a_1\left(\frac{\Gamma_v}{\nu}\right) = 1 + a_1 Re_v
 
-The constant :math:`a_1` is another empirical parameter that depends on the way eddy viscosity varies radially in the vortex core. Ramasamy and Leishman :cite:p:`ramasamy_generalized_2006` found it lies in a broad range from :math:`5\times 10^{-5}` to :math:`4\times 10^{-4}`. The default is :math:`a_1 = 6.5\times 10^{-5}`.
+The constant :math:`a_1` is another empirical parameter that depends on the way eddy viscosity varies radially in the vortex core. Estimates of it from measurements cover a broad range, from :math:`5\times 10^{-5}` to :math:`4\times 10^{-4}`. The default is the value Ramasamy and Leishman fitted, :math:`a_1 = 6.5\times 10^{-5}` :cite:p:`ramasamy_reynolds_2007`; an earlier fit of theirs gave :math:`6\times 10^{-5}` :cite:p:`ramasamy_generalized_2006`.
 
 To avoid integrating the strain integral over the wake age every timestep, the integral is transformed into an ODE that can be time-marched. The integral is assigned a variable :math:`\eta` and the wake age derivative is taken:
 
@@ -523,7 +523,7 @@ Trailed Wake
 
 Let :math:`\Gamma_p` be the circulation of largest magnitude on the blade, with its sign, and :math:`r_p` its radius. A new point is added to every trailed filament at each time step, on the quarter-chord line of the blade as it is deflected.
 
-*Outboard sheet.* The circulation between :math:`r_p` and the tip is divided among a few filaments, four by default, of equal circulation. The sheet they stand for winds up over about a revolution. That motion is computed once for each release, in two dimensions, in the plane of the blade's span and the rotor's shaft. The sheet is cut into 64 particles, which move under their own velocity,
+*Outboard sheet.* The circulation between :math:`r_p` and the tip is divided among a few filaments, four by default, of equal circulation. The sheet they stand for winds up over about a revolution. That motion is computed once for each release, in two dimensions, in the plane of the blade's span and the rotor's shaft. The sheet is cut into 64 particles, which move under their own velocity, smoothed at close range as in Krasny's computations of a wing's sheet :cite:p:`krasny_computation_1987`,
 
 .. math::
 	\boldsymbol v(\boldsymbol x_i) = \sum_{j} \frac{\gamma_j}{2\pi}\frac{\hat{\boldsymbol k}\times(\boldsymbol x_i - \boldsymbol x_j)}{|\boldsymbol x_i - \boldsymbol x_j|^2 + r_0^2}
@@ -537,7 +537,7 @@ for two revolutions or the length of the wake, whichever is shorter. The path of
 Shed Wake
 ^^^^^^^^^
 
-At set intervals a filament along the span is shed. Its circulation is the difference between the bound circulation at the previous release and now, which conserves the total circulation. The shed wake gives the lag of the lift in unsteady flow. For that its core must be small: the default is 0.25 chords, with which the lift of a section follows Theodorsen's function closely up to the frequencies of blade-vortex interaction. Shed filaments are kept for part of a revolution.
+At set intervals a filament along the span is shed. Its circulation is the difference between the bound circulation at the previous release and now, which conserves the total circulation. The shed wake gives the lag of the lift in unsteady flow. For that its core must be small: the default is 0.25 chords, with which the lift of a section follows Theodorsen's function :cite:p:`theodorsen_general_1935` closely up to the frequencies of blade-vortex interaction. Shed filaments are kept for part of a revolution.
 
 Motion of the Wake
 ^^^^^^^^^^^^^^^^^^
@@ -549,7 +549,7 @@ All the elements of the wake, trailed and shed, move with the velocity
 
 	\boldsymbol{\dot x} = \boldsymbol V_\infty + \sum_{j = 1}^{N_R} \boldsymbol V_j(\boldsymbol x) + \sum_{w = 1}^{N_W} \boldsymbol V_w(\boldsymbol x) + \boldsymbol V_f(\boldsymbol x)
 
-where :math:`\boldsymbol V_j` is the velocity of the inflow model of rotor :math:`j`, :math:`\boldsymbol V_w` that of wing :math:`w`, and :math:`\boldsymbol V_f` that of the fuselage. The filaments do not move each other, apart from the roll-up above. The equation is time-marched :cite:p:`greenwood_semiempirical_2015` with the forward Euler method. This is the same basic concept behind Beddoes' wake model :cite:p:`beddoes_wake_1985`, but using a dynamic inflow model to solve for the velocity induced by a nonuniformly loaded actuator disk in place of an empirical inflow model.
+where :math:`\boldsymbol V_j` is the velocity of the inflow model of rotor :math:`j`, :math:`\boldsymbol V_w` that of wing :math:`w`, and :math:`\boldsymbol V_f` that of the fuselage. The filaments do not move each other, apart from the roll-up above. The equation is time-marched with the forward Euler method, as Greenwood et al. :cite:p:`greenwood_semiempirical_2015` did for the tip vortices of a maneuvering helicopter. This is the same basic concept behind Beddoes' wake model :cite:p:`beddoes_wake_1985`, but using a dynamic inflow model to solve for the velocity induced by a nonuniformly loaded actuator disk in place of an empirical inflow model.
 
 An option, the hybrid wake, moves the trailed wake of the second rotor with the Biot-Savart velocity of the first rotor's trailed filaments in place of the first rotor's inflow model.
 
@@ -563,14 +563,14 @@ The velocity a filament induces on a blade, a wing or the fuselage follows from 
 
 	\boldsymbol v(\boldsymbol x) = \frac{\Gamma}{4\pi}\frac{\left\langle(\boldsymbol b - \boldsymbol a)\times\boldsymbol d\right\rangle}{\left(\left\langle|\boldsymbol d|^2\right\rangle + \langle r_c\rangle^2\right)^{3/2}}
 
-where :math:`\langle\,\rangle` is the average over the segment and its two neighbors along the filament, which smooths the velocity close to it. Near a long straight vortex the velocity is :math:`\Gamma h/[2\pi(h^2 + r_c^2)]` at a distance :math:`h`.
+where :math:`\langle\,\rangle` is the average over the segment and its two neighbors along the filament, which smooths the velocity close to it. Near a long straight vortex the velocity is :math:`\Gamma h/[2\pi(h^2 + r_c^2)]` at a distance :math:`h`, the core model of Scully :cite:p:`scully_computation_1975`.
 
 A blade takes the velocity of all the filaments of all the rotors and of the other blades' bound vortices, except for its own trailed filaments younger than the near-wake angle, which are part of the circulation solution (see `Circulation Model`_). To save time, trailed elements farther than six chords from the point act with the filaments of the outboard sheet lumped at their center.
 
 Wings
 -----
 
-A wing is a vortex lattice, solved at each step in the flow of the rotors' filaments, the other wings, the fuselage and the freestream. Its trailing legs are straight and end two spans behind it: a wing leaves no wake that moves. It acts on the blades, the rotors' wakes, the other wings and the fuselage, but not on the inflow models' loads or mass flow.
+A wing is a vortex lattice, with the chordwise stations of Lan :cite:p:`lan_quasi-vortex-lattice_1974`, solved at each step in the flow of the rotors' filaments, the other wings, the fuselage and the freestream. Its trailing legs are straight and end two spans behind it: a wing leaves no wake that moves. It acts on the blades, the rotors' wakes, the other wings and the fuselage, but not on the inflow models' loads or mass flow.
 
 Fuselage
 --------
@@ -594,4 +594,8 @@ where :math:`\phi_f` is the potential of the panels and :math:`p_r` is the press
 
 The potential of the wake is not used, as the shed wake is kept for only part of a revolution. The forces of wings are not in :math:`p_r`, so the pressures are not right for an aircraft with wings; the velocities are. Boundary layers, separation and the thickness of the blades are not modelled.
 
+References
+==========
+
 .. bibliography::
+   :style: aiaa
