@@ -98,9 +98,8 @@ private enum size_t group_size = 2;
  +	The air arriving at the fuselage is the freestream and the velocity of the
  +	rotors' blades and wake and of the wings (solve), so the fuselage answers the rotor. Its own
  +	velocity (velocity_at) acts on the blades and the wings and moves the wake.
- +	Pressures on the surface come with it, but leave out the forces on wings,
- +	so with wings they are wrong. There is no boundary layer and no separation, and
- +	the thickness of the blades is left out.
+ +	Pressures on the surface come with it. There is no boundary layer and no
+ +	separation, and the thickness of the blades is left out.
  +
  +	All of it works in the axes of `frame`, in m and m/s.
  +/
@@ -122,6 +121,8 @@ class Fuselage {
 
 		double[] strength, last_strength;
 		double[3][] onset;
+		// The part of it that is the wings'.
+		double[3][] wing_onset;
 		double[] rotor_pressure;
 		double[3] freestream = [0.0, 0.0, 0.0];
 		// Time between the last two sets of strengths; 0 before there are two.
@@ -197,6 +198,7 @@ class Fuselage {
 		last_strength = new double[n];
 		rotor_pressure = new double[n];
 		onset = new double[3][n];
+		wing_onset = new double[3][n];
 		strength[] = 0;
 		last_strength[] = 0;
 		rotor_pressure[] = 0;
@@ -305,8 +307,10 @@ class Fuselage {
 	 +			out Chunk v_x, out Chunk v_y, out Chunk v_z).
 	 +		rotor_pressure_at = Pressure of the blades' loads over density at a
 	 +			point of `frame`: double delegate(double[3]).
+	 +		wing_velocity = Velocity of the wings, like rotor_velocity. Null for
+	 +			none.
 	 +/
-	void solve(RV, RP)(Vec4 global_freestream, scope RV rotor_velocity, scope RP rotor_pressure_at) {
+	void solve(RV, RP, WV = typeof(null))(Vec4 global_freestream, scope RV rotor_velocity, scope RP rotor_pressure_at, scope WV wing_velocity = null) {
 		auto flow = Vec4(global_freestream[0], global_freestream[1], global_freestream[2], 0);
 		immutable local_freestream = frame.inverse_global_matrix*flow;
 		foreach(k; 0..3) freestream[k] = local_freestream[k];
@@ -325,12 +329,23 @@ class Fuselage {
 			velocity[1][] = v_y[];
 			velocity[2][] = v_z[];
 			immutable local = frame.inverse_global_matrix*velocity;
+			auto local_wing = Vector!(4, Chunk)(0);
+			static if(!is(WV == typeof(null))) {
+				Chunk w_x = 0, w_y = 0, w_z = 0;
+				wing_velocity(x, y, z, w_x, w_y, w_z);
+				velocity[0][] = w_x[];
+				velocity[1][] = w_y[];
+				velocity[2][] = w_z[];
+				local_wing = frame.inverse_global_matrix*velocity;
+			}
 			foreach(e; 0..chunk_size) {
 				immutable size_t i = chunk.panel[e];
 				if(i == no_panel) continue;
 				foreach(k; 0..3) {
 					enforce(isFinite(local[k][e]), format!"the wake's velocity at fuselage panel %s is not finite"(i));
-					onset[i][k] = freestream[k] + local[k][e];
+					enforce(isFinite(local_wing[k][e]), format!"the wings' velocity at fuselage panel %s is not finite"(i));
+					wing_onset[i][k] = local_wing[k][e];
+					onset[i][k] = freestream[k] + local[k][e] + local_wing[k][e];
 				}
 			}
 		}
@@ -453,6 +468,12 @@ class Fuselage {
 	 +	of the blades' forces. Their potential is not used: the wake keeps the shed
 	 +	vorticity for part of a revolution only, and dropping it makes a
 	 +	d(phi_rotors)/dt far too large.
+	 +
+	 +	A wing needs neither term. Its lattice stays where it is, so the pressure
+	 +	field of its lift is -U.v_wing and the two cancel: in steady flow what is
+	 +	left is Bernoulli's equation with its velocity in u. The pressure of a
+	 +	change of its lift, d(phi_wing)/dt less U.v of the vorticity it sheds, is
+	 +	left out, as the lattice sheds none.
 	 +/
 	double[] surface_pressures() const {
 		auto p = new double[panels.length];
@@ -460,7 +481,7 @@ class Fuselage {
 		change[] = strength[] - last_strength[];
 		const u = surface_velocities();
 		foreach(i; 0..panels.length) {
-			double[3] rotor = onset[i][] - freestream[];
+			double[3] rotor = onset[i][] - freestream[] - wing_onset[i][];
 			double[3] total = u[3*i..3*i + 3];
 			p[i] = 0.5*(dot(freestream, freestream) - dot(total, total)) + rotor_pressure[i] + dot(freestream, rotor);
 			if(interval > 0) p[i] -= sum_product(potentials[i], change)/interval;
@@ -635,6 +656,66 @@ unittest {
 	// 3/2 of the mass of the air the sphere displaces.
 	immutable double expected = 1.5*4.0/3.0*PI*a^^3*acceleration;
 	assert(abs(force/expected - 1) < 0.04, format!"%s instead of %s"(force, expected));
+}
+
+// A horseshoe vortex over a sphere: as a wing, it gives the pressures it gives
+// as a rotor, whose lift's pressure field is given with it, while its
+// circulation changes too.
+unittest {
+	enum double a = 0.5, V = 20.0, dt = 0.01, far = 4000.0;
+	double[3] left = [0.1, -1.5, 0.8], right = [0.1, 1.5, 0.8];
+	double gamma = 0;
+	// Straight vortex from p to q, circulation gamma from p to q.
+	void add_vortex(double[3] p, double[3] q, double[3] at, ref double[3] v) {
+		double[3] e = q[] - p[], d_p = at[] - p[], d_q = at[] - q[];
+		double[3] c = [d_p[1]*d_q[2] - d_p[2]*d_q[1], d_p[2]*d_q[0] - d_p[0]*d_q[2], d_p[0]*d_q[1] - d_p[1]*d_q[0]];
+		immutable double k = gamma/(4*PI)*(dot(e, d_p)/norm(d_p) - dot(e, d_q)/norm(d_q))/dot(c, c);
+		v[] += k*c[];
+	}
+	void horseshoe(const ref Chunk x, const ref Chunk y, const ref Chunk z, ref Chunk v_x, ref Chunk v_y, ref Chunk v_z) {
+		foreach(k; 0..chunk_size) {
+			double[3] at = [x[k], y[k], z[k]], v = [0.0, 0.0, 0.0];
+			add_vortex([far, left[1], left[2]], left, at, v);
+			add_vortex(left, right, at, v);
+			add_vortex(right, [far, right[1], right[2]], at, v);
+			v_x[k] = v[0]; v_y[k] = v[1]; v_z[k] = v[2];
+		}
+	}
+	// The air's share of the lift, -rho U x gamma dl = -rho V gamma dy along z.
+	double lift_pressure(double[3] at) {
+		enum size_t n = 400;
+		immutable double dy = (right[1] - left[1])/n;
+		double p = 0;
+		foreach(i; 0..n) {
+			double[3] d = [at[0] - left[0], at[1] - left[1] - (i + 0.5)*dy, at[2] - left[2]];
+			p -= V*gamma*dy*d[2]/(4*PI*norm(d)^^3);
+		}
+		return p;
+	}
+	void still(const ref Chunk, const ref Chunk, const ref Chunk, ref Chunk v_x, ref Chunk v_y, ref Chunk v_z) {
+		v_x[] = 0; v_y[] = 0; v_z[] = 0;
+	}
+	auto corners = sphere(a, [0.0, 0.0, 0.0], 16, 12);
+	auto as_wing = new Fuselage(still_frame, corners), as_rotor = new Fuselage(still_frame, corners);
+	auto wrong = new Fuselage(still_frame, corners);
+	immutable freestream = Vec4(V, 0, 0, 0);
+	foreach(circulation; [6.0, 9.0]) {
+		gamma = circulation;
+		foreach(b; [as_wing, as_rotor, wrong]) b.due(dt);
+		as_wing.solve(freestream, &still, (double[3]) => 0.0, &horseshoe);
+		as_rotor.solve(freestream, &horseshoe, &lift_pressure);
+		wrong.solve(freestream, &horseshoe, (double[3]) => 0.0);
+		assert(as_wing.surface_velocities() == as_rotor.surface_velocities());
+		const p = as_wing.surface_pressures(), q = as_rotor.surface_pressures(), w = wrong.surface_pressures();
+		double largest = 0, without = 0;
+		foreach(i; 0..p.length) {
+			largest = fmax(largest, abs(p[i] - q[i]));
+			without = fmax(without, abs(w[i] - q[i]));
+		}
+		// What a rotor without its lift's pressure is out by.
+		assert(without > 0.02*V*V/2, format!"%s"(without));
+		assert(largest < 1e-3*without, format!"%s of %s"(largest, without));
+	}
 }
 
 unittest {

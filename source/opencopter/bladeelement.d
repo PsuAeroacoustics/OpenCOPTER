@@ -1437,12 +1437,13 @@ void update_global_aircraft_state(ArrayContainer AC = ArrayContainer.None)(ref A
  +/
 void update_fuselage(ArrayContainer AC)(ref AircraftStateT!AC ac_state, ref AircraftT!AC aircraft, ref AircraftInputStateT!AC ac_input_state, ref WakeHistoryT!AC wake_history) {
 	// The onset flow of the panels: every source but the fuselage itself
-	// through the field (the rotors' filaments and the wings), and the
-	// freestream, which the solve adds in the fuselage's axes.
+	// through the field (the rotors' filaments and the wings, apart, since the
+	// pressures treat them differently), and the freestream, which the solve
+	// adds in the fuselage's axes.
 	auto field = velocity_field(ac_state, wake_history.history[0]);
-	void rotor_velocity(const ref Chunk x, const ref Chunk y, const ref Chunk z, ref Chunk v_x, ref Chunk v_y, ref Chunk v_z) {
+	void velocity_of(Sources sources)(const ref Chunk x, const ref Chunk y, const ref Chunk z, ref Chunk v_x, ref Chunk v_y, ref Chunk v_z) {
 		immutable VelocityQuery query = { receiver: Receiver.fuselage };
-		immutable v = field.velocity_at(query, x, y, z, Sources.unsteady);
+		immutable v = field.velocity_at(query, x, y, z, sources);
 		v_x[] = v[0][];
 		v_y[] = v[1][];
 		v_z[] = v[2][];
@@ -1488,7 +1489,7 @@ void update_fuselage(ArrayContainer AC)(ref AircraftStateT!AC ac_state, ref Airc
 		return p;
 	}
 
-	ac_state.fuselage.solve(ac_state.freestream, &rotor_velocity, &rotor_pressure);
+	ac_state.fuselage.solve(ac_state.freestream, &velocity_of!(Sources.rotors), &rotor_pressure, &velocity_of!(Sources.wings));
 }
 
 //void step(I, ArrayContainer AC = ArrayContainer.None)(ref AircraftStateT!AC ac_state, AircraftT!AC aircraft, ref AircraftInputStateT!AC ac_input_state, I[] inflows, ref WakeHistoryT!AC wake_history, immutable Atmosphere atmo, size_t iteration, double dt, bool trackBWIevents, bool converged) {

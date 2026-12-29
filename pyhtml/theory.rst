@@ -587,12 +587,12 @@ The pressure on the surface comes from the unsteady Bernoulli equation. With :ma
 .. math::
 	\frac{p - p_\infty}{\rho} = \frac{V_\infty^2 - |\boldsymbol u|^2}{2} + \frac{p_r}{\rho} + \boldsymbol V_\infty\cdot\boldsymbol v - \frac{\partial\phi_f}{\partial t}
 
-where :math:`\phi_f` is the potential of the panels and :math:`p_r` is the pressure field of the forces :math:`\boldsymbol F_k` that the blade elements exert on the air, each at :math:`\boldsymbol d_k` from the panel:
+where :math:`\boldsymbol v` is the velocity of the rotors' blades and wake, :math:`\phi_f` is the potential of the panels and :math:`p_r` is the pressure field of the forces :math:`\boldsymbol F_k` that the blade elements exert on the air, each at :math:`\boldsymbol d_k` from the panel:
 
 .. math::
 	p_r = \sum_k \frac{\boldsymbol F_k\cdot\boldsymbol d_k}{4\pi|\boldsymbol d_k|^3}
 
-The potential of the wake is not used, as the shed wake is kept for only part of a revolution. The forces of wings are not in :math:`p_r`, so the pressures are not right for an aircraft with wings; the velocities are. Boundary layers, separation and the thickness of the blades are not modelled.
+The potential of the wake is not used, as the shed wake is kept for only part of a revolution. The velocity of a wing is in :math:`\boldsymbol u` but not in :math:`\boldsymbol v`: its lattice does not move, so in steady flow the pressure field of its lift is :math:`-\rho\boldsymbol V_\infty\cdot\boldsymbol v_w`, with :math:`\boldsymbol v_w` its velocity, and the two cancel. The pressure of a change of the wing's lift is left out, as the lattice sheds no vorticity. Boundary layers, separation and the thickness of the blades are not modelled.
 
 References
 ==========

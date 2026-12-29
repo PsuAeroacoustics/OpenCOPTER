@@ -729,7 +729,7 @@ The measured controls are from Table 6 of Smith et al. [[22](#ref-22)]. The fuse
 - The wake is not kept out of the fuselage. A vortex close to the surface or inside it gives wrong pressures there.
 - Against the ROBIN measurements the rotor's effect on the nose and tail boom is reasonable, but the flow at and behind the pylon is not (see [ROBIN Fuselage Pressures](#robin-fuselage-pressures)).
 - The inflow model does not see the fuselage.
-- The pressures leave out the forces on wings, so they are wrong for an aircraft that has any; the velocities are not affected.
+- The pressures count a wing as in steady flow. The pressure of a change of its lift, as the wake passes it, is left out.
 - In still air there is no dynamic pressure to divide by, so `fuselage_c_p` is not defined. `fuselage_pressures()` gives the pressure over the density.
 - On HART-II a run takes about twice as long as without it. Updating at 1, 5 or 10&deg; changes the power by less than 2 W.
 - With it the oldest part of the wake may not repeat from one revolution to the next, and the `wake` convergence test may never pass. The HART-II example runs for a fixed 15 revolutions instead, which gives the isolated rotor the same results as the `wake` test.

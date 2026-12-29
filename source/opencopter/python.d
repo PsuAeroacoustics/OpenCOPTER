@@ -2996,8 +2996,8 @@ extern(C) void PydMain() {
 		}),
 		Def!(PyAircraftState.fuselage_pressures, double[] function(), Docstring!q{
 			Pressure at the center of each panel of the fuselage less that far upstream, over
-			density, m^2/s^2. It leaves out the forces on wings, so it is wrong for an aircraft
-			that has any.
+			density, m^2/s^2. Wings act on it as in steady flow: the pressure of a change of
+			their lift is left out.
 		}),
 		Def!(PyAircraftState.fuselage_velocities, double[] function(), Docstring!q{
 			Velocity of the air at the center of each panel of the fuselage, m/s: x, y and z in
