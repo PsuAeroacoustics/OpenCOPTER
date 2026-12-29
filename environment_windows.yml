@@ -20,3 +20,4 @@ dependencies:
   - matplotlib-base
   - vtk-base
   - vtk-io-ffmpeg # VTK's CMake package refers to it
+  - tbb-devel # VTK's CMake package requires it
