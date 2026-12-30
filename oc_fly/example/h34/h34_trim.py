@@ -214,7 +214,9 @@ def tolerance(r):
 
 
 def residual(h):
-    return max(abs(h['Mh1c']), abs(h['Mh1s']))
+    """The largest hinge moment out of balance, of the mean and the two
+    once-per-revolution ones: the coning is the mean one's unknown."""
+    return max(abs(h['Mh1c']), abs(h['Mh1s']), abs(h['Mh0_excess']))
 
 
 def trim(out_root, name, geom, revs, max_iter, inflow, twist=False):
@@ -233,25 +235,28 @@ def trim(out_root, name, geom, revs, max_iter, inflow, twist=False):
 
     def evaluate(x, beta0, tag):
         h = run_oc_fly(out, tag, r, x, beta0, geom, revs, inflow, twist)
+        balance = (h['Mh0']*m_scale - W_MOM)/stiff
+        h['Mh0_excess'] = (balance - beta0)*stiff/m_scale
         history.append(dict(tag=tag, theta_1c=x[0], theta_1s=x[1], beta0_deg=math.degrees(beta0), **h))
-        return np.array([h['Mh1c'], h['Mh1s']]), (h['Mh0']*m_scale - W_MOM)/stiff
+        return np.array([h['Mh1c'], h['Mh1s']]), balance
 
     status = 'iteration_limit'
     try:
-        f, beta0 = evaluate(x, beta0, 'it0')
+        f, beta_next = evaluate(x, beta0, 'it0')
         J = np.zeros((2, 2))
         for k in range(2):
             dx = np.zeros(2); dx[k] = 1.0
             J[:, k] = evaluate(x + dx, beta0, f'fd{k}')[0] - f
+        beta0 = beta_next
         for it in range(1, max_iter + 1):
-            if np.max(np.abs(f)) <= tol:
+            if residual(history[-1 if it > 1 else 0]) <= tol:
                 break
             step = -np.linalg.solve(J, f)
             step *= min(1.0, 4.0/np.max(np.abs(step)))   # at most 4 deg a step
             f_new, beta_next = evaluate(x + step, beta0, f'it{it}')
             J += np.outer(f_new - f - J @ step, step)/(step @ step)
             x, f, beta0 = x + step, f_new, beta_next
-        if np.max(np.abs(f)) <= tol:
+        if min(map(residual, history)) <= tol:
             status = 'converged'
     except RuntimeError as e:
         status = f'failed: {e}'

@@ -41,6 +41,7 @@ import math
 import os
 import subprocess
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
@@ -111,10 +112,12 @@ def run_one(out, config, c_t, revs, inflow = 'default', wake_trail = 4, xtr = No
 		with open(geometry, 'w') as f:
 			json.dump(aircraft, f, indent = 1)
 	env = dict(os.environ, PYTHONPATH = os.pathsep.join(filter(None, [REPO, os.environ.get('PYTHONPATH')])))
+	started = time.time()
 	with open(os.path.join(d, 'stdout.log'), 'w') as log:
 		subprocess.run([sys.executable, OC_FLY, '--aero', '-input_geom', geometry, '-input_param', pf],
 			cwd = d, stdout = log, stderr = subprocess.STDOUT, env = env)
-	ok = bool(glob.glob(os.path.join(d, '**', 'results.mat'), recursive = True))
+	# An earlier run may have left its results in d.
+	ok = any(os.path.getmtime(f) >= started for f in glob.glob(os.path.join(d, '**', 'results.mat'), recursive = True))
 	return f'{config} C_T {c_t:.4f}: {"done" if ok else "FAILED, see " + os.path.join(d, "stdout.log")}'
 
 
