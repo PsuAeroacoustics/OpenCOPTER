@@ -1728,6 +1728,11 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 			}
 
 
+			// The trailed wake is empty when the wake history length is zero.
+			if(current_tip_filament.chunks.length == 0) {
+				continue;
+			}
+
 			// Element radii and bound circulation of the blade, root to tip.
 			immutable size_t num_chunks = blade_state.chunks.length;
 			immutable size_t num_elements = num_chunks*chunk_size;
@@ -2230,4 +2235,47 @@ unittest {
 		assert(isClose(b[c_idx].gamma_w[k], 0.02) && isClose(b[c_idx].r_c_ave[k], a[c_idx].r_c_ave[k]));
 		foreach(d; 0..3) assert(b[c_idx].r_vortex[k][d] == a[c_idx].r_vortex[k][d] && b[c_idx].pos_v[k][d] == a[c_idx].pos_v[k][d]);
 	}
+}
+
+unittest {
+	// A zero length wake history leaves the tip wake empty, and the blades still
+	// shed. This used to write past the end of the empty tip wake.
+	enum elements = 2*chunk_size;
+	auto ac = AircraftT!(ArrayContainer.none)(1, 0);
+	ac.rotors[0] = RotorGeometryT!(ArrayContainer.none)(1, Vec3(0, 0, 0), 2.0, 0.1);
+	ac.rotors[0].frame = new Frame(Vec3(0, 0, 1), 0.0, Vec3(0, 0, 0), ac.root_frame, "rotor", FrameType.rotor);
+	ac.rotors[0].blades[0].frame = ac.rotors[0].frame;
+	ac.rotors[0].blades[0].average_chord = 0.1;
+	ac.rotors[0].blades[0].chunks = new BladeGeometryChunk[elements/chunk_size];
+	foreach(ref chunk; ac.rotors[0].blades[0].chunks) {
+		chunk.xi[] = 0;
+	}
+
+	AircraftStateT!(ArrayContainer.none) ac_state;
+	ac_state.freestream = Vec4(30, 0, 0, 0);
+	ac_state.rotor_states = new RotorStateT!(ArrayContainer.none)[1];
+	ac_state.rotor_states[0].blade_states = new BladeStateT!(ArrayContainer.none)[1];
+	ac_state.rotor_states[0].blade_states[0].chunks = new BladeStateChunk[elements/chunk_size];
+	foreach(ref chunk; ac_state.rotor_states[0].blade_states[0].chunks) {
+		chunk.x[] = 1;
+		chunk.y[] = 2;
+		chunk.z[] = 3;
+		chunk.gamma[] = 0.5;
+	}
+
+	auto input = AircraftInputStateT!(ArrayContainer.none)(1, 1, 0);
+	input.rotor_inputs[0].angular_velocity = 100;
+	input.rotor_inputs[0].r_0[0] = 0.1;
+
+	ac_state.rotor_states[0].inflow_model = new NullInflow!(ArrayContainer.none)(&ac.rotors[0], &input.rotor_inputs[0]);
+
+	auto history = WakeHistoryT!(ArrayContainer.none)(1, [size_t(1)], [size_t(0)], 2, elements, [size_t(2)], [size_t(1)]);
+	update_wake(ac, ac_state, input, history, Atmosphere(1.2, 18.0e-6, 340), 0, 1.0e-4);
+
+	auto rotor_wake = &history.history[0].rotor_wakes[0];
+	assert(rotor_wake.shed_vortices[0].shed_filaments[0].chunks[0].x[0] == 1);
+	assert(rotor_wake.tip_vortices[0].chunks.length == 0);
+
+	// The next step also reads the empty wake.
+	update_wake(ac, ac_state, input, history, Atmosphere(1.2, 18.0e-6, 340), 1, 1.0e-4);
 }
