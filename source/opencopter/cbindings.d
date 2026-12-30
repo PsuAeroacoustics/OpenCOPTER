@@ -911,9 +911,23 @@ extern(C) const(OC_Mat4*) oc_inflow_get_inverse_global_frame(OC_Inflow* inflow) 
     }
     return null;
 }
+/**
+ * Advance one inflow model by dt. A model may refuse the step, as the
+ * Huang-Peters model does one too long for its states; the states are then
+ * not to be used, and oc_simulation_last_error() describes it (empty after a
+ * step that was taken).
+ */
 extern(C) void oc_inflow_update(OC_Inflow* inflow, OC_AircraftState* ac_state, OC_Wake* wake, double dt) {
     auto i = cast(Inflow)inflow; auto s = cast(AircraftState*)ac_state; auto w = cast(Wake*)wake;
-    if (i !is null && s !is null && w !is null) i.update(*s, *w, dt);
+    if (i !is null && s !is null && w !is null) {
+        try {
+            i.update(*s, *w, dt);
+        } catch (Exception ex) {
+            simulation_last_error = ex.msg.idup ~ "\0";
+            return;
+        }
+        simulation_last_error = "\0";
+    }
 }
 
 extern(C) void oc_inflow_at(OC_Inflow* inflow, const double* x, const double* y, const double* z, double* result_out, size_t len) {
@@ -1237,8 +1251,9 @@ private string simulation_last_error = "\0";
  * When a blade's circulation solve fails, the step has not updated the wake
  * history or the inflow, and its blade and rotor loads must not be used.
  * When the fuselage's solve fails (a wake velocity at a panel that is not
- * finite: the wake has diverged), the wake has already moved and the run
- * cannot be continued.
+ * finite: the wake has diverged), or an inflow model refuses the step (one
+ * too long for the Huang-Peters states), the wake has already moved and the
+ * run cannot be continued.
  */
 extern(C) int oc_simulation_step(OC_AircraftState* ac_state, OC_Aircraft* aircraft,
                                     OC_AircraftInputState* ac_input_state, OC_WakeHistory* wake_history,

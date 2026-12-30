@@ -64,6 +64,13 @@ unittest {
 /// The floor of the wake's convection speed, in tip speeds. It only matters
 /// in the first steps from rest and near the vortex ring state.
 private immutable double min_convection_speed = 1.0e-3;
+/// A state of the model, or of its adjoint, is of the order of the inflow
+/// ratio; one as large as this has diverged.
+private immutable double diverged_state = 1.0e3;
+/// A step of the states is taken to hold if 2^stability_squarings of them in a
+/// row magnify nothing by more than stability_growth (see stable_step).
+private enum int stability_squarings = 12;
+private enum double stability_growth = 1.0e3; /// ditto
 
 void build_vlm_matrix(ArrayContainer AC)(HuangPetersInflowT!AC infl, double advance_ratio, double axial_advance_ratio) {
 	
@@ -479,6 +486,11 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 	package double[] adjoint_start_s;
 	package double[] adjoint_mean_load;
 	package int[] adjoint_ipiv;
+	// Work arrays of stable_step.
+	private double[] stability_system;
+	private double[] stability_step;
+	private double[] stability_power;
+	private double[] stability_square;
 	package double[] adjoint_mat_sin;
 	package double[] LM_c_scratch;
 	package double[][] K_table;
@@ -966,6 +978,10 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 		adjoint_start_s = new double[total_sin_states*total_sin_states];
 		adjoint_mean_load = new double[total_states + total_sin_states];
 		adjoint_ipiv = new int[max(total_states, total_sin_states)];
+		stability_system = new double[total_states*total_states];
+		stability_step = new double[total_states*total_states];
+		stability_power = new double[total_states*total_states];
+		stability_square = new double[total_states*total_states];
 		adjoint_mat_sin = new double[total_sin_states];
 		LM_c_scratch = new double[total_states];
 
@@ -1682,6 +1698,83 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 		}
 	}
 
+	/// Stops the run if steps of h radians of rotation are too long for the
+	/// states or the adjoint states. Both are stepped explicitly, x - h A x with
+	/// A = M^-1 D V L^-1 M (the adjoint's with the one speed V_0, and marched
+	/// back over revolutions at every step), which holds only while every
+	/// eigenvalue of I - h A lies within the unit circle: up to a step that
+	/// shortens as the order and the flow through the disk rise. Just past it
+	/// the states grow too slowly to be told from their size, and the wake they
+	/// convect is thrown far off all the same. So the step itself is tried:
+	/// 2^stability_squarings of them in a row may magnify nothing by more than
+	/// stability_growth. A system that grows by itself, whatever the step (the
+	/// same number of implicit steps grow too), is let pass.
+	///
+	/// Call after the step's system_derivative, which leaves the matrices.
+	private void stable_step(double h) {
+		// The largest element of step^(2^stability_squarings).
+		double growth(int n) {
+			stability_power[0..n*n] = stability_step[0..n*n];
+			double most = 0;
+			foreach(squaring; 0..stability_squarings) {
+				cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, n, n, n, 1.0, stability_power.ptr, n, stability_power.ptr, n, 0.0, stability_square.ptr, n);
+				most = 0;
+				foreach(i; 0..n*n) {
+					stability_power[i] = stability_square[i];
+					if(!(abs(stability_square[i]) <= most)) most = abs(stability_square[i]);
+				}
+				if(!(most < 1.0e100)) return double.infinity;
+			}
+			return most;
+		}
+		// Whether explicit steps of `step` hold for x' = -stability_system x.
+		bool holds(int n, double step) {
+			foreach(i; 0..n*n) {
+				stability_step[i] = -step*stability_system[i];
+			}
+			foreach(i; 0..n) {
+				stability_step[i*n + i] += 1.0;
+			}
+			return growth(n) < stability_growth;
+		}
+		// Whether implicit steps do, (I + step A)^-1: they grow only if the
+		// system does.
+		bool settles(int n, double step) {
+			foreach(i; 0..n*n) {
+				stability_step[i] = step*stability_system[i];
+			}
+			foreach(i; 0..n) {
+				stability_step[i*n + i] += 1.0;
+			}
+			if(LAPACKE_dgetrf(LAPACK_ROW_MAJOR, n, n, stability_step.ptr, n, adjoint_ipiv.ptr) != 0) return false;
+			if(LAPACKE_dgetri(LAPACK_ROW_MAJOR, n, stability_step.ptr, n, adjoint_ipiv.ptr) != 0) return false;
+			return growth(n) < stability_growth;
+		}
+
+		double longest = double.infinity;
+		void test(double[][] damping, double[][] rest, double scale, int n) {
+			if(n == 0 || !isFinite(h) || h <= 0) return;
+			cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, n, n, n, scale, damping[0].ptr, n, rest[0].ptr, n, 0.0, stability_system.ptr, n);
+			if(!stability_system[0..n*n].all!(v => v.isFinite)) return;
+			if(holds(n, h) || !settles(n, h)) return;
+			double low = 0, high = h;
+			foreach(halving; 0..20) {
+				immutable double middle = 0.5*(low + high);
+				if(holds(n, middle)) {
+					low = middle;
+				} else {
+					high = middle;
+				}
+			}
+			longest = fmin(longest, low);
+		}
+		test(M_c_inv_D, VLM_c, 1.0, total_states);
+		test(M_s_inv_D, VLM_s, 1.0, total_sin_states);
+		test(M_c_inv_D, LM_c, convection_speed, total_states);
+		test(M_s_inv_D, LM_s, convection_speed, total_sin_states);
+		if(longest < double.infinity) throw new Exception(text("steps of ", h*180.0/PI, " deg of rotation are too long for the Huang-Peters inflow of order (", Mo, ", ", Me, "), whose states are stepped explicitly: at advance ratio ", advance_ratio, " and axial advance ratio ", axial_advance_ratio, " they hold up to ", longest*180.0/PI, " deg (step ", curr_state + 1, "). Lower d_psi or inflow_order"));
+	}
+
 	/// Takes the states, for the loading in tau_c and tau_s, over h radians of
 	/// rotor rotation, and then the adjoint states up to the new time.
 	package void advance_states(double h) {
@@ -1690,6 +1783,16 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 		times[get_circular_index(curr_state + 1)] = time;
 
 		integrator.step!(system_derivative)(state_history[get_circular_index(curr_state + 1)], state_history[get_circular_index(curr_state)], time, h, this, advance_ratio, axial_advance_ratio);
+		stable_step(h);
+		// The test above is of the step alone: this stops what else may give
+		// states out of all proportion, loads that are not finite among it.
+		void bounded(bool adjoint) {
+			foreach(i, value; state_history[get_circular_index(curr_state + 1)]) {
+				immutable bool of_states = i < total_states || (i >= 2*total_states && i < 2*total_states + total_sin_states);
+				if(of_states != adjoint && !(abs(value) < diverged_state)) throw new Exception(text("the Huang-Peters inflow's ", adjoint ? "adjoint " : "", "states of order (", Mo, ", ", Me, ") are not finite or have diverged at step ", curr_state + 1, ", with steps of ", h*180.0/PI, " deg of rotation, advance ratio ", advance_ratio, " and axial advance ratio ", axial_advance_ratio, ": check the rotor's loads and speed, or lower d_psi or inflow_order"));
+			}
+		}
+		bounded(false);
 		record_adjoint_load(h);
 
 		alpha = state_history[get_circular_index(curr_state + 1)][0..total_states];
@@ -1710,6 +1813,7 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 		average_inflow = mean_inflow_scale*alpha_0_1;
 
 		march_adjoint(h);
+		bounded(true);
 		average_loads(h);
 		split_states(get_circular_index(curr_state + 1));
 		linear_field.keep(h, convection_speed, wake_revolutions);
@@ -2672,4 +2776,78 @@ unittest {
 	hp.face_freestream(Vec4(0, 0, -3.0, 0));
 	immutable after = hp.frame.inverse_global_matrix*Vec4(1, 0, 0, 0);
 	assert(before == after);
+}
+
+unittest {
+	// stable_step stops a run at the step past which the explicit steps of the
+	// states or of the adjoint states grow, and not short of it: the step it
+	// starts to stop at, against the steps themselves taken 20000 times over.
+	import std.exception : collectException;
+
+	foreach(flight; [[0.0, 0.3], [0.35, 0.0]]) {
+		HuangPetersInflow make() {
+			auto hp = axial_huang_peters(flight[1], 0.02, 6, 4);
+			hp.advance_ratio = flight[0];
+			load_modes(hp, 1.0, 0.5);
+			return hp;
+		}
+		bool stops(double h) {
+			auto hp = make();
+			auto stopped = collectException!Exception(hp.advance_states(h));
+			assert(stopped is null || stopped.msg.canFind("too long for the Huang-Peters inflow of order (6, 4)"));
+			return stopped !is null;
+		}
+		double low = PI/180.0, high = 12.0*PI/180.0;
+		assert(!stops(low) && stops(high));
+		foreach(halving; 0..12) {
+			immutable double middle = 0.5*(low + high);
+			if(stops(middle)) {
+				high = middle;
+			} else {
+				low = middle;
+			}
+		}
+
+		auto hp = make();
+		hp.advance_states(PI/180.0);
+		double growth(double h) {
+			double most = 0;
+			void march(double[][] damping, double[][] rest, double scale, size_t n) {
+				auto system = new double[][](n, n);
+				foreach(i; 0..n) foreach(j; 0..n) {
+					system[i][j] = scale*iota(n).map!(k => damping[i][k]*rest[k][j]).sum;
+				}
+				auto x = iota(n).map!(i => 1.0 + 0.37*i).array;
+				auto next = new double[n];
+				immutable double size = x.map!(v => abs(v)).maxElement;
+				foreach(step; 0..20_000) {
+					foreach(i; 0..n) {
+						next[i] = x[i] - h*iota(n).map!(j => system[i][j]*x[j]).sum;
+					}
+					x[] = next[];
+					if(!x.all!(v => abs(v) < 1.0e200)) break;
+				}
+				most = fmax(most, x.map!(v => v.isFinite ? abs(v) : double.infinity).maxElement/size);
+			}
+			march(hp.M_c_inv_D, hp.VLM_c, 1.0, hp.total_states);
+			march(hp.M_s_inv_D, hp.VLM_s, 1.0, hp.total_sin_states);
+			march(hp.M_c_inv_D, hp.LM_c, hp.convection_speed, hp.total_states);
+			march(hp.M_s_inv_D, hp.LM_s, hp.convection_speed, hp.total_sin_states);
+			return most;
+		}
+		assert(growth(0.97*low) < 100.0);
+		assert(growth(1.03*high) > 1.0e6);
+		// In forward flight the limit is near 0.85 deg of rotation over the
+		// advance ratio.
+		if(flight[0] > 0) assert(high*180.0/PI > 2.0 && high*180.0/PI < 2.8);
+	}
+
+	// A system that grows by itself is not the step's doing: a mass flow
+	// against the mean inflow is let pass at any step.
+	{
+		auto hp = axial_huang_peters(-0.03, 0.02, 4, 2);
+		load_modes(hp, 1.0, 0.5);
+		hp.advance_states(PI/90.0);
+		assert(hp.V < 0.0);
+	}
 }

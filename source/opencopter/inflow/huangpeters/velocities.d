@@ -216,10 +216,20 @@ package auto compute_velocities_bl(ArrayContainer AC, T)(HuangPetersInflowT!AC i
 	return 1.84*sqrt(cos_incl) - 4.06*cos_incl + 11.84*cos_incl^^(1.5);
 }
 
+/// A delayed time more than far_future ahead of t_now, that of a point out of
+/// all proportion to the rotor, taken back by its whole revolutions at once,
+/// to within one of t_now: one at a time they would never end. Any other time
+/// as it is.
+private enum double far_future = 1.0e6;
+@nogc private double near_future(double t_d, double t_now) {
+	return t_d - t_now > far_future ? t_now + fmod(t_d - t_now, 2.0*PI) : t_d;
+}
+
 /// Takes each delayed time back by whole revolutions to no later than t_now,
 /// and one from before the start of the run up to the start.
 @nogc private void wrap_to_past(ref Chunk t_delay, double t_now) {
 	foreach(ref t_d; t_delay) {
+		t_d = near_future(t_d, t_now);
 		while(t_d > t_now) {
 			t_d -= 2.0*PI;
 		}
@@ -304,6 +314,7 @@ package auto compute_velocities_final(ArrayContainer AC, T)(HuangPetersInflowT!A
 
 		foreach(c_idx, ref t_d; t_delay) {
 			if(t_d > infl.times[infl.get_circular_index(infl.curr_state)]) {
+				t_d = near_future(t_d, infl.times[infl.get_circular_index(infl.curr_state)]);
 				while(t_d > infl.times[infl.get_circular_index(infl.curr_state)]) {
 					if(abs(f[c_idx]) > 1.0e-14) {
 						writeln("Dealing with the future: ", ccoords.x[c_idx], ", ", ccoords.y[c_idx], ", ", ccoords.z[c_idx], ", ", ccoords.x[c_idx]^^2.0+ccoords.y[c_idx]^^2.0 + ccoords.z[c_idx]^^2.0, ", f: ", f[c_idx]);
@@ -952,4 +963,27 @@ package Chunk[2] in_plane_inflow_at_impl(ArrayContainer AC, C)(HuangPetersInflow
 		V[1][e] += v[1];
 	}
 	return V;
+}
+
+unittest {
+	// Delayed times are taken back to the past in whole revolutions, however
+	// far ahead they are, and those not far ahead exactly as one revolution
+	// at a time takes them.
+	import std.math : isNaN;
+	foreach(ahead; [0.0, 1.0, 7.0, 1.0e3, 9.99e5]) {
+		Chunk t_delay = 2.5 + ahead;
+		double expected = 2.5 + ahead;
+		while(expected > 2.5) expected -= 2.0*PI;
+		if(expected < 0.0) expected = 0.0;
+		wrap_to_past(t_delay, 2.5);
+		assert(t_delay[0] == expected);
+	}
+	foreach(ahead; [1.0e7, 1.0e22, 1.0e30, 1.0e34, 1.0e300]) {
+		Chunk t_delay = 40.0 + ahead;
+		wrap_to_past(t_delay, 40.0);
+		assert(t_delay[0] <= 40.0 && t_delay[0] > 40.0 - 2.0*PI - 1.0e-9);
+	}
+	Chunk never = double.infinity;
+	wrap_to_past(never, 40.0);
+	assert(isNaN(never[0]));
 }
