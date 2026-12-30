@@ -231,7 +231,7 @@ with :math:`Q_n` the Legendre function of the second kind and :math:`c^m_n` a co
 
 	\boldsymbol v^m_n(x, y, z) = 2\,\boldsymbol u^m_n(x_0, y, 0)\big|_{w\ \mathrm{real}} - (-1)^{n+1}\boldsymbol u^m_n(-x, -y, z)
 
-where the first term takes the principal value of :math:`Q_n`. There is no blend, and no singularity in hover. Both integrals are sums over equally spaced angles, 64 for the axial velocity and 128 for the in-plane ones.
+where the first term takes the principal value of :math:`Q_n`. There is no blend, and no singularity in hover. Both integrals are sums over 64 equally spaced angles :math:`a_j`, with the weights that take in exactly the harmonics of the denominator that so many angles have.
 
 The integrand of the first term peaks at :math:`a = 90°` as the skew nears 90°, and no fixed set of angles resolves it there. Its residues can be summed instead. With :math:`Q_n(w)` written as the integral of :math:`P_n(\xi)/2(w - \xi)` over :math:`\xi` from -1 to 1, those of :math:`w = \xi` are imaginary, and that at :math:`e^{ia} = 0` is a polynomial in :math:`\xi` of a degree below :math:`m < n`, which :math:`P_n` integrates to zero. Where the streamline passes the disk by, :math:`x_0^2 + y^2 > 1`, only the zero of the denominator is left:
 
@@ -240,7 +240,15 @@ The integrand of the first term peaks at :math:`a = 90°` as the skew nears 90°
 
 	2\,\boldsymbol u^m_n(x_0, y, 0)\big|_{w\ \mathrm{real}} = 4\pi\frac{\bar\tau^m_n}{V}c^m_n\,\mathrm{Re}\left[\left(\cot\chi,\, \frac{i}{\sin\chi},\, 1\right)Q_n(w)\cos(ma)\right], \qquad e^{ia} = i\tan\frac{\chi}{2}, \quad w = \frac{y}{\sin\chi} - i(z + x\cot\chi)
 
-At a skew of 90° this is the potential flow in the plane across the far wake, and the velocity is continuous there. Where the streamline crosses the disk the sum is used, and the error it makes at the same residue, and at the logarithms of :math:`Q_n` at :math:`w = \pm 1`, is added analytically. For any single term of order (4, 2), 0.05 radii or more from the disk's plane, the sums are within about 0.2% at any skew; within 0.01 radii of it they are up to about 10% off (axial) for the terms of the highest order. The logarithms are smoothed over 0.001 radii. More smoothing makes the tip vortices leave the disk's edge faster, and changes the thrust in hover. The first term of equation :eq:`linear_field_below` is carried by the wake, and uses the average loads of the time at which the air crossed the disk or passed under its upstream edge.
+At a skew of 90° this is the potential flow in the plane across the far wake, and the velocity is continuous there. Where the streamline crosses the disk the sum is used.
+
+What is left of the sums' error comes from the logarithms of :math:`Q_n` at :math:`w = \pm 1`. Outside the disk and near its plane they lie close to the real angles. :math:`Q_n(w)` jumps by :math:`\pi i P_n(w)` across a cut, which is laid from where :math:`w = \pm 1` to :math:`Z = e^{ia} = 0`. A sum over :math:`N` angles whose weights have the harmonics :math:`K^{|k|}` of :math:`1/(\cos\chi + i\sin\chi\cos a)`, :math:`K = -i\tan(\chi/2)`, up to :math:`|k| = N/2` is then off by the integral along the cut, over :math:`\ln Z`, of the rest of the integrand times
+
+.. math::
+
+	\frac{Z^N}{1 + Z^N}\sum_{|k| \leq N/2} K^{|k|}Z^{-k} + \sum_{k > N/2} (KZ)^k
+
+with half of the terms at :math:`N/2` in each sum: the harmonics that the angles mistake for others, and those they leave out. It falls as :math:`Z^{N/2}` along the cut, so three points of the Gauss-Laguerre rule are enough, once the parts that are nearly singular at :math:`Z^N = -1` and :math:`KZ = 1` are integrated in closed form with the rest of the integrand held at its value at the start of the cut. For any single term of order (4, 2) the velocity is then within about 1% (RMS) wherever it is not next to nothing, at any skew and as near the plane as 0.002 radii, and over the disk much closer. The logarithms are smoothed over 0.001 radii. More smoothing makes the tip vortices leave the disk's edge faster, and changes the thrust in hover. The first term of equation :eq:`linear_field_below` is carried by the wake, and uses the average loads of the time at which the air crossed the disk or passed under its upstream edge.
 
 The lift of the blades is a pressure jump, so it loads only the terms with :math:`m + n` odd. The mass-source terms take part through the matrices alone.
 

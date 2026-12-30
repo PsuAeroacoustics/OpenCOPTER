@@ -13,13 +13,17 @@
 /// along the whole streamline less that of the part beyond the point, which by
 /// symmetry is the integral at the opposite point, above the disk.
 ///
-/// The integral along the whole streamline is that over the angle b of the real
-/// Q_n(w), w = X cos b + y sin b with X where the streamline crosses the disk's
-/// plane, over sin(chi)^2 cos(b)^2 + cos(chi)^2. With Q_n(w) the integral over
-/// xi from -1 to 1 of P_n(xi)/(2 (w - xi)), and |w| reaching 1, the residues in
-/// exp(i b) leave of it only what the zeros of that denominator give, which is
-/// in closed form (see beside): those of w = xi are imaginary, and that at
-/// exp(i b) = 0 is a polynomial in xi of a degree below m < n.
+/// The integral along the whole streamline is twice the one above the disk at
+/// h = 0, with X where the streamline crosses the disk's plane for x and the
+/// real Q_n(w). Its denominator is then sin(chi)^2 cos(a)^2 + cos(chi)^2. With
+/// Q_n(w) the integral over xi from -1 to 1 of P_n(xi)/(2 (w - xi)), and |w|
+/// reaching 1, the residues in exp(i a) leave of it only what the zeros of
+/// that denominator give, which is in closed form (see beside): those of
+/// w = xi are imaginary, and that at exp(i a) = 0 is a polynomial in xi of a
+/// degree below m < n.
+///
+/// The other integrals are sums over angles, whose error is in closed form too
+/// but for a short integral (see correct_sum).
 module opencopter.inflow.huangpeters.linearfield;
 
 import std.math : PI;
@@ -52,18 +56,18 @@ struct LinearFieldT(int angle_count) {
 	/// goes with them.
 	private static struct Line {
 		double sin_chi, cos_chi, tan_chi;
-		// [n][angle] for each component, then a row for the loads summed over n,
-		// harmonics of cos(m a) and then of sin(m a).
+		// [n][angle] for each component
 		double[half][] rows;
-		// [n] of the loads summed over m at the zero of the denominator, and
-		// the part of the residue there that the angles miss.
+		// [n, m] of the loads of cos(m a) and of sin(m a)
+		double[] load_c, load_s;
+		// [n] of the loads summed over m at the zero of the denominator
 		double[highest_n + 1] pole_re = 0, pole_im = 0;
-		double missed = 0;
 
 		@nogc void set(ref const Line l) {
 			sin_chi = l.sin_chi; cos_chi = l.cos_chi; tan_chi = l.tan_chi;
 			rows[] = l.rows[];
-			pole_re = l.pole_re; pole_im = l.pole_im; missed = l.missed;
+			pole_re = l.pole_re; pole_im = l.pole_im;
+			load_c[] = l.load_c[]; load_s[] = l.load_s[];
 		}
 	}
 	private Line line;
@@ -78,7 +82,11 @@ struct LinearFieldT(int angle_count) {
 		import std.math : lround;
 		if(past.length == 0) {
 			past = new Line[cast(size_t)(lround(revolutions*2.0*PI/h) + 1)];
-			foreach(ref l; past) l.rows = new double[half][](line.rows.length);
+			foreach(ref l; past) {
+				l.rows = new double[half][](line.rows.length);
+				l.load_c = new double[line.load_c.length];
+				l.load_s = new double[line.load_s.length];
+			}
 		}
 		past[cast(size_t)(count % $)].set(line);
 		count++;
@@ -108,7 +116,11 @@ struct LinearFieldT(int angle_count) {
 		N = cast(int)highest;
 		up_re = new double[half][](2*3*(N + 1));
 		up_im = new double[half][](2*3*(N + 1));
-		line.rows = new double[half][](3*(N + 1) + 1);
+		line.rows = new double[half][](3*(N + 1));
+		line.load_c = new double[(N + 1)*(N + 1)];
+		line.load_s = new double[(N + 1)*(N + 1)];
+		line.load_c[] = 0;
+		line.load_s[] = 0;
 		foreach(ref row; line.rows) row[] = 0;
 		foreach(ref row; up_re) row[] = 0;
 		foreach(ref row; up_im) row[] = 0;
@@ -126,6 +138,8 @@ struct LinearFieldT(int angle_count) {
 		foreach(ref row; up_re) row[] = 0;
 		foreach(ref row; up_im) row[] = 0;
 		foreach(ref row; line.rows) row[] = 0;
+		line.load_c[] = 0;
+		line.load_s[] = 0;
 		line.pole_re[] = 0;
 		line.pole_im[] = 0;
 
@@ -136,11 +150,6 @@ struct LinearFieldT(int angle_count) {
 		line.sin_chi = sin_chi;
 		line.cos_chi = cos_chi;
 		line.tan_chi = sin_chi/cos_chi;
-		// exp(i angles b) at the zero, tan(chi/2)^^angles, as p: the sum has 1/(1 + p) of the residue there, and as much of the
-		// one outside the circle as it lacks of this.
-		double p = sin_chi/(1.0 + cos_chi);
-		for(int k = 1; k < angles; k *= 2) p *= p;
-		line.missed = 2.0*p/(1.0 + p);
 
 		foreach(j; 0..half) {
 			immutable double t = sin_chi/(1.0 + cos_chi); // tan(chi/2)
@@ -163,11 +172,9 @@ struct LinearFieldT(int angle_count) {
 			}
 			weight_re[j] = 2.0*re/angles;
 			weight_im[j] = 2.0*im/angles;
-
-			line_weight[j] = 4.0/(angles*(sin_chi*sin_chi*c1*c1 + cos_chi*cos_chi));
 		}
 	}
-	private double[half] weight_re, weight_im, line_weight;
+	private double[half] weight_re, weight_im;
 
 	/// Add the load tau_c cos(m psi) + tau_s sin(m psi) of the mode (m, n),
 	/// over the speed that carries it (in tip speeds, as the velocities).
@@ -175,8 +182,8 @@ struct LinearFieldT(int angle_count) {
 		if(tau_c == 0.0 && tau_s == 0.0) return;
 		immutable double scale = 1.0/mode_constant(m, n);
 		immutable double opposite = n % 2 == 0 ? -1.0 : 1.0;
-		line.rows[3*(N + 1)][m] += scale*tau_c;
-		line.rows[3*(N + 1)][half/2 + m] += scale*tau_s;
+		line.load_c[n*(N + 1) + m] += scale*tau_c;
+		line.load_s[n*(N + 1) + m] += scale*tau_s;
 		if(line.sin_chi > least_sin) {
 			// cos(m b) and sin(m b) of exp(i b) = i tan(chi/2)
 			immutable double t = line.sin_chi/(1.0 + line.cos_chi);
@@ -193,14 +200,12 @@ struct LinearFieldT(int angle_count) {
 			// -i cos(a), -i sin(a) and 1 for the x, y and z components
 			immutable double[3] re = [cos_a[j]*weight_im[j], sin_a[j]*weight_im[j], weight_re[j]];
 			immutable double[3] im = [-cos_a[j]*weight_re[j], -sin_a[j]*weight_re[j], weight_im[j]];
-			immutable double g_line = scale*line_weight[j]*harmonic(m, cos_a[j], sin_a[j], tau_c, tau_s);
-			immutable double[3] along = [-line.sin_chi*cos_a[j]*cos_a[j], -line.sin_chi*cos_a[j]*sin_a[j], line.cos_chi];
 			foreach(k; 0..3) {
 				up_re[k*(N + 1) + n][j] += g*re[k];
 				up_im[k*(N + 1) + n][j] += g*im[k];
 				up_re[(3 + k)*(N + 1) + n][j] += opposite*g*re[k];
 				up_im[(3 + k)*(N + 1) + n][j] += opposite*g*im[k];
-				line.rows[k*(N + 1) + n][j] += g_line*along[k];
+				line.rows[k*(N + 1) + n][j] += 2.0*g*re[k];
 			}
 		}
 	}
@@ -268,6 +273,7 @@ struct LinearFieldT(int angle_count) {
 			}}
 		}
 		static foreach(k; first..last) v[k] += sign*sum[k];
+		correct_sum!(first, last)(x, y, h, line, set == 3, sign, v);
 	}
 
 	/// Q_n(w) upward from Q_0 = log((w + 1)/(w - 1))/2.
@@ -378,55 +384,35 @@ struct LinearFieldT(int angle_count) {
 		import std.math : sqrt;
 		immutable double crossing = x + z*line.tan_chi;
 		if(line.sin_chi > least_sin && crossing*crossing + y*y > 1.0) {
-			residue!(first, last, true)(x, y, z, line, 1.0, v);
-			return;
+			beside!(first, last)(x, y, z, line, v);
+		} else {
+			by_angles!(first, last)(crossing, y, line, v);
 		}
-		by_angles!(first, last)(crossing, y, line, v);
-		if(line.missed > 1.0e-9) residue!(first, last, false)(x, y, z, line, line.missed, v);
 	}
 
-	/// Add `part` of the real part of Q_n(w) times the loads and (cot(chi),
-	/// i/sin(chi), 1), at w = y/sin(chi) - i (z + x cot(chi)): at 90 deg of
-	/// skew, the potential flow across the wake far downstream. Where the
-	/// streamline passes the disk by it is all there is; where it crosses the
-	/// disk Q_n is to be that which is real on the line from -1 to 1.
-	private @nogc void residue(int first, int last, bool outside)(double x, double y, double z, ref const Line line, double part, ref double[3] v) const {
+	/// Where the streamline passes the disk by: the real part of Q_n(w) times
+	/// the loads and (cot(chi), i/sin(chi), 1), at w = y/sin(chi) - i (z + x cot(chi)).
+	/// At 90 deg of skew it is the potential flow across the wake far downstream.
+	private @nogc void beside(int first, int last)(double x, double y, double z, ref const Line line, ref double[3] v) const {
 		import std.math : fmax, abs;
 		immutable double cot_chi = line.cos_chi/line.sin_chi;
 		immutable double down = z + x*cot_chi;
 		// upward and downward take w below the real axis.
-		immutable double wi = -fmax(abs(down), outside ? smoothing : 0.0), mirrored = down < 0 ? -1.0 : 1.0;
-		double[highest_n + 1] qr = void, qi = void;
-		immutable double wr = y/line.sin_chi;
-		static if(outside) {
-			double[lanes] r = wr;
-			double[lanes] w2 = wr*wr + wi*wi;
-			double[lanes][highest_n + 1] re = void, im = void;
-			if(w2[0] < recurrence_limit) upward(r, wi, w2, re, im);
-			else downward(r, wi, w2[0], re, im);
-			foreach(n; 1..N + 1) { qr[n] = re[n][0]; qi[n] = im[n][0]; }
-		} else {
-			import std.math : log, atan2;
-			immutable double a2 = (1.0 + wr)*(1.0 + wr) + wi*wi + smoothing*smoothing, b2 = (1.0 - wr)*(1.0 - wr) + wi*wi + smoothing*smoothing;
-			qr[0] = 0.25*log(a2/b2);
-			qi[0] = 0.5*(atan2(wi, 1.0 + wr) + atan2(wi, 1.0 - wr));
-			qr[1] = wr*qr[0] - wi*qi[0] - 1.0;
-			qi[1] = wr*qi[0] + wi*qr[0];
-			foreach(n; 1..N) {
-				immutable double f = (2.0*n + 1.0)*inverse[n + 1], g = n*inverse[n + 1];
-				qr[n + 1] = f*(wr*qr[n] - wi*qi[n]) - g*qr[n - 1];
-				qi[n + 1] = f*(wr*qi[n] + wi*qr[n]) - g*qi[n - 1];
-			}
-		}
+		immutable double wi = -fmax(abs(down), smoothing), mirrored = down < 0 ? -1.0 : 1.0;
+		double[lanes] wr = y/line.sin_chi;
+		double[lanes] w2 = wr[0]*wr[0] + wi*wi;
+		double[lanes][highest_n + 1] qr = void, qi = void;
+		if(w2[0] < recurrence_limit) upward(wr, wi, w2, qr, qi);
+		else downward(wr, wi, w2[0], qr, qi);
 		double sum_re = 0, sum_im = 0;
 		foreach(n; 1..N + 1) {
-			immutable double q_im = mirrored*qi[n];
-			sum_re += qr[n]*line.pole_re[n] - q_im*line.pole_im[n];
-			sum_im += qr[n]*line.pole_im[n] + q_im*line.pole_re[n];
+			immutable double q_im = mirrored*qi[n][0];
+			sum_re += qr[n][0]*line.pole_re[n] - q_im*line.pole_im[n];
+			sum_im += qr[n][0]*line.pole_im[n] + q_im*line.pole_re[n];
 		}
-		static if(first == 0) v[0] += part*cot_chi*sum_re;
-		static if(first <= 1 && last > 1) v[1] -= part*sum_im/line.sin_chi;
-		static if(last > 2) v[2] += part*sum_re;
+		static if(first == 0) v[0] += cot_chi*sum_re;
+		static if(first <= 1 && last > 1) v[1] -= sum_im/line.sin_chi;
+		static if(last > 2) v[2] += sum_re;
 	}
 
 	private @nogc void by_angles(int first, int last)(double x, double y, ref const Line line, ref double[3] v) const {
@@ -444,62 +430,212 @@ struct LinearFieldT(int angle_count) {
 				foreach(e; 0..lanes) v[k] += part[e];
 			}}
 		}
-		correct_logarithms!(first, last)(x, y, line, v);
+		// The logarithms' smoothing is that of the mean of Q_n on either side.
+		correct_sum!(first, last)(x, y, smoothing, line, false, 1.0, v);
+		correct_sum!(first, last)(x, y, -smoothing, line, false, 1.0, v);
 	}
 
-	/// Take from the integral along the whole streamline the error its angles
-	/// make at the logarithms of Q_n(w), where w = 1 or -1: a streamline that
-	/// passes the disk by has them on the circle, one that crosses it near
-	/// the edge has them close to it.
+	/// Take from a sum over the angles its error, which is that at the
+	/// logarithms of Q_n(w), at w = 1 and -1. Outside the disk near its plane
+	/// they are close to the real angles. Over the disk nothing is left of it.
 	///
-	/// Equally spaced angles a_j, half a space from 0, sum log(1 - exp(i(a_0 - a_j)))
-	/// to log(1 + exp(i N a_0)), Im a_0 > 0, where the integral is zero. The
-	/// coefficient of the logarithm in Q_n(w) is -P_n(1)/2 = -1/2 at w = 1, and
-	/// w = -1 is the same on the other half of the circle.
-	private @nogc void correct_logarithms(int first, int last)(double x, double y, ref const Line line, ref double[3] v) const {
-		import std.math : sqrt, log, fmax, fmin;
-		immutable double sin_chi = line.sin_chi, cos_chi = line.cos_chi;
-		immutable double r = sqrt(x*x + y*y);
-		// The error falls as exp(-N Im a_0): nothing is left of it here.
-		if(r*r < 0.5) return;
-		immutable double c0 = x/r, s0 = y/r;
-		// cos(b - beta) = u = (1 + i smoothing)/r, and q the sine
-		immutable double ur = 1.0/r, ui = smoothing/r;
+	/// The coefficient of log(w - 1) in Q_n(w) is -P_n(w)/2, and Q_n jumps by as
+	/// much times 2 pi i across a cut from where w = 1 to exp(i a) = 0 (or to
+	/// infinity, from the one of the two that is outside the unit circle; w = -1
+	/// gives the conjugate). A sum over the N = `angles` angles, with weights
+	/// that have the first N/2 harmonics K_k = (-i tan(chi/2))^k of
+	/// 1/(cos(chi) + i sin(chi) cos(a)), is off by the integral along the cut,
+	/// over the logarithm of Z = exp(i a), of the jump times
+	///
+	///     K(Z) Z^N/(1 + Z^N) + the sum of (K_1 Z)^k over k > N/2,
+	///
+	/// K(Z) with those harmonics alone: the ones that the angles take for others
+	/// and the ones left out, half of each at k = N/2. It falls as Z^(N/2) along
+	/// the cut, so three points of Gauss and Laguerre's rule do, once what is
+	/// singular near Z^N = -1 and K_1 Z = 1 is integrated with the rest held at
+	/// the start of the cut.
+	private @nogc void correct_sum(int first, int last)(double x, double y, double h, ref const Line line, bool opposite, double part, ref double[3] v) const {
+		import std.math : sqrt, log, atan2, abs;
+		static assert(half % 4 == 0 && (half & (half - 1)) == 0);
+		immutable double r2 = x*x + y*y;
+		// Nothing is left of it here.
+		if(r2 < 0.8) return;
+		// exp(i theta) = u + i sqrt(1 - u^2), cos(theta) = u = (1 + i h)/r, of
+		// the one inside the unit circle, times exp(i beta) and exp(-i beta)
+		immutable double r = sqrt(r2), ur = 1.0/r, ui = h/r;
 		immutable double dr = 1.0 - ur*ur + ui*ui, di = -2.0*ur*ui, d = sqrt(dr*dr + di*di);
-		immutable double qr = sqrt(fmax(0.5*(d + dr), 0.0)), qi = -sqrt(fmax(0.5*(d - dr), 0.0));
-		foreach(side; 0..2) {
-			immutable double t = side == 0 ? 1.0 : -1.0;
-			immutable double cr = c0*ur - t*s0*qr, ci = c0*ui - t*s0*qi;
-			immutable double sr = s0*ur + t*c0*qr, si = s0*ui + t*c0*qi;
-			// exp(2 i b)
-			immutable double nr = cr - si, ni = ci + sr, mr = cr + si, mi = ci - sr;
-			immutable double n2 = nr*nr + ni*ni, m2 = mr*mr + mi*mi;
-			double pr = nr*mr + ni*mi, pi = ni*mr - nr*mi;
-			immutable double over = 1.0/fmax(n2, m2); // inside the unit circle
-			pr *= over; pi *= over;
-			for(int k = 1; k < half; k *= 2) {
-				immutable double next = pr*pr - pi*pi;
-				pi = 2.0*pr*pi;
-				pr = next;
-			}
-			immutable double z2 = pr*pr + pi*pi;
-			if(z2 < 1.0e-14) continue;
-			immutable double part = 0.25*log(fmax(1.0 + 2.0*pr + z2, 1.0e-300));
+		immutable double root_r = sqrt(0.5*(d + dr > 0 ? d + dr : 0.0)), root_i = (di < 0 ? -1.0 : 1.0)*sqrt(0.5*(d - dr > 0 ? d - dr : 0.0));
+		double er = ur - root_i, ei = ui + root_r;
+		if(er*er + ei*ei > 1.0) { er = ur + root_i; ei = ui - root_r; }
+		immutable double size2 = er*er + ei*ei;
+		if(size2 < negligible) return;
 
-			// The rest of the integrand, there.
-			immutable double size = 1.0/sqrt(cr*cr + sr*sr), cos_b = cr*size, sin_b = sr*size;
-			double load = 0, c = 1.0, s = 0.0;
-			foreach(m; 0..N + 1) {
-				load += line.rows[3*(N + 1)][m]*c + line.rows[3*(N + 1)][half/2 + m]*s;
-				immutable double c_next = c*cos_b - s*sin_b;
-				s = s*cos_b + c*sin_b;
-				c = c_next;
-			}
-			load *= part*4.0/(angles*(sin_chi*sin_chi*cos_b*cos_b + cos_chi*cos_chi));
-			immutable double[3] along = [-sin_chi*cos_b*cos_b, -sin_chi*cos_b*sin_b, cos_chi];
-			static foreach(k; first..last) v[k] += load*along[k];
+		// Four points on each of the two cuts, the first at its start
+		double[lanes] zr = void, zi = void, side = void;
+		foreach(e; 0..lanes) {
+			side[e] = e < lanes/2 ? 1.0 : -1.0;
+			immutable double cb = x/r, sb = side[e]*y/r, shrink = cut_shrink[e % (lanes/2)];
+			zr[e] = shrink*(er*cb - ei*sb);
+			zi[e] = shrink*(er*sb + ei*cb);
 		}
+		immutable double t = line.sin_chi/(1.0 + line.cos_chi);
+		double t_half = t;
+		for(int k = 1; k < half; k *= 2) t_half *= t_half;
+
+		double[lanes] cr = void, ci = void, sr = void, si = void, wr = void, wi = void;
+		// The kernel: K(Z), Z^N/(1 + Z^N), and the harmonics left out
+		double[lanes] kr = void, ki = void, ar = void, ai = void, or = void, oi = void;
+		double[lanes] nr = void, ni = void;
+		foreach(e; 0..lanes) {
+			immutable double over = 1.0/(zr[e]*zr[e] + zi[e]*zi[e]);
+			immutable double ir = zr[e]*over, ii = -zi[e]*over; // 1/Z
+			cr[e] = 0.5*(zr[e] + ir);
+			ci[e] = 0.5*(zi[e] + ii);
+			sr[e] = 0.5*side[e]*(zi[e] - ii);
+			si[e] = -0.5*side[e]*(zr[e] - ir);
+			wr[e] = x*cr[e] + y*sr[e];
+			wi[e] = x*ci[e] + y*si[e] - h;
+
+			double hr = zr[e], hi = zi[e]; // Z^(N/2)
+			for(int k = 1; k < half; k *= 2) {
+				immutable double next = hr*hr - hi*hi;
+				hi = 2.0*hr*hi;
+				hr = next;
+			}
+			immutable double h_over = 1.0/(hr*hr + hi*hi);
+			// p = K_1 Z and q = K_1/Z, and their powers of N/2
+			immutable double pr = t*zi[e], pi = -t*zr[e], qr = t*ii, qi = -t*ir;
+			immutable double phr = t_half*hr, phi = t_half*hi, qhr = t_half*hr*h_over, qhi = -t_half*hi*h_over;
+			// (p - p^(N/2))/(1 - p), and of q; |p| < 1
+			immutable double p1 = 1.0/((1.0 - pr)*(1.0 - pr) + pi*pi);
+			immutable double pgr = ((pr - phr)*(1.0 - pr) - (pi - phi)*pi)*p1, pgi = ((pi - phi)*(1.0 - pr) + (pr - phr)*pi)*p1;
+			immutable double q1 = (1.0 - qr)*(1.0 - qr) + qi*qi;
+			immutable bool one = q1 < 1.0e-18;
+			immutable double q_over = 1.0/(one ? 1.0 : q1);
+			immutable double qgr = one ? half - 1.0 : ((qr - qhr)*(1.0 - qr) - (qi - qhi)*qi)*q_over;
+			immutable double qgi = one ? 0.0 : ((qi - qhi)*(1.0 - qr) + (qr - qhr)*qi)*q_over;
+			kr[e] = 1.0 + pgr + qgr + 0.5*(phr + qhr);
+			ki[e] = pgi + qgi + 0.5*(phi + qhi);
+
+			nr[e] = hr*hr - hi*hi;
+			ni[e] = 2.0*hr*hi;
+			immutable double n1 = 1.0/((1.0 + nr[e])*(1.0 + nr[e]) + ni[e]*ni[e]);
+			ar[e] = (nr[e]*(1.0 + nr[e]) + ni[e]*ni[e])*n1;
+			ai[e] = ni[e]*n1;
+
+			immutable double fr = (pr*(1.0 - pr) - pi*pi)*p1 + 0.5, fi = pi*p1;
+			or[e] = phr*fr - phi*fi;
+			oi[e] = phr*fi + phi*fr;
+		}
+
+		// The loads times -P_n(w)/2
+		double[lanes] gr = 0, gi = 0;
+		double[lanes][highest_n + 1] cmr = void, cmi = void, smr = void, smi = void;
+		cmr[0][] = 1.0; cmi[0][] = 0.0; smr[0][] = 0.0; smi[0][] = 0.0;
+		foreach(m; 0..N) foreach(e; 0..lanes) {
+			cmr[m + 1][e] = cmr[m][e]*cr[e] - cmi[m][e]*ci[e] - smr[m][e]*sr[e] + smi[m][e]*si[e];
+			cmi[m + 1][e] = cmr[m][e]*ci[e] + cmi[m][e]*cr[e] - smr[m][e]*si[e] - smi[m][e]*sr[e];
+			smr[m + 1][e] = smr[m][e]*cr[e] - smi[m][e]*ci[e] + cmr[m][e]*sr[e] - cmi[m][e]*si[e];
+			smi[m + 1][e] = smr[m][e]*ci[e] + smi[m][e]*cr[e] + cmr[m][e]*si[e] + cmi[m][e]*sr[e];
+		}
+		double[lanes] pr0 = 1.0, pi0 = 0.0, pr1 = wr, pi1 = wi; // P_(n-1), P_n
+		foreach(n; 1..N + 1) {
+			double[lanes] lr = 0, li = 0;
+			for(int m = (n + 1) % 2; m < n; m += 2) {
+				immutable double sign = opposite && m % 2 == 1 ? 0.5 : -0.5;
+				immutable double tc = sign*line.load_c[n*(N + 1) + m], ts = sign*line.load_s[n*(N + 1) + m];
+				if(tc == 0.0 && ts == 0.0) continue;
+				foreach(e; 0..lanes) {
+					lr[e] += tc*cmr[m][e] + ts*smr[m][e];
+					li[e] += tc*cmi[m][e] + ts*smi[m][e];
+				}
+			}
+			immutable double f = n < N ? (2.0*n + 1.0)*inverse[n + 1] : 0.0, g = n < N ? n*inverse[n + 1] : 0.0;
+			foreach(e; 0..lanes) {
+				gr[e] += pr1[e]*lr[e] - pi1[e]*li[e];
+				gi[e] += pr1[e]*li[e] + pi1[e]*lr[e];
+				immutable double next_r = f*(wr[e]*pr1[e] - wi[e]*pi1[e]) - g*pr0[e], next_i = f*(wr[e]*pi1[e] + wi[e]*pr1[e]) - g*pi0[e];
+				pr0[e] = pr1[e]; pi0[e] = pi1[e];
+				pr1[e] = next_r; pi1[e] = next_i;
+			}
+		}
+
+		// At the start of each cut, the integrals of Z^N/(1 + Z^N) and of the
+		// harmonics left out
+		double[2] log_r = void, log_i = void, out_r = 0, out_i = 0;
+		foreach(c; 0..2) {
+			immutable int e = c*lanes/2;
+			log_r[c] = 0.5*log((1.0 + nr[e])*(1.0 + nr[e]) + ni[e]*ni[e])/angles;
+			log_i[c] = atan2(ni[e], 1.0 + nr[e])/angles;
+			if(t_half*t_half*size2^^half > 1.0e-14) {
+				immutable double pr = t*zi[e], pi = -t*zr[e];
+				double powr = 1.0, powi = 0.0;
+				foreach(k; 1..half + 1) {
+					immutable double next = powr*pr - powi*pi;
+					powi = powr*pi + powi*pr;
+					powr = next;
+					immutable double over = k == half ? 0.5/half : 1.0/k;
+					out_r[c] -= powr*over;
+					out_i[c] -= powi*over;
+				}
+				out_r[c] -= 0.5*log((1.0 - pr)*(1.0 - pr) + pi*pi);
+				out_i[c] -= atan2(-pi, 1.0 - pr);
+			}
+		}
+
+		static foreach(k; first..last) {{
+			// -i cos(a), -i sin(a) or 1 times the loads
+			double[lanes] br = void, bi = void;
+			foreach(e; 0..lanes) {
+				static if(k == 0) {
+					br[e] = gr[e]*ci[e] + gi[e]*cr[e];
+					bi[e] = gi[e]*ci[e] - gr[e]*cr[e];
+				} else static if(k == 1) {
+					br[e] = gr[e]*si[e] + gi[e]*sr[e];
+					bi[e] = gi[e]*si[e] - gr[e]*sr[e];
+				} else {
+					br[e] = gr[e];
+					bi[e] = gi[e];
+				}
+			}
+			double sum = 0;
+			foreach(c; 0..2) {
+				immutable int s = c*lanes/2;
+				immutable double b0r = br[s], b0i = bi[s];
+				immutable double start_r = b0r*kr[s] - b0i*ki[s], start_i = b0r*ki[s] + b0i*kr[s];
+				sum += start_r*log_r[c] - start_i*log_i[c] + b0r*out_r[c] - b0i*out_i[c];
+				foreach(j; 1..lanes/2) {
+					immutable int e = s + j;
+					immutable double kbr = br[e]*kr[e] - bi[e]*ki[e] - start_r, kbi = br[e]*ki[e] + bi[e]*kr[e] - start_i;
+					sum += cut_weight[j]*(kbr*ar[e] - kbi*ai[e] + (br[e] - b0r)*or[e] - (bi[e] - b0i)*oi[e]);
+				}
+			}
+			v[k] -= 2.0*part*sum;
+		}}
 	}
+
+	/// The points of the rule with three points for the integral of exp(-s) f(s),
+	/// after the start of the cut, as Z over that at the start, exp(-s/(N/2)), and
+	/// their weights, times exp(s)/(N/2).
+	private static immutable double[4] cut_points = [0, 0.41577455678347908, 2.2942803602790417, 6.2899450829374792];
+	private static immutable double[4] cut_shrink = () {
+		import std.math : exp;
+		double[4] f;
+		foreach(j; 0..4) f[j] = exp(-cut_points[j]/half);
+		return f;
+	}();
+	private static immutable double[4] cut_weight = () { // ditto
+		import std.math : exp;
+		immutable double[4] w = [0, 0.71109300992917302, 0.27851773356924085, 0.010389256501586136];
+		double[4] f;
+		foreach(j; 0..4) f[j] = w[j]*exp(cut_points[j])/half;
+		return f;
+	}();
+	/// |Z|^2 at which Z^(N/2) is 1e-7
+	private static immutable double negligible = () {
+		import std.math : exp;
+		return exp(-2.0*16.0/half);
+	}();
 
 	private enum int lanes = 8;
 	/// The largest n of the model's modes (see odd_states).
@@ -515,11 +651,7 @@ struct LinearFieldT(int angle_count) {
 	}();
 }
 
-/// For the axial component.
 alias LinearField = LinearFieldT!64;
-
-/// For the in-plane components, whose integrand varies more.
-alias InPlaneLinearField = LinearFieldT!128;
 
 /// tau_c cos(m a) + tau_s sin(m a)
 private @nogc double harmonic(long m, double cos_a, double sin_a, double tau_c, double tau_s) {
@@ -636,9 +768,7 @@ unittest {
 			double[3] above, below;
 			field.velocity!(0, 3)(point[0], point[1], -1.0e-6, above);
 			field.velocity!(0, 3)(point[0], point[1], 1.0e-6, below);
-			// Outside the disk, in its plane, the angles do not resolve the
-			// logarithms: 2 to 3% of the largest velocity.
-			foreach(c; 0..3) assert(abs(above[c] - below[c]) < (point[1] > 1.0 ? 0.1 : 0.01));
+			foreach(c; 0..3) assert(abs(above[c] - below[c]) < 0.01);
 		}
 	}
 	field.reset(0.0, 1.0);
@@ -656,9 +786,9 @@ unittest {
 	import std.algorithm : max;
 	import std.math : abs, cos, sin;
 	auto fine = LinearFieldT!8192(5);
-	auto field = InPlaneLinearField(5);
+	auto field = LinearField(5);
 	size_t crossing = 0, beside = 0;
-	foreach(chi; [5.0, 45.0, 80.0, 88.0, 89.0]) {
+	foreach(chi; [5.0, 45.0, 80.0, 89.0, 89.9]) {
 		void load(F)(ref F f) {
 			f.reset(sin(chi*PI/180.0), cos(chi*PI/180.0));
 			f.add(0, 1, 1.0, 0.0);
@@ -682,41 +812,43 @@ unittest {
 }
 
 unittest {
-	// Against sums over 2048 angles, for each term of order (4, 2) alone, over
-	// the disk and as far above and below it as the wake's first revolution.
+	// Against sums over 4096 angles, for each term of order (4, 2) alone: over
+	// the disk, as far above and below it as the wake's first revolution, and
+	// downstream near its plane, also where the tip vortices trail.
 	import std.algorithm : max;
 	import std.math : cos, sin, sqrt;
 	static immutable long[2][9] terms = [[0, 1], [0, 3], [0, 5], [1, 2], [1, 4], [2, 3], [2, 5], [3, 4], [4, 5]];
-	auto exact = LinearFieldT!2048(5);
-	auto axial = LinearField(5);
-	auto in_plane = InPlaneLinearField(5);
-	foreach(chi; [0.0, 60.0, 80.0, 84.0, 86.0, 88.0, 90.0]) {
+	auto exact = LinearFieldT!4096(5);
+	auto field = LinearField(5);
+	static immutable double[][3][2] places = [
+		[[-0.8, -0.4, 0.1, 0.6], [-0.6, 0.25, 0.7], [-0.1, 0.05, 0.15]],
+		[[-2.4, -1.5, -1.1, -0.3], [-1.02, -0.95, 0.4, 0.98], [-0.1, -0.01, 0.005, 0.03]]
+	];
+	foreach(chi; [30.0, 60.0, 80.0, 88.0, 89.5, 90.0]) foreach(place, points; places) {
 		double worst_axial = 0, worst_in_plane = 0;
 		foreach(term; terms) {
-			void load(F)(ref F field) {
-				field.reset(sin(chi*PI/180.0), cos(chi*PI/180.0));
-				field.add(term[0], term[1], 1.0, 0.4);
+			void load(F)(ref F f) {
+				f.reset(sin(chi*PI/180.0), cos(chi*PI/180.0));
+				f.add(term[0], term[1], 1.0, 0.4);
 			}
 			load(exact);
-			load(axial);
-			load(in_plane);
+			load(field);
 			double[2] error = 0, size = 0;
-			foreach(x; [-0.8, -0.4, 0.1, 0.6]) foreach(y; [-0.6, 0.25, 0.7]) foreach(z; [-0.1, 0.05, 0.15]) {
-				double[3] e, a, p;
+			foreach(x; points[0]) foreach(y; points[1]) foreach(z; points[2]) {
+				double[3] e, v;
 				exact.velocity!(0, 3)(x, y, z, e);
-				axial.velocity!(2, 3)(x, y, z, a);
-				in_plane.velocity!(0, 2)(x, y, z, p);
-				error[0] += (a[2] - e[2])^^2;
+				field.velocity!(0, 3)(x, y, z, v);
+				error[0] += (v[2] - e[2])^^2;
 				size[0] += e[2]^^2;
-				error[1] += (p[0] - e[0])^^2 + (p[1] - e[1])^^2;
+				error[1] += (v[0] - e[0])^^2 + (v[1] - e[1])^^2;
 				size[1] += e[0]^^2 + e[1]^^2;
 			}
 			worst_axial = max(worst_axial, sqrt(error[0]/size[0]));
 			worst_in_plane = max(worst_in_plane, sqrt(error[1]/size[1]));
 		}
-		debug(accuracy) { import std.stdio; writefln("LFACC chi %2.0f axial %.4f in-plane %.4f", chi, worst_axial, worst_in_plane); }
-		assert(worst_axial < 0.05);
-		assert(worst_in_plane < 0.05);
+		debug(accuracy) { import std.stdio; writefln("LFACC chi %2.0f %s axial %.4f in-plane %.4f", chi, place == 0 ? "disk" : "edge", worst_axial, worst_in_plane); }
+		assert(worst_axial < (place == 0 ? 0.001 : 0.025));
+		assert(worst_in_plane < (place == 0 ? 0.001 : 0.025));
 	}
 }
 

@@ -642,16 +642,18 @@ Against the pressure gradient integrated along the streamlines by brute force, f
 | &mu; = 0.15 | 15&ndash;20% | 0.2&ndash;0.3% | 53&ndash;88% above, 94&ndash;166% below |
 | &mu; = 0.25 | 16&ndash;21% | 0.3&ndash;0.5% | 27&ndash;106% above, 48&ndash;188% below |
 
-The table is of three of the terms, (0, 1), (1, 2) and (2, 3). The closed form is an integral over a circle, taken as a sum over 64 angles for the axial velocity and 128 for the in-plane ones; the part of it that the wake carries is summed by residues where the streamline does not cross the disk, so that it stays exact up to a wake skew of 90&deg;. Against 8192 angles, with each of the nine terms of order (4, 2) alone, over the disk from 0.1 R above it to 0.15 R below, the RMS error of the worst term is:
+The table is of three of the terms, (0, 1), (1, 2) and (2, 3). The closed form is an integral over a circle, taken as a sum over 64 angles. The part of it that the wake carries is summed by residues where the streamline does not cross the disk, and the error the sum makes outside the disk, near its plane, is taken out by a short integral of its own. Against 16384 angles, with each of the nine terms of order (4, 2) alone, the RMS error of the worst term is:
 
-| Wake skew | 0&deg; | 60&deg; | 80&deg; | 88&deg; | 89&deg; | 90&deg; |
-|---|---|---|---|---|---|---|
-| Axial velocity | 0.2% | 0.0% | 0.0% | 0.0% | 0.0% | 0.1% |
-| In-plane velocity | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% |
+| Wake skew | 60&deg; | 80&deg; | 88&deg; | 89&deg; | 90&deg; |
+|---|---|---|---|---|---|
+| Over the disk, 0.05 to 0.15 R from it | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% |
+| 1.1 to 2.5 R downstream, within 0.3 R of the plane | 0.5% | 0.1% | 0.2% | 0.2% | 0.3% |
+| Under and behind the disk's side edges, where the tip vortices trail | 0.6% | 0.5% | 1.0% | 0.9% | 1.1% |
+| All round, 0.002 to 0.01 R from the plane | 0.4% | 0.5% | 0.8% | 0.9% | 1.2% |
 
-Outside the disk's radius and close to its plane the sum for the part above the disk does not resolve the logarithms of the integrand as well: over points 1.2 to 2.5 R downstream and within 0.3 R of the plane, the RMS error of the axial velocity of the worst term is 5&ndash;12%, and 17% at 90&deg;; that of the terms to n = 3, which hold most of the load, is 2&ndash;5%, and 9% at 90&deg;. The in-plane velocity is within 3%.
+These are the larger of the axial and the in-plane error; those of the terms to n = 3, which hold most of the load, are 0.7% at most. In axial flow it is as good, but for the terms of the highest order far outside the wake, whose velocity is next to nothing there.
 
-So the steady field is accurate to a few percent at worst, and the unsteady field is good near axial flow but poor in forward flight, where it is what the model gave before. Loads that change slowly, over ten revolutions or more, are within about 4&ndash;18%, except above the disk at &mu; = 0.06 (26%); over four revolutions 10&ndash;37%, since the average lags them by half a revolution.
+So the steady field is accurate to about 1%, and the unsteady field is good near axial flow but poor in forward flight, where it is what the model gave before. Loads that change slowly, over ten revolutions or more, are within about 4&ndash;18%, except above the disk at &mu; = 0.06 (26%); over four revolutions 10&ndash;37%, since the average lags them by half a revolution.
 
 The blades' lift is a pressure jump across the disk and loads only the pressure terms. Until this was corrected it also loaded the mass-source terms (m + n even), which stand for a flow out of the disk that lift does not make.
 
