@@ -22,6 +22,7 @@ from os import path, makedirs
 from mpi4py import MPI
 
 from multiprocessing import Process, JoinableQueue, Queue
+from queue import Empty
 
 class InProcessResult:
 	"""Stands in for the result queue when compute_aero is called directly."""
@@ -32,6 +33,24 @@ class InProcessResult:
 
 	def join(self):
 		pass
+
+def wait_for_result(process, queue):
+	"""Gets a case's result, or None if its process died without giving one."""
+	while True:
+		try:
+			result = queue.get(timeout=1)
+			queue.task_done()
+			return result
+		except Empty:
+			if not process.is_alive():
+				# It may have finished between the timeout and the check.
+				try:
+					result = queue.get(timeout=1)
+					queue.task_done()
+					return result
+				except Empty:
+					print(f"Simulation process died with exit code {process.exitcode}")
+					return None
 
 def calculate_sound_power_level(oaspl_db,area):
 
@@ -642,6 +661,7 @@ def main():
 	prog_file_exists = os.path.exists(prog_file_name)
 
 	do_compute_aero = args.aero
+	failed_cases = []
 
 	print(f'rank {rank}: {[c.condition["name"] for c in case_slice[start_idx:]]}')
 	print(f'Prog file: {prog_file_name}')
@@ -725,8 +745,7 @@ def main():
 							queue = JoinableQueue()
 							p = Process(target=compute_aero.compute_aero, args=(log_file, args, f'{root_path}/', do_compute_aero, case, queue))
 							p.start()
-							wopwop_cases = queue.get(block=True)
-							queue.task_done()
+							wopwop_cases = wait_for_result(p, queue)
 							p.join()
 							p.kill()
 							p.close()
@@ -734,12 +753,15 @@ def main():
 
 						if wopwop_cases is not None:
 							cases = cases + wopwop_cases
+						else:
+							failed_cases.append(flight_condition.get("name", root_path))
 
 						prog_file.seek(0)
 						prog_file.write(f'aero {idx + start_idx}')
 						prog_file.flush()
 				except FloatingPointError:
 					print("Simulation failed with NaN value")
+					failed_cases.append(flight_condition.get("name", str(idx)))
 
 			if args.acoustics:
 				print("writing acoutics to prog file")
@@ -799,9 +821,15 @@ def main():
 	if rank == 0:
 		os.remove(lock_file_name)
 
+	failed_cases = [name for names in comm.allgather(failed_cases) for name in names]
+	if rank == 0 and len(failed_cases) > 0:
+		print(f"{len(failed_cases)} failed: {', '.join(failed_cases)}")
+
 	print("done")
+	return 1 if len(failed_cases) > 0 else 0
 
 
 if __name__ == "__main__":
-	main()
+	exit_code = main()
 	print("exiting main.py")
+	sys.exit(exit_code)
