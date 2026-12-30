@@ -344,7 +344,11 @@ AircraftT!AC create_aircraft_from_vsp(ArrayContainer AC)(string filename, size_t
 		enforce(origin_flag_nodes.length == 1, "Incorrect number of Sym_Ancestor_Origin_Flag nodes. Expected 1 got "~origin_flag_nodes.length.to!string);
 		auto origin_flag = origin_flag_nodes[0].getAttribute("Value").to!double.to!bool;
 
-		enforce(!origin_flag || (planar_sym == PlanarSymetry.none), "XForm:Symmetry must be set to \"Object\" not \"Attach\". Component: "~name);
+		// "Attach" mirrors about the frame the ancestor is attached to instead of the
+		// ancestor's own. That is its parent's frame, or the global one if it has none.
+		if(origin_flag && sym_ancestor > 0) {
+			sym_ancestor++;
+		}
 
 		auto translation_attach_nodes = parm_node.parseXPath("Attach/Trans_Attach_Flag");
 		enforce(translation_attach_nodes.length == 1, "Incorrect number of Attach/Trans_Attach_Flag nodes. Expected 1 got "~translation_attach_nodes.length.to!string);
@@ -467,487 +471,448 @@ AircraftT!AC create_aircraft_from_vsp(ArrayContainer AC)(string filename, size_t
 
 	auto root_components = geom_dict.byPair.filter!(a => a.value.parent_id == "NONE").assocArray;
 
-	RotorGeometryT!AC*[] build_oc_rotor(VspFrameData* frame_data, VspFrameData* parent_frame_data, bool symmetry_applied, bool symmetry_parent) {
-		
-		RotorGeometryT!AC*[] rotors;
-
-		writeln("\n Going into build_oc_rotor");
-		if(parent_frame_data != null) {
-			writeln("\tSetting ", parent_frame_data.frame.name, " parent to ", frame_data.frame.name);
-			frame_data.frame.parent = parent_frame_data.frame;
-			writeln("\tparent_frame_data.frame.children: ", parent_frame_data.frame.children);
-		}
-		writeln("\tpast 1st if statement");
-
-		foreach(child_id; frame_data.child_ids) {
-			writeln("\tGoing into__foreach(child_id; frame_data.child_ids)__loop ");
-			if ((frame_data.frame.frame_type == FrameType.wing) && (frame_data.symmetry != PlanarSymetry.none)){
-				writeln("changeing wing symmetry to none");
-				frame_data.symmetry = PlanarSymetry.none;
-			}
-			if((frame_data.symmetry != PlanarSymetry.none) && !symmetry_applied) {
-				auto frame = geom_dict[child_id].frame;
-
-				auto sym_frame = new Frame(frame.axis, frame.angle, frame.local_position, frame.parent, frame.name~"_symmetry", frame.frame_type);
-				sym_frame.local_matrix = symmetry_mats[frame_data.symmetry]*frame.local_matrix;
-
-				frame_data.frame.children ~= [frame, sym_frame];
-
-				auto child1_frame_data = new VspFrameData(
-					geom_dict[child_id].frame,
-					geom_dict[child_id].parent_id,
-					geom_dict[child_id].child_ids,
-					geom_dict[child_id].symmetry,
-					geom_dict[child_id].symmetry_parent,
-					geom_dict[child_id].xml_node
-				);
-
-				auto child2_frame_data = new VspFrameData(
-					sym_frame,
-					geom_dict[child_id].parent_id,
-					geom_dict[child_id].child_ids,
-					geom_dict[child_id].symmetry,
-					geom_dict[child_id].symmetry_parent,
-					geom_dict[child_id].xml_node
-				);
-				
-				writeln("\twent into symmetry check: rotor");
-				rotors ~= build_oc_rotor(child1_frame_data, frame_data, true, false);
-				rotors ~= build_oc_rotor(child2_frame_data, frame_data, true, true);
-				
-				writeln("\tpass symmetry check: rotor");
-
-			} else {
-				writeln("\tgeom_dict[child_id].frame.name: ", geom_dict[child_id].frame.name);
-				
-				string postfix = symmetry_parent ? "_symmetry" : "";
-
-				auto new_frame = new VspFrameData(
-					new Frame(geom_dict[child_id].frame, geom_dict[child_id].frame.name~postfix),
-					geom_dict[child_id].parent_id,
-					geom_dict[child_id].child_ids,
-					geom_dict[child_id].symmetry,
-					geom_dict[child_id].symmetry_parent,
-					geom_dict[child_id].xml_node
-				);
-				
-				frame_data.frame.children ~= new_frame.frame;
-				
-
-				writeln("\tpass symmetry check: else: rotor");
-				rotors ~= build_oc_rotor(new_frame, frame_data, symmetry_applied, symmetry_parent);
-				
-			}
-		}
-
-		if(frame_data.frame.frame_type == FrameType.rotor) {
-			// add blades
-			auto num_blades = frame_data.xml_node.parseXPath("ParmContainer/Design/NumBlade")[0].getAttribute("Value").to!double.to!size_t;
-			auto R = 0.5*frame_data.xml_node.parseXPath("ParmContainer/Design/Diameter")[0].getAttribute("Value").to!double;
-			auto c_ave = frame_data.xml_node.parseXPath("ParmContainer/Design/Chord")[0].getAttribute("Value").to!double*R;
-			auto solidity = frame_data.xml_node.parseXPath("ParmContainer/Design/Solidity")[0].getAttribute("Value").to!double;
-
-			auto r_c = frame_data.xml_node.parseXPath("PropellerGeom/Chord/ParmContainer/Chord/r_0")[0].getAttribute("Value").to!double;
-			auto r = generate_radius_points(elements, r_c);
-
-			auto chord_curve_points = frame_data.xml_node.parseXPath("PropellerGeom/Chord/PCurve/NumPts")[0].getCData().to!double.to!size_t;
-			auto chord_curve_type = frame_data.xml_node.parseXPath("PropellerGeom/Chord/ParmContainer/Chord/CrvType")[0].getAttribute("Value").to!double.to!int.to!CurveType;
-
-			double[] chord_values = 
-				iota(0, chord_curve_points).
-				map!(a => frame_data.xml_node.parseXPath("PropellerGeom/Chord/ParmContainer/Chord/crd_"~a.to!string)[0].getAttribute("Value").to!double).
-				array;
-
-			double[] chord_points = 
-				iota(0, chord_curve_points).
-				map!(a => frame_data.xml_node.parseXPath("PropellerGeom/Chord/ParmContainer/Chord/r_"~a.to!string)[0].getAttribute("Value").to!double).
-				array;
-
-			double[] chord = interp_map[chord_curve_type](chord_points, chord_values, r);
-
-			auto twist_curve_points = frame_data.xml_node.parseXPath("PropellerGeom/Twist/PCurve/NumPts")[0].getCData().to!double.to!size_t;
-			auto twist_curve_type = frame_data.xml_node.parseXPath("PropellerGeom/Twist/ParmContainer/Twist/CrvType")[0].getAttribute("Value").to!double.to!int.to!CurveType;
-
-			double[] twist_values = 
-				iota(0, twist_curve_points).
-				map!(a => frame_data.xml_node.parseXPath("PropellerGeom/Twist/ParmContainer/Twist/tw_"~a.to!string)[0].getAttribute("Value").to!double*(PI/180.0).to!double).
-				array;
-
-			double[] twist_points = 
-				iota(0, twist_curve_points).
-				map!(a => frame_data.xml_node.parseXPath("PropellerGeom/Twist/ParmContainer/Twist/r_"~a.to!string)[0].getAttribute("Value").to!double).
-				array;
-
-			double[] twist = interp_map[twist_curve_type](twist_points, twist_values, r);
-
-			auto sweep_curve_points = frame_data.xml_node.parseXPath("PropellerGeom/Sweep/PCurve/NumPts")[0].getCData().to!double.to!size_t;
-			auto sweep_curve_type = frame_data.xml_node.parseXPath("PropellerGeom/Sweep/ParmContainer/Sweep/CrvType")[0].getAttribute("Value").to!double.to!int.to!CurveType;
-
-			double[] sweep_values = 
-				iota(0, sweep_curve_points).
-				map!(a => -frame_data.xml_node.parseXPath("PropellerGeom/Sweep/ParmContainer/Sweep/sw_"~a.to!string)[0].getAttribute("Value").to!double*(PI/180.0).to!double).
-				array;
-
-			double[] sweep_points = 
-				iota(0, sweep_curve_points).
-				map!(a => frame_data.xml_node.parseXPath("PropellerGeom/Sweep/ParmContainer/Sweep/r_"~a.to!string)[0].getAttribute("Value").to!double).
-				array;
-
-			double[] sweep = interp_map[sweep_curve_type](sweep_points, sweep_values, r);
-			double[] xi_p = sweep.map!(s => tan(s)).array;
-			debug writeln("r = ", r, ";");
-			debug writeln("xi_p = ", xi_p, ";");
-			debug writeln("sweep = ", sweep, ";");
-			debug writeln("twist = ", twist, ";");
-			debug writeln("chord = ", chord, ";");
-
-			double[] r_edges = new double[elements + 1];
-
-			r_edges[0] = r_c;
-
-			foreach(r_idx; 0..elements) {
-				immutable d = r[r_idx] - r_edges[r_idx];
-				r_edges[r_idx + 1] = r[r_idx] + d;
-			}
-
-			double[] r_delta = iota(0, elements).map!(i => r_edges[i + 1] - r_edges[i]).array;
-
-			double[] xi = new double[elements];
-
-			xi[] = r_delta[]*xi_p[];
-			foreach(x_idx, ref x; xi) {
-				if(x_idx == 0) {
-					x = 0;//xi_p[x_idx]*r_delta[x_idx];
-				} else {
-					x = xi_p[x_idx]*(r[x_idx] - r[x_idx - 1]) + xi[x_idx - 1];
-				}
-				// auto tmp = new double[x_idx];
-				// tmp[] = r_delta[0..x_idx]*xi_p[0..x_idx];
-				// x = sum(tmp);
-			}
-
-			debug writeln("xi = ", xi, ";");
-
-			auto rotor = new RotorGeometryT!AC(
-				num_blades,
-				Vec3(0),
-				R,
-				solidity
-			);
-
-			auto fixed_frame = frame_data.frame;
-			auto rotor_name = fixed_frame.name;
-			fixed_frame.name = fixed_frame.name~"_fixed";
-			fixed_frame.frame_type = FrameType.connection;
-			rotor.frame = new Frame(Vec3(1, 0, 0), 0, Vec3(0), fixed_frame, rotor_name, FrameType.rotor);
-
-			writeln("rotor frame name: ", rotor.frame.name, "\tparent name: ", rotor.frame.parent.name, "\t global position: ",fixed_frame.global_position());
-
-			fixed_frame.children ~= rotor.frame;
-
-			foreach(b_idx; 0..num_blades) {
-				double azimuth = (b_idx.to!double/num_blades.to!double)*2.0*PI;
-
-				auto blade_frame = new Frame(Vec3(0, 0, 1), azimuth, Vec3(0), rotor.frame, rotor.frame.name~"_blade_"~b_idx.to!string, FrameType.blade);
-
-				auto af_model = new ThinAirfoil(0.0);
-				size_t[2] extent = [0, elements - 1];
-
-				auto blade_airfoil = new BladeAirfoil([af_model], [extent]);
-
-				rotor.blades[b_idx] = BladeGeometryT!AC(
-					elements,
-					azimuth,
-					c_ave,
-					blade_airfoil,
-					0
-				);
-
-				rotor.blades[b_idx].frame = blade_frame;
-
-				rotor.blades[b_idx].set_geometry_array!"r"(r);
-				rotor.blades[b_idx].set_geometry_array!"twist"(twist);
-				rotor.blades[b_idx].set_geometry_array!"chord"(chord);
-				rotor.blades[b_idx].set_geometry_array!"sweep"(sweep);
-				rotor.blades[b_idx].set_geometry_array!"xi"(xi);
-				rotor.blades[b_idx].set_geometry_array!"xi_p"(xi_p);
-				rotor.blades[b_idx].blade_length = R*(1.0 - r_c);
-				compute_blade_vectors(rotor.blades[b_idx]);
-				
-				writeln("blade_geom.chunks.length: ", rotor.blades[b_idx].chunks.length);
-
-				writeln("rotor.blades[b_idx].chunks.length: ", rotor.blades[b_idx].chunks.length);
-
-				rotor.frame.children.length++;
-				rotor.frame.children[$-1] = blade_frame;
-			}
-
-			rotors ~= rotor;
-		}
-
-		return rotors;
-	}
-
-	WingGeometryT!AC*[] build_oc_wing(VspFrameData* frame_data, VspFrameData* parent_frame_data, bool symmetry_applied, bool symmetry_parent) {
-
-		writeln("\n Going into build_oc_wing");
-
-		WingGeometryT!AC*[] wings;
-		
-		if(parent_frame_data != null) {
-			writeln("Setting ", parent_frame_data.frame.name, " parent to ", frame_data.frame.name);
-			frame_data.frame.parent = parent_frame_data.frame;
-			writeln("parent_frame_data.frame.children: ", parent_frame_data.frame.children);
-		}
-		writeln("past 1st if statement");
-
-		foreach(child_id; frame_data.child_ids) {
-			writeln("Going into__foreach(child_id; frame_data.child_ids)__loop ");
-			if ((frame_data.frame.frame_type == FrameType.wing) && (frame_data.symmetry != PlanarSymetry.none)){
-				writeln("changeing wing symmetry to none");
-				frame_data.symmetry = PlanarSymetry.none;
-			}
-			if((frame_data.symmetry != PlanarSymetry.none) && !symmetry_applied) {
-				auto frame = geom_dict[child_id].frame;
-
-				auto sym_frame = new Frame(frame.axis, frame.angle, frame.local_position, frame.parent, frame.name~"symmetry", frame.frame_type);
-				sym_frame.local_matrix = symmetry_mats[frame_data.symmetry]*frame.local_matrix;
-
-				auto child1_frame_data = new VspFrameData(
-					geom_dict[child_id].frame,
-					geom_dict[child_id].parent_id,
-					geom_dict[child_id].child_ids,
-					geom_dict[child_id].symmetry,
-					geom_dict[child_id].symmetry_parent,
-					geom_dict[child_id].xml_node
-				);
-
-				auto child2_frame_data = new VspFrameData(
-					sym_frame,
-					geom_dict[child_id].parent_id,
-					geom_dict[child_id].child_ids,
-					geom_dict[child_id].symmetry,
-					geom_dict[child_id].symmetry_parent,
-					geom_dict[child_id].xml_node
-				);
-
-				writeln("went into symmetry check");
-				wings ~= build_oc_wing(child1_frame_data, frame_data, true, false);
-				wings ~= build_oc_wing(child2_frame_data, frame_data, true, true);
-				
-				writeln("pass symmetry check");
-			} else {
-				writeln("geom_dict[child_id].frame.name: ", geom_dict[child_id].frame.name);
-
-				string postfix = symmetry_parent ? "_symmetry" : "";
-
-				auto new_frame = new VspFrameData(
-					new Frame(geom_dict[child_id].frame, geom_dict[child_id].frame.name~postfix),
-					geom_dict[child_id].parent_id,
-					geom_dict[child_id].child_ids,
-					geom_dict[child_id].symmetry,
-					geom_dict[child_id].symmetry_parent,
-					geom_dict[child_id].xml_node
-				);
-
-				wings ~= build_oc_wing(new_frame, frame_data, symmetry_applied, symmetry_parent);
-				writeln("pass symmetry check: else");
-			}
-		}
-
-		if(frame_data.frame.frame_type == FrameType.wing) {
-			// read full wing properties
-
-			double camber = 0.0;
-			//writeln("xml_node: ", frame_data.xml_node.parseXPath("WingGeom/ParmContainer/WingGeom/TotalSpan"));
-			auto total_wing_span = frame_data.xml_node.parseXPath("ParmContainer/WingGeom/TotalSpan")[0].getAttribute("Value").to!double;
-			auto total_projected_span = frame_data.xml_node.parseXPath("ParmContainer/WingGeom/TotalProjectedSpan")[0].getAttribute("Value").to!double;
-			auto total_AR = frame_data.xml_node.parseXPath("ParmContainer/WingGeom/TotalAR")[0].getAttribute("Value").to!double;
-			auto total_area = frame_data.xml_node.parseXPath("ParmContainer/WingGeom/TotalArea")[0].getAttribute("Value").to!double;
-
-			writeln("total_wing_span = ", total_wing_span, "\t total_AR = ", total_AR, "\t total_area = ", total_area);
-
-			// add wingparts
-
-			auto x_sec_array = frame_data.xml_node.parseXPath("WingGeom/XSecSurf/XSec");
-			size_t num_wing_parts = 2*(x_sec_array.length - 1);
-
-			if(frame_data.symmetry != PlanarSymetry.none){
-				num_wing_parts = 2*(x_sec_array.length - 1);
-			}else{
-				num_wing_parts = x_sec_array.length - 1;
-			}
-			writeln("\nnum_wing_parts = ", num_wing_parts);
-
-			auto wing = new WingGeometryT!AC(
-				num_wing_parts,
-				Vec3(0.0,0.0,0.0),
-				total_wing_span
-			);
-
-			/*auto fixed_frame = frame_data.frame;
-			auto wing_name = fixed_frame.name;
-			writeln("wing_name: ", wing_name, "global position = ", fixed_frame.global_position());
-			
-			fixed_frame.name = fixed_frame.name~"fixed";
-			fixed_frame.frame_type = FrameType.connection;
-			wing.frame = new Frame(Vec3(1, 0, 0), 0, Vec3(0), fixed_frame, wing_name, FrameType.wing);
-
-			fixed_frame.children ~= wing.frame;*/
-			//writeln("frame_data.frame.local_position: ", frame_data.frame.local_position);
-			//writeln("frame_data.frame.global_position: ", frame_data.frame.global_position);
-			//wing.frame = new Frame(frame_data.frame.axis, 0, frame_data.frame.local_position, frame_data.frame.parent, frame_data.frame.name, FrameType.wing);
-			//writeln("wing frame name: ", wing.frame.name, "\tparent name: ", wing.frame.parent.name, "\t global position: ",wing.frame.global_position());
-			wing.frame = new Frame(frame_data.frame.axis, 0, frame_data.frame.local_position, frame_data.frame.parent, frame_data.frame.name, FrameType.wing);
-			writeln("wing frame name: ", wing.frame.name, "\tparent name: ", wing.frame.parent.name, "\t global position: ",wing.frame.global_position());
-
-			//frame_data.frame.parent.children ~= wing.frame;
-			wing.frame = frame_data.frame;
-			writeln("wing_parent = ", wing.frame.parent.name);
-
-			writeln("wing.frame.local_matrix = ", wing.frame.local_matrix, "\t wing.frame.global matrix = ", wing.frame.global_matrix);
-			writeln("printing global position = ", wing.frame.global_position());
-			auto wing_part_y_disct = generate_spanwise_control_points(span_elements);
-			
-			
-			writeln("pass : if(frame_data.frame.frame_type == FrameType.wing), entering for loop");
-			foreach(sec_idx, section; x_sec_array) {
-				//right now reading only one section of the wing. later will be extedned to multisection wing
-				if(sec_idx > 0 && sec_idx<2){
-					writeln("reading all the values");
-
-
-					writeln("span_elements: ", span_elements, "chord_nodes: ", chord_elements);
-					
-					// problem here!! its not passing this part
-					auto avg_chord = section.parseXPath("ParmContainer/XSec/Avg_Chord")[0].getAttribute("Value").to!double;
-					writeln("avg_chord: ", avg_chord);
-					auto root_chord = section.parseXPath("ParmContainer/XSec/Root_Chord")[0].getAttribute("Value").to!double;
-					writeln("root_chord: ", root_chord);
-					auto tip_chord = section.parseXPath("ParmContainer/XSec/Tip_Chord")[0].getAttribute("Value").to!double;
-					writeln("tip_chord: ", tip_chord);
-					auto sweep = section.parseXPath("ParmContainer/XSec/Sweep")[0].getAttribute("Value").to!double;
-					writeln("sweep: ", sweep);
-					auto sweep_location = section.parseXPath("ParmContainer/XSec/Sweep_Location")[0].getAttribute("Value").to!double;
-					writeln("sweep_location: ", sweep_location);
-					auto wing_part_span = section.parseXPath("ParmContainer/XSec/Span")[0].getAttribute("Value").to!double;					
-					writeln("wing_part_span: ", wing_part_span);
-					//wing_part_y_disct = 2*wing_part_span*wing_part_y_disct; 
-
-					auto LE_sweep = x_sec_array[sec_idx-1].parseXPath("ParmContainer/XSec/OutLESweep")[0].getAttribute("Value").to!double;
-					auto TE_sweep = x_sec_array[sec_idx-1].parseXPath("ParmContainer/XSec/OutTESweep")[0].getAttribute("Value").to!double;
-
-					writeln("LE_sweep: ", LE_sweep);
-					writeln("TE_sweep: ", TE_sweep);
-
-					camber = section.parseXPath("XSec/XSecCurve/ParmContainer/XSecCurve/Camber")[0].getAttribute("Value").to!double;
-					writeln("camber: ", camber);
-
-					Vec3 wing_root_origin = Vec3(0.0,0.0,0.0);
-
-					auto lambda = tip_chord/root_chord;
-
-					double[] chord_dist = wing_part_y_disct.map!(y => root_chord * (1 - (1- lambda)*2.0* y)).array;
-					double[] sweep_dist = wing_part_y_disct.map!(y => sweep).array;
-					double[] twist_dist = wing_part_y_disct.map!(y => 0.0).array;
-					double[] y_dist = wing_part_y_disct.map!(y => 2*wing_part_span*y).array;
-
-					writeln("chord = ", chord_dist);
-					writeln("sweep = ", sweep_dist);
-					writeln("twist = ", twist_dist);
-					writeln("y_dist = ", y_dist);
-					auto loc = Location.right;
-
-					if(num_wing_parts == 1){
-						wing.wing_parts[0] = WingPartGeometryT!AC(
-							span_elements,
-							chord_elements,
-							wing_root_origin,
-							avg_chord,
-							root_chord,
-							tip_chord,
-							LE_sweep,
-							TE_sweep,
-							wing_part_span,
-							loc
-						);
-					}else{
-						loc = Location.left;
-
-						wing.wing_parts[0] = WingPartGeometryT!AC(
-							span_elements,
-							chord_elements,
-							wing_root_origin,
-							avg_chord,
-							root_chord,
-							tip_chord,
-							LE_sweep,
-							TE_sweep,
-							wing_part_span,
-							loc
-						);
-
-						loc = Location.right;
-						wing.wing_parts[1] = WingPartGeometryT!AC(
-							span_elements,
-							chord_elements,
-							wing_root_origin,
-							avg_chord,
-							root_chord,
-							tip_chord,
-							LE_sweep,
-							TE_sweep,
-							wing_part_span,
-							loc
-						);
-					}
-
-					foreach(wp_idx; 0..num_wing_parts){
-						wing.wing_parts[wp_idx].set_geometry_array!"y_span"(y_dist);
-						wing.wing_parts[wp_idx].set_geometry_array!"chord"(chord_dist);
-						wing.wing_parts[wp_idx].set_geometry_array!"sweep"(sweep_dist);
-						wing.wing_parts[wp_idx].set_geometry_array!"twist"(twist_dist);
-					}
-
-					writeln("done reading the value of one wing");
-				}
-				writeln("Pass: Searched all wing parts");
-				
-			}
-			
-			writeln("Wing section lenght = ", wing.wing_parts.length);
-			set_wing_ctrl_pt_geometry(wing, span_elements, chord_elements, camber);
-
-			wings ~= wing;
-		}
-		writeln("about to return wing object");
-		return wings;
-	}
-
 	ac.root_frame = new Frame(Vec3(0, 0, 1), 0, Vec3(0, 0, 0), null, "aircraft", "aircraft");
+
+	// Components without a parent hang off the aircraft's root frame.
+	Frame* frame_of(string id) {
+		return id in geom_dict ? geom_dict[id].frame : ac.root_frame;
+	}
+
+	void attach_children(string id) {
+		foreach(child_id; geom_dict[id].child_ids) {
+			auto child_frame = geom_dict[child_id].frame;
+			child_frame.parent = geom_dict[id].frame;
+			geom_dict[id].frame.children ~= child_frame;
+			attach_children(child_id);
+		}
+	}
+
+	foreach(comp_id, ref root_component; root_components) {
+		root_component.frame.parent = ac.root_frame;
+		ac.root_frame.children ~= root_component.frame;
+		attach_children(comp_id);
+	}
+	ac.root_frame.update(Mat4.identity);
+
+	// A mirror plane in global coordinates: its unit normal and its offset along it.
+	Vec4 mirror_plane(string origin_id, PlanarSymetry symmetry) {
+		immutable size_t axis = symmetry == PlanarSymetry.xy ? 2 : (symmetry == PlanarSymetry.xz ? 1 : 0);
+		auto m = frame_of(origin_id).global_matrix;
+		return Vec4(
+			m[0, axis], m[1, axis], m[2, axis],
+			m[0, axis]*m[0, 3] + m[1, axis]*m[1, 3] + m[2, axis]*m[2, 3]
+		);
+	}
+
+	bool same_plane(Vec4 a, Vec4 b) {
+		immutable double side = a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+		return abs(abs(side) - 1.0) < 1.0e-9 && abs(a[3] - sgn(side)*b[3]) < 1.0e-6;
+	}
+
+	bool on_plane(string id, Vec4 plane) {
+		auto position = geom_dict[id].frame.global_position;
+		return abs(plane[0]*position[0] + plane[1]*position[1] + plane[2]*position[2] - plane[3]) < 1.0e-6;
+	}
+
+	// OpenVSP numbers the origin of the mirror plane 0 for the global origin, 1 for
+	// the component itself, 2 for its parent and so on.
+	string symmetry_origin(string id) {
+		string origin_id = geom_dict[id].symmetry_parent == 0 ? "NONE" : id;
+		foreach(_; 1..geom_dict[id].symmetry_parent) {
+			origin_id = origin_id in geom_dict ? geom_dict[origin_id].parent_id : "NONE";
+		}
+		return origin_id;
+	}
+
+	Frame*[string] mirrored_frames;
+
+	// Builds the mirror image of a component's frame, along with those of the
+	// components between it and origin_id, whose frame the mirror plane is fixed to.
+	// Moving a mirrored parent then moves the mirrored child, like the originals.
+	Frame* mirror_frame(string id, string origin_id, PlanarSymetry symmetry) {
+		if(id == origin_id) {
+			return frame_of(id);
+		}
+
+		auto key = id~"/"~origin_id~"/"~symmetry.to!string;
+		if(key in mirrored_frames) {
+			return mirrored_frames[key];
+		}
+
+		// Mirroring alone would leave the frame left handed. Also mirroring the
+		// frame's own coordinates makes it right handed again. Rotors always use
+		// their local xz plane for that, which keeps the thrust axis mirrored.
+		PlanarSymetry local_mirror(string _id) {
+			return _id != origin_id && geom_dict[_id].frame.frame_type == FrameType.rotor ? PlanarSymetry.xz : symmetry;
+		}
+
+		auto frame = geom_dict[id].frame;
+		auto parent_id = geom_dict[id].parent_id in geom_dict ? geom_dict[id].parent_id : "NONE";
+		auto parent = mirror_frame(parent_id, origin_id, symmetry);
+
+		// The mirror image of a rotation turns by the same angle about this axis.
+		auto axis = symmetry_mats[symmetry]*Vec4(-frame.axis[0], -frame.axis[1], -frame.axis[2], 0);
+
+		auto mirrored = new Frame(Vec3(axis[0], axis[1], axis[2]), 0, Vec3(0), parent, frame.name~"_symmetry", FrameType.connection);
+		mirrored.local_matrix = symmetry_mats[local_mirror(parent_id)]*frame.local_matrix*symmetry_mats[local_mirror(id)];
+		parent.children ~= mirrored;
+		mirrored.update(parent.global_matrix);
+		mirrored_frames[key] = mirrored;
+		return mirrored;
+	}
+
+	// The frame of a rotor's copy, or null if it has none. As in OpenVSP, only a
+	// component's own symmetry setting copies it, not that of its parent.
+	Frame* mirrored_rotor_frame(string id) {
+		immutable symmetry = geom_dict[id].symmetry;
+		if(symmetry == PlanarSymetry.none) {
+			return null;
+		}
+
+		auto origin_id = symmetry_origin(id);
+		if(origin_id == id) {
+			writeln("Ignoring the symmetry of ", geom_dict[id].frame.name, ": it is mirrored onto itself");
+			return null;
+		}
+		enforce(
+			!(origin_id in geom_dict) || geom_dict[origin_id].frame.frame_type != FrameType.rotor,
+			"OpenCOPTER does not support symmetry about a propeller. Component: "~geom_dict[id].frame.name
+		);
+
+		auto plane = mirror_plane(origin_id, symmetry);
+		if(on_plane(id, plane)) {
+			writeln("Ignoring the symmetry of ", geom_dict[id].frame.name, ": it is mirrored onto itself");
+			return null;
+		}
+
+		// Components often name different ancestors for what is the same plane. Fix the
+		// copy to the closest one, so that they all share the frames in between.
+		auto closest_id = geom_dict[id].parent_id;
+		while(closest_id in geom_dict && (geom_dict[closest_id].frame.frame_type == FrameType.rotor || !same_plane(mirror_plane(closest_id, symmetry), plane))) {
+			closest_id = geom_dict[closest_id].parent_id;
+		}
+		if(!(closest_id in geom_dict)) {
+			closest_id = "NONE";
+			enforce(same_plane(mirror_plane(closest_id, symmetry), plane), "Could not find the symmetry plane. Component: "~geom_dict[id].frame.name);
+		}
+		return mirror_frame(id, closest_id, symmetry);
+	}
+
+	RotorGeometryT!AC* build_oc_rotor(VspFrameData* frame_data, Frame* fixed_frame) {
+		// add blades
+		auto num_blades = frame_data.xml_node.parseXPath("ParmContainer/Design/NumBlade")[0].getAttribute("Value").to!double.to!size_t;
+		auto R = 0.5*frame_data.xml_node.parseXPath("ParmContainer/Design/Diameter")[0].getAttribute("Value").to!double;
+		auto c_ave = frame_data.xml_node.parseXPath("ParmContainer/Design/Chord")[0].getAttribute("Value").to!double*R;
+		auto solidity = frame_data.xml_node.parseXPath("ParmContainer/Design/Solidity")[0].getAttribute("Value").to!double;
+
+		auto r_c = frame_data.xml_node.parseXPath("PropellerGeom/Chord/ParmContainer/Chord/r_0")[0].getAttribute("Value").to!double;
+		auto r = generate_radius_points(elements, r_c);
+
+		auto chord_curve_points = frame_data.xml_node.parseXPath("PropellerGeom/Chord/PCurve/NumPts")[0].getCData().to!double.to!size_t;
+		auto chord_curve_type = frame_data.xml_node.parseXPath("PropellerGeom/Chord/ParmContainer/Chord/CrvType")[0].getAttribute("Value").to!double.to!int.to!CurveType;
+
+		double[] chord_values = 
+			iota(0, chord_curve_points).
+			map!(a => frame_data.xml_node.parseXPath("PropellerGeom/Chord/ParmContainer/Chord/crd_"~a.to!string)[0].getAttribute("Value").to!double).
+			array;
+
+		double[] chord_points = 
+			iota(0, chord_curve_points).
+			map!(a => frame_data.xml_node.parseXPath("PropellerGeom/Chord/ParmContainer/Chord/r_"~a.to!string)[0].getAttribute("Value").to!double).
+			array;
+
+		double[] chord = interp_map[chord_curve_type](chord_points, chord_values, r);
+
+		auto twist_curve_points = frame_data.xml_node.parseXPath("PropellerGeom/Twist/PCurve/NumPts")[0].getCData().to!double.to!size_t;
+		auto twist_curve_type = frame_data.xml_node.parseXPath("PropellerGeom/Twist/ParmContainer/Twist/CrvType")[0].getAttribute("Value").to!double.to!int.to!CurveType;
+
+		double[] twist_values = 
+			iota(0, twist_curve_points).
+			map!(a => frame_data.xml_node.parseXPath("PropellerGeom/Twist/ParmContainer/Twist/tw_"~a.to!string)[0].getAttribute("Value").to!double*(PI/180.0).to!double).
+			array;
+
+		double[] twist_points = 
+			iota(0, twist_curve_points).
+			map!(a => frame_data.xml_node.parseXPath("PropellerGeom/Twist/ParmContainer/Twist/r_"~a.to!string)[0].getAttribute("Value").to!double).
+			array;
+
+		double[] twist = interp_map[twist_curve_type](twist_points, twist_values, r);
+
+		auto sweep_curve_points = frame_data.xml_node.parseXPath("PropellerGeom/Sweep/PCurve/NumPts")[0].getCData().to!double.to!size_t;
+		auto sweep_curve_type = frame_data.xml_node.parseXPath("PropellerGeom/Sweep/ParmContainer/Sweep/CrvType")[0].getAttribute("Value").to!double.to!int.to!CurveType;
+
+		double[] sweep_values = 
+			iota(0, sweep_curve_points).
+			map!(a => -frame_data.xml_node.parseXPath("PropellerGeom/Sweep/ParmContainer/Sweep/sw_"~a.to!string)[0].getAttribute("Value").to!double*(PI/180.0).to!double).
+			array;
+
+		double[] sweep_points = 
+			iota(0, sweep_curve_points).
+			map!(a => frame_data.xml_node.parseXPath("PropellerGeom/Sweep/ParmContainer/Sweep/r_"~a.to!string)[0].getAttribute("Value").to!double).
+			array;
+
+		double[] sweep = interp_map[sweep_curve_type](sweep_points, sweep_values, r);
+		double[] xi_p = sweep.map!(s => tan(s)).array;
+		debug writeln("r = ", r, ";");
+		debug writeln("xi_p = ", xi_p, ";");
+		debug writeln("sweep = ", sweep, ";");
+		debug writeln("twist = ", twist, ";");
+		debug writeln("chord = ", chord, ";");
+
+		double[] r_edges = new double[elements + 1];
+
+		r_edges[0] = r_c;
+
+		foreach(r_idx; 0..elements) {
+			immutable d = r[r_idx] - r_edges[r_idx];
+			r_edges[r_idx + 1] = r[r_idx] + d;
+		}
+
+		double[] r_delta = iota(0, elements).map!(i => r_edges[i + 1] - r_edges[i]).array;
+
+		double[] xi = new double[elements];
+
+		xi[] = r_delta[]*xi_p[];
+		foreach(x_idx, ref x; xi) {
+			if(x_idx == 0) {
+				x = 0;//xi_p[x_idx]*r_delta[x_idx];
+			} else {
+				x = xi_p[x_idx]*(r[x_idx] - r[x_idx - 1]) + xi[x_idx - 1];
+			}
+			// auto tmp = new double[x_idx];
+			// tmp[] = r_delta[0..x_idx]*xi_p[0..x_idx];
+			// x = sum(tmp);
+		}
+
+		debug writeln("xi = ", xi, ";");
+
+		auto rotor = new RotorGeometryT!AC(
+			num_blades,
+			Vec3(0),
+			R,
+			solidity
+		);
+
+		auto rotor_name = fixed_frame.name;
+		fixed_frame.name = fixed_frame.name~"_fixed";
+		fixed_frame.frame_type = FrameType.connection;
+		rotor.frame = new Frame(Vec3(1, 0, 0), 0, Vec3(0), fixed_frame, rotor_name, FrameType.rotor);
+
+		writeln("rotor frame name: ", rotor.frame.name, "\tparent name: ", rotor.frame.parent.name, "\t global position: ",fixed_frame.global_position());
+
+		fixed_frame.children ~= rotor.frame;
+
+		foreach(b_idx; 0..num_blades) {
+			double azimuth = (b_idx.to!double/num_blades.to!double)*2.0*PI;
+
+			auto blade_frame = new Frame(Vec3(0, 0, 1), azimuth, Vec3(0), rotor.frame, rotor.frame.name~"_blade_"~b_idx.to!string, FrameType.blade);
+
+			auto af_model = new ThinAirfoil(0.0);
+			size_t[2] extent = [0, elements - 1];
+
+			auto blade_airfoil = new BladeAirfoil([af_model], [extent]);
+
+			rotor.blades[b_idx] = BladeGeometryT!AC(
+				elements,
+				azimuth,
+				c_ave,
+				blade_airfoil,
+				0
+			);
+
+			rotor.blades[b_idx].frame = blade_frame;
+
+			rotor.blades[b_idx].set_geometry_array!"r"(r);
+			rotor.blades[b_idx].set_geometry_array!"twist"(twist);
+			rotor.blades[b_idx].set_geometry_array!"chord"(chord);
+			rotor.blades[b_idx].set_geometry_array!"sweep"(sweep);
+			rotor.blades[b_idx].set_geometry_array!"xi"(xi);
+			rotor.blades[b_idx].set_geometry_array!"xi_p"(xi_p);
+			rotor.blades[b_idx].blade_length = R*(1.0 - r_c);
+			compute_blade_vectors(rotor.blades[b_idx]);
+			
+			writeln("blade_geom.chunks.length: ", rotor.blades[b_idx].chunks.length);
+
+			writeln("rotor.blades[b_idx].chunks.length: ", rotor.blades[b_idx].chunks.length);
+
+			rotor.frame.children.length++;
+			rotor.frame.children[$-1] = blade_frame;
+		}
+
+		return rotor;
+	}
+
+	WingGeometryT!AC* build_oc_wing(VspFrameData* frame_data) {
+		// read full wing properties
+
+		double camber = 0.0;
+		//writeln("xml_node: ", frame_data.xml_node.parseXPath("WingGeom/ParmContainer/WingGeom/TotalSpan"));
+		auto total_wing_span = frame_data.xml_node.parseXPath("ParmContainer/WingGeom/TotalSpan")[0].getAttribute("Value").to!double;
+		auto total_projected_span = frame_data.xml_node.parseXPath("ParmContainer/WingGeom/TotalProjectedSpan")[0].getAttribute("Value").to!double;
+		auto total_AR = frame_data.xml_node.parseXPath("ParmContainer/WingGeom/TotalAR")[0].getAttribute("Value").to!double;
+		auto total_area = frame_data.xml_node.parseXPath("ParmContainer/WingGeom/TotalArea")[0].getAttribute("Value").to!double;
+
+		writeln("total_wing_span = ", total_wing_span, "\t total_AR = ", total_AR, "\t total_area = ", total_area);
+
+		// add wingparts
+
+		auto x_sec_array = frame_data.xml_node.parseXPath("WingGeom/XSecSurf/XSec");
+		size_t num_wing_parts = 2*(x_sec_array.length - 1);
+
+		if(frame_data.symmetry != PlanarSymetry.none){
+			num_wing_parts = 2*(x_sec_array.length - 1);
+		}else{
+			num_wing_parts = x_sec_array.length - 1;
+		}
+		writeln("\nnum_wing_parts = ", num_wing_parts);
+
+		auto wing = new WingGeometryT!AC(
+			num_wing_parts,
+			Vec3(0.0,0.0,0.0),
+			total_wing_span
+		);
+
+		wing.frame = frame_data.frame;
+		auto wing_part_y_disct = generate_spanwise_control_points(span_elements);
+		
+		
+		writeln("pass : if(frame_data.frame.frame_type == FrameType.wing), entering for loop");
+		foreach(sec_idx, section; x_sec_array) {
+			//right now reading only one section of the wing. later will be extedned to multisection wing
+			if(sec_idx > 0 && sec_idx<2){
+				writeln("reading all the values");
+
+
+				writeln("span_elements: ", span_elements, "chord_nodes: ", chord_elements);
+				
+				// problem here!! its not passing this part
+				auto avg_chord = section.parseXPath("ParmContainer/XSec/Avg_Chord")[0].getAttribute("Value").to!double;
+				writeln("avg_chord: ", avg_chord);
+				auto root_chord = section.parseXPath("ParmContainer/XSec/Root_Chord")[0].getAttribute("Value").to!double;
+				writeln("root_chord: ", root_chord);
+				auto tip_chord = section.parseXPath("ParmContainer/XSec/Tip_Chord")[0].getAttribute("Value").to!double;
+				writeln("tip_chord: ", tip_chord);
+				auto sweep = section.parseXPath("ParmContainer/XSec/Sweep")[0].getAttribute("Value").to!double;
+				writeln("sweep: ", sweep);
+				auto sweep_location = section.parseXPath("ParmContainer/XSec/Sweep_Location")[0].getAttribute("Value").to!double;
+				writeln("sweep_location: ", sweep_location);
+				auto wing_part_span = section.parseXPath("ParmContainer/XSec/Span")[0].getAttribute("Value").to!double;					
+				writeln("wing_part_span: ", wing_part_span);
+				//wing_part_y_disct = 2*wing_part_span*wing_part_y_disct; 
+
+				auto LE_sweep = x_sec_array[sec_idx-1].parseXPath("ParmContainer/XSec/OutLESweep")[0].getAttribute("Value").to!double;
+				auto TE_sweep = x_sec_array[sec_idx-1].parseXPath("ParmContainer/XSec/OutTESweep")[0].getAttribute("Value").to!double;
+
+				writeln("LE_sweep: ", LE_sweep);
+				writeln("TE_sweep: ", TE_sweep);
+
+				camber = section.parseXPath("XSec/XSecCurve/ParmContainer/XSecCurve/Camber")[0].getAttribute("Value").to!double;
+				writeln("camber: ", camber);
+
+				Vec3 wing_root_origin = Vec3(0.0,0.0,0.0);
+
+				auto lambda = tip_chord/root_chord;
+
+				double[] chord_dist = wing_part_y_disct.map!(y => root_chord * (1 - (1- lambda)*2.0* y)).array;
+				double[] sweep_dist = wing_part_y_disct.map!(y => sweep).array;
+				double[] twist_dist = wing_part_y_disct.map!(y => 0.0).array;
+				double[] y_dist = wing_part_y_disct.map!(y => 2*wing_part_span*y).array;
+
+				writeln("chord = ", chord_dist);
+				writeln("sweep = ", sweep_dist);
+				writeln("twist = ", twist_dist);
+				writeln("y_dist = ", y_dist);
+				auto loc = Location.right;
+
+				if(num_wing_parts == 1){
+					wing.wing_parts[0] = WingPartGeometryT!AC(
+						span_elements,
+						chord_elements,
+						wing_root_origin,
+						avg_chord,
+						root_chord,
+						tip_chord,
+						LE_sweep,
+						TE_sweep,
+						wing_part_span,
+						loc
+					);
+				}else{
+					loc = Location.left;
+
+					wing.wing_parts[0] = WingPartGeometryT!AC(
+						span_elements,
+						chord_elements,
+						wing_root_origin,
+						avg_chord,
+						root_chord,
+						tip_chord,
+						LE_sweep,
+						TE_sweep,
+						wing_part_span,
+						loc
+					);
+
+					loc = Location.right;
+					wing.wing_parts[1] = WingPartGeometryT!AC(
+						span_elements,
+						chord_elements,
+						wing_root_origin,
+						avg_chord,
+						root_chord,
+						tip_chord,
+						LE_sweep,
+						TE_sweep,
+						wing_part_span,
+						loc
+					);
+				}
+
+				foreach(wp_idx; 0..num_wing_parts){
+					wing.wing_parts[wp_idx].set_geometry_array!"y_span"(y_dist);
+					wing.wing_parts[wp_idx].set_geometry_array!"chord"(chord_dist);
+					wing.wing_parts[wp_idx].set_geometry_array!"sweep"(sweep_dist);
+					wing.wing_parts[wp_idx].set_geometry_array!"twist"(twist_dist);
+				}
+
+				writeln("done reading the value of one wing");
+			}
+			writeln("Pass: Searched all wing parts");
+			
+		}
+		
+		writeln("Wing section lenght = ", wing.wing_parts.length);
+		set_wing_ctrl_pt_geometry(wing, span_elements, chord_elements, camber);
+
+		return wing;
+	}
 
 	RotorGeometryT!AC*[] rotors;
 	WingGeometryT!AC*[] wings;
 
-	foreach(comp_id, ref root_component; root_components) {
-		ac.root_frame.children ~= root_component.frame;
-		root_component.frame.parent = ac.root_frame;
-			
-		rotors ~= build_oc_rotor(&root_component, null, false, false);
-		wings ~= build_oc_wing(&root_component, null, false, false);
+	void build_component(string id) {
+		foreach(child_id; geom_dict[id].child_ids) {
+			build_component(child_id);
+		}
 
-		foreach(child; root_component.frame.children){
-			writeln("\nroot component children = ", child.name);
+		auto component = id in geom_dict;
+		if(component.frame.frame_type == FrameType.rotor) {
+			// Find the copy first: building a rotor changes the type of its frame.
+			auto mirrored = mirrored_rotor_frame(id);
+			rotors ~= build_oc_rotor(component, component.frame);
+			if(mirrored !is null) {
+				rotors ~= build_oc_rotor(component, mirrored);
+			}
+		} else if(component.frame.frame_type == FrameType.wing) {
+			if(component.symmetry != PlanarSymetry.none && !on_plane(id, mirror_plane(symmetry_origin(id), component.symmetry))) {
+				writeln("Warning: the root of ", component.frame.name, " is not on its symmetry plane. OpenCOPTER joins both halves at the root, so the mirrored half is in the wrong place");
+			}
+			wings ~= build_oc_wing(component);
 		}
 	}
 
-	if (wings.length > 0){
-		writeln("number of wing parts in wing: ", wings[0].wing_parts.length);
-		writeln("wing frame: ", wings[0].frame.name);
-	}
-	if (rotors.length > 0){
-		writeln("rotors.length: ", rotors.length);
-		writeln("rotors[$-1].blades[$-1].chunks.length: ", rotors[$-1].blades[$-1].chunks.length);
+	foreach(comp_id, ref root_component; root_components) {
+		build_component(comp_id);
 	}
 
 	ac.rotors = new RotorGeometryT!AC[rotors.length];
@@ -1047,4 +1012,102 @@ unittest {
 unittest {
 	// The VSP loader accepts element counts that are not whole chunks.
 	create_aircraft_from_vsp!(ArrayContainer.none)("./oc_fly/example/prop_wing_geom_2.vsp3", 45);
+}
+
+unittest {
+	// Rotors are mirrored about their symmetry plane, not about their parent, and
+	// the wing they hang off keeps both halves and its place in the frame tree.
+	import std.file : remove, tempDir, write;
+	import std.path : buildPath;
+	import std.process : thisProcessID;
+
+	immutable evtol = "./oc_fly/example/test_evtol.vsp3";
+
+	// The same aircraft, but with each symmetry origin given as what the ancestor one
+	// generation down is attached to.
+	auto attach_evtol = readText(evtol).replace(`<Sym_Ancestor_Origin_Flag Value="0.0`, `<Sym_Ancestor_Origin_Flag Value="1.0`);
+	foreach(ancestor; 2..5) {
+		attach_evtol = attach_evtol.replace(`<Sym_Ancestor Value="`~ancestor.to!string~`.0`, `<Sym_Ancestor Value="`~(ancestor - 1).to!string~`.0`);
+	}
+	immutable attach_file = buildPath(tempDir, "opencopter_attach_"~thisProcessID.to!string~".vsp3");
+	write(attach_file, attach_evtol);
+	scope(exit) remove(attach_file);
+
+	foreach(filename; [evtol, attach_file]) {
+		auto ac = create_aircraft_from_vsp!(ArrayContainer.none)(filename);
+		assert(ac.rotors.length == 4);
+
+		void check_mirrored() {
+			foreach(i; [0, 2]) {
+				auto a = ac.rotors[i].frame;
+				auto b = ac.rotors[i + 1].frame;
+				assert(b.name == a.name~"_symmetry");
+				// Position and thrust axis are mirrored in y, and the frames are right handed.
+				foreach(col; [3, 2]) {
+					foreach(row; 0..3) {
+						immutable double side = row == 1 ? -1 : 1;
+						assert(abs(b.global_matrix[row, col] - side*a.global_matrix[row, col]) < 1.0e-12);
+					}
+				}
+				auto m = b.global_matrix;
+				immutable double det =
+					m[0, 0]*(m[1, 1]*m[2, 2] - m[1, 2]*m[2, 1])
+					- m[0, 1]*(m[1, 0]*m[2, 2] - m[1, 2]*m[2, 0])
+					+ m[0, 2]*(m[1, 0]*m[2, 1] - m[1, 1]*m[2, 0]);
+				assert(abs(det - 1.0) < 1.0e-12);
+			}
+		}
+		check_mirrored();
+		assert(abs(ac.rotors[0].frame.global_position[1] - 1.603) < 1.0e-9);
+
+		// The copies stay mirrored when hinges, or the wing, are moved the same way.
+		Frame* find(Frame* frame, string name) {
+			if(frame.name == name) {
+				return frame;
+			}
+			foreach(child; frame.children) {
+				if(auto found = find(child, name)) {
+					return found;
+				}
+			}
+			return null;
+		}
+		foreach(name; ["HingeGeom", "HingeGeom_symmetry", "WingGeom"]) {
+			auto frame = find(ac.root_frame, name);
+			assert(frame !is null);
+			frame.set_rotation(frame.axis, -PI/3.0);
+		}
+		ac.root_frame.update(Mat4.identity);
+		check_mirrored();
+
+		assert(ac.wings.length == 1);
+		assert(ac.wings[0].wing_parts.length == 2);
+		assert(ac.wings[0].frame == find(ac.root_frame, "WingGeom"));
+		assert(abs(ac.wings[0].frame.global_position[0] - 1.516) < 1.0e-3);
+	}
+}
+
+unittest {
+	// A rotor without a parent and with OpenVSP's default symmetry origin is mirrored
+	// about the global plane.
+	import std.file : remove, tempDir, write;
+	import std.path : buildPath;
+	import std.process : thisProcessID;
+
+	auto vsp = readText("./oc_fly/example/single_rotor_geom.vsp3")
+		.replace(`<Sym_Ancestor_Origin_Flag Value="0.0`, `<Sym_Ancestor_Origin_Flag Value="1.0`)
+		.replace(`<Sym_Planar_Flag Value="0.0`, `<Sym_Planar_Flag Value="2.0`);
+	immutable filename = buildPath(tempDir, "opencopter_root_"~thisProcessID.to!string~".vsp3");
+	write(filename, vsp);
+	scope(exit) remove(filename);
+
+	auto ac = create_aircraft_from_vsp!(ArrayContainer.none)(filename);
+	assert(ac.rotors.length == 2);
+	assert(ac.rotors[1].frame.name == ac.rotors[0].frame.name~"_symmetry");
+	foreach(i, y; [0.5, -0.5]) {
+		auto position = ac.rotors[i].frame.global_position;
+		assert(abs(position[0] - 1.0) < 1.0e-12);
+		assert(abs(position[1] - y) < 1.0e-12);
+		assert(abs(position[2] - 2.0) < 1.0e-12);
+	}
 }
