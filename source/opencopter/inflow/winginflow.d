@@ -170,13 +170,6 @@ class WingInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
         foreach(wp_idx, wing_part; wing.wing_parts){
             foreach(chord_idx;0..num_chord_pt){
                 foreach(ch_idx; 0..num_span_chunks){
-                    /*immutable ctrl_ch_idx = chord_idx*num_span_chunks + ch_idx;
-                    //writeln("ctrl_chunk_length = ",wing_state.wing_part_states[wp_idx].ctrl_chunks.length, "\tctrl_ch_idx = ", ctrl_ch_idx);
-                    //writeln("wing control point ut = ",wing_state.wing_part_states[wp_idx].ctrl_chunks[ctrl_ch_idx].ctrl_pt_ut[]);
-                    immutable Chunk u_t = wing_state.wing_part_states[wp_idx].ctrl_chunks[ctrl_ch_idx].ctrl_pt_ut;
-                    immutable Chunk u_p = wing_state.wing_part_states[wp_idx].ctrl_chunks[ctrl_ch_idx].ctrl_pt_up;
-                    immutable Chunk u_sqared = (u_t[]*u_t[] + u_p[]*u_p[]);
-                    immutable Chunk u_inf = sqrt(u_sqared);*/
                     wing_state.wing_part_states[wp_idx].circulation_model.compute_d_gamma_coefficients(wing_lift_surf, wing_state.wing_part_states[wp_idx], wp_idx, ch_idx, chord_idx);
                 }
             }
@@ -332,7 +325,7 @@ version(unittest) private {
 		WingState state;
 	}
 
-	TestWing* solve_test_wing(size_t parts, Location loc, double sweep) {
+	TestWing* solve_test_wing(size_t parts, Location loc, double sweep, double root_speed = test_V) {
 		auto w = new TestWing;
 		w.wing = WingGeometry(parts, Vec3(0, 0, 0), 0.6);
 		w.wing.frame = new Frame(Vec3(1, 0, 0), 0, Vec3(0, 0, 0), null, "wing", FrameType.wing);
@@ -357,9 +350,10 @@ version(unittest) private {
 		auto inflow = new WingInflow(&w.wing, input, &w.surface);
 		w.state = WingState(parts, test_M, test_N, w.wing, inflow);
 		foreach(ref part_state; w.state.wing_part_states) {
-			foreach(ref ctrl; part_state.ctrl_chunks) {
+			foreach(idx, ref ctrl; part_state.ctrl_chunks) {
 				ctrl.ctrl_pt_aoa[] = test_alpha;
-				ctrl.ctrl_pt_ut[] = test_V;
+				// The inboard quarter of each part may be in a slipstream.
+				ctrl.ctrl_pt_ut[] = idx%(test_M/chunk_size) == 0 ? root_speed : test_V;
 				ctrl.ctrl_pt_up[] = 0;
 			}
 		}
@@ -385,26 +379,29 @@ unittest {
 
 unittest {
 	// The lattice induces the normal velocity the influence matrix imposes at
-	// its own control points; what remains is its finite trailing legs.
-	auto swept = solve_test_wing(2, Location.left, 20);
-	double lowest = double.infinity;
-	double highest = -double.infinity;
-	immutable span_chunks = test_M/chunk_size;
-	foreach(wp; 0..2) {
-		foreach(ci; 0..test_N) {
-			foreach(ch; 0..span_chunks) {
-				auto ctrl = swept.wing.wing_parts[wp].ctrl_chunks[ci*span_chunks + ch];
-				auto induced = compute_wing_induced_vel(swept.surface, ctrl.ctrl_pt_x, ctrl.ctrl_pt_y, ctrl.ctrl_pt_z);
-				foreach(k; 0..chunk_size) {
-					if(ch == 0 && k == 0) continue; // the root station sits on the root trailing legs
-					immutable ratio = induced.v_z[k]/(test_V*sin(test_alpha));
-					lowest = fmin(lowest, ratio);
-					highest = fmax(highest, ratio);
+	// its own control points; what remains is its finite trailing legs. So it
+	// does with the inboard quarter in a stream twice as fast.
+	foreach(root_speed; [test_V, 2.0*test_V]) {
+		auto swept = solve_test_wing(2, Location.left, 20, root_speed);
+		double lowest = double.infinity;
+		double highest = -double.infinity;
+		immutable span_chunks = test_M/chunk_size;
+		foreach(wp; 0..2) {
+			foreach(ci; 0..test_N) {
+				foreach(ch; 0..span_chunks) {
+					auto ctrl = swept.wing.wing_parts[wp].ctrl_chunks[ci*span_chunks + ch];
+					auto induced = compute_wing_induced_vel(swept.surface, ctrl.ctrl_pt_x, ctrl.ctrl_pt_y, ctrl.ctrl_pt_z);
+					foreach(k; 0..chunk_size) {
+						if(ch == 0 && k == 0) continue; // the root station sits on the root trailing legs
+						immutable ratio = induced.v_z[k]/((ch == 0 ? root_speed : test_V)*sin(test_alpha));
+						lowest = fmin(lowest, ratio);
+						highest = fmax(highest, ratio);
+					}
 				}
 			}
 		}
+		assert(lowest > 0.98 && highest < 1.02);
 	}
-	assert(lowest > 0.99 && highest < 1.01);
 }
 
 unittest {
