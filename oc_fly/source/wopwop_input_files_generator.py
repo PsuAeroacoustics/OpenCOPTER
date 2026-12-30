@@ -415,6 +415,59 @@ def loading_line_ratio(r, xi):
 		return np.concatenate(([d[0]], d[:-1] + d[1:], [d[-1]]))
 	return at_stations(dr)/at_stations(ds)
 
+# Radial stations blade_surface adds to those of the blade, for the ends.
+END_STATIONS = 4
+
+def closed_section(xsection):
+	"""An airfoil's points, from the trailing edge around the leading edge and back, with
+	the gap at the trailing edge closed in proportion to the distance from the leading edge."""
+	points = np.asarray(xsection, dtype=float)
+	nose = points[:, 0].argmin()
+	first, last = points[0, 1], points[-1, 1]
+	middle = 0.5*(first + last)
+	points[:nose + 1, 1] -= (first - middle)*points[:nose + 1, 0]
+	points[nose + 1:, 1] -= (last - middle)*points[nose + 1:, 0]
+	return points
+
+def blade_surface(xsection, r, twist, R, chord, thickness, y, omega):
+	"""The blade's surface for thickness noise, in the patch's axes: x along the span, y the
+	way the blade turns for positive omega, z up. Nodes and outward normals, each
+	section point x station x 3.
+
+	The surface has to be closed: a hole in it adds noise of its own, 1 to 2 dB in the rotor's
+	plane from the gap at the trailing edge and the open ends. So the trailing edge has no gap, and at the
+	root and the tip two more stations each cap the end: one of the end's own points, with
+	the cap's normals, and one of the points moved to the chord line.
+
+	xsection is of a NACA 0012, scaled to each station's thickness. r is over R; chord and y,
+	the quarter chord's offset, are in m.
+	"""
+	ends = np.concatenate(([0, 0], np.arange(len(r)), [len(r) - 1]*2))
+	r, twist, chord, thickness, y = (np.asarray(a, dtype=float)[ends] for a in (r, twist, chord, thickness, y))
+	section = closed_section(xsection)
+	forward = math.copysign(1.0, omega)*(0.25 - section[:, 0, None])*chord
+	up = section[:, 1, None]*chord*thickness/0.12
+	up[:, [0, -1]] = 0.0
+	tilt = math.copysign(1.0, omega)*twist
+	nodes = np.stack([
+		np.broadcast_to(R*r, forward.shape),
+		forward*np.cos(tilt) - up*np.sin(tilt) + y,
+		forward*np.sin(tilt) + up*np.cos(tilt)
+	], axis=-1)
+
+	# Vector area of each cell, half the product of its diagonals, shared among its corners.
+	area = 0.5*np.cross(nodes[1:, 1:] - nodes[:-1, :-1], nodes[:-1, 1:] - nodes[1:, :-1])
+	normals = np.zeros(nodes.shape)
+	normals[1:, 1:] += area
+	normals[1:, :-1] += area
+	normals[:-1, 1:] += area
+	normals[:-1, :-1] += area
+	# Outward: the volume the surface encloses is then positive.
+	if (area*(nodes[1:, 1:] + nodes[:-1, :-1])).sum() < 0:
+		normals = -normals
+	length = np.linalg.norm(normals, axis=-1, keepdims=True)
+	return nodes, normals/np.where(length > 0, length, 1.0)
+
 def write_wopwop_geometry(airfoil_xsection, output_path, rotor, blade, include_thickness, omega):
 	print("Building wopwop geometry")
 
@@ -425,20 +478,20 @@ def write_wopwop_geometry(airfoil_xsection, output_path, rotor, blade, include_t
 
 	r = [_r - blade.r_c for _r in r]
 
-	if omega > 0:
-		twist = get_twist(blade)
-	else:
-		twist = [-t for t in get_twist(blade)]
-
 	# The blade chord is stored over the rotor radius, as in the aerodynamics.
 	real_chord = [c*R for c in get_chord(blade)]
 	thickness = get_thickness(blade)
 
-	if omega > 0:
-		airfoil_xsection = [[0.5-p[0], -p[1]] for p in airfoil_xsection]
-
-	#real_chord = (R/AR)*np.ones(len(r))
-	blade_geom = generate_simple_constant_blade_geom(airfoil_xsection, r, twist, R, real_chord, thickness, x)
+	nodes, normals = blade_surface(airfoil_xsection, r, get_twist(blade), R, real_chord, thickness, x, omega)
+	blade_geom = GeometryData(num_nodes = nodes[..., 0].size)
+	for axis, set_nodes, set_normals in (
+		(0, blade_geom.set_x_nodes, blade_geom.set_x_normals),
+		(1, blade_geom.set_y_nodes, blade_geom.set_y_normals),
+		(2, blade_geom.set_z_nodes, blade_geom.set_z_normals)
+	):
+		# The stations run fastest.
+		set_nodes(nodes[..., axis].ravel().astype(np.float32))
+		set_normals(normals[..., axis].ravel().astype(np.float32))
 	lifting_line_geom = GeometryData(num_nodes = len(r))
 
 	lifting_line_geom.set_x_nodes([R*_r for _r in r])
@@ -466,7 +519,7 @@ def write_wopwop_geometry(airfoil_xsection, output_path, rotor, blade, include_t
 				),
 				ConstantStructuredGeometryHeader(
 					name = "blade",
-					i_max = len(r),
+					i_max = len(r) + END_STATIONS,
 					j_max = len(airfoil_xsection)
 				)
 			]
@@ -514,7 +567,7 @@ def build_wopwop_loading(rotor, blade, iterations, airfoil_xsection, output_path
 			AperiodicStructuredHeader(
 				name = "Dummy blade loading",
 				timesteps = iterations,
-				i_max = len(get_r(blade)),
+				i_max = len(get_r(blade)) + END_STATIONS,
 				j_max = len(airfoil_xsection),
 				zone = 2,
 				compute_thickness = True,

@@ -896,16 +896,16 @@ Current results (C81, `near_wake`, Huang&ndash;Peters (2,1), `r_0` 0.2, as in th
 
 | Mic | Position | Peak-to-peak, measured / oc_fly | BVISPL (6&ndash;40 BPF), measured / oc_fly | Correlation |
 |---|---|---|---|---|
-| 2 | upstream, in plane | 61.6 / 36.3 Pa | 106.7 / 102.2 dB | 0.92 |
-| 3 | upstream, 30&deg; down | 63.2 / 56.5 Pa | 107.5 / 106.8 dB | 0.74 |
-| 4 | upstream, 45&deg; down | 48.1 / 51.6 Pa | 107.0 / 107.0 dB | 0.41 |
-| 6 | advancing side, in plane | 56.0 / 35.4 Pa | 106.7 / 103.3 dB | 0.93 |
-| 7 | advancing side, 30&deg; down | 33.0 / 55.1 Pa | 103.8 / 106.7 dB | 0.52 |
-| 8 | retreating side, in plane | 40.5 / 23.0 Pa | 102.8 / 98.4 dB | 0.88 |
-| 9 | retreating side, 30&deg; down | 42.1 / 37.6 Pa | 104.7 / 104.0 dB | 0.73 |
-| 10 | retreating side, 45&deg; down | 48.1 / 36.9 Pa | 105.7 / 105.0 dB | 0.35 |
+| 2 | upstream, in plane | 61.6 / 32.9 Pa | 106.7 / 101.3 dB | 0.92 |
+| 3 | upstream, 30&deg; down | 63.2 / 55.5 Pa | 107.5 / 106.7 dB | 0.72 |
+| 4 | upstream, 45&deg; down | 48.1 / 51.7 Pa | 107.0 / 107.0 dB | 0.41 |
+| 6 | advancing side, in plane | 56.0 / 31.3 Pa | 106.7 / 102.3 dB | 0.93 |
+| 7 | advancing side, 30&deg; down | 33.0 / 55.4 Pa | 103.8 / 106.7 dB | 0.49 |
+| 8 | retreating side, in plane | 40.5 / 20.9 Pa | 102.8 / 97.5 dB | 0.89 |
+| 9 | retreating side, 30&deg; down | 42.1 / 36.4 Pa | 104.7 / 103.9 dB | 0.72 |
+| 10 | retreating side, 45&deg; down | 48.1 / 37.0 Pa | 105.7 / 105.0 dB | 0.35 |
 
-The in-plane thickness pulses line up in shape and time, but are 3&ndash;5 dB low whatever the core. The BVI pulses below the rotor have the measured sign and timing to within a few degrees; at mics 4 and 10 they arrive early, so their correlation is low. Thrust needs 0.17&deg; more collective than measured and the cyclics are 0.4&ndash;0.6&deg; off. The leading-edge pressure has the measured shape and the measured size of its BVI events (2.75 against 2.88 kPa at 10&ndash;60/rev; correlation 0.76) but half the mean level, at a station within half a chord of the tip.
+The in-plane thickness pulses line up in shape and time, but are 4&ndash;6 dB low whatever the core. The BVI pulses below the rotor have the measured sign and timing to within a few degrees; at mics 4 and 10 they arrive early, so their correlation is low. Thrust needs 0.17&deg; more collective than measured and the cyclics are 0.4&ndash;0.6&deg; off. The leading-edge pressure has the measured shape and the measured size of its BVI events (2.75 against 2.88 kPa at 10&ndash;60/rev; correlation 0.76) but half the mean level, at a station within half a chord of the tip.
 
 Over the five microphones below the rotor (3, 4, 7, 9, 10) the BVISPL error is +0.2 dB on average and 1.4 dB RMS, most of it microphone 7's +2.9 dB. With a single rolled-up tip vortex it was &minus;0.2 and 1.9 dB with the core that fits this case, 0.5 chord, and the leading-edge pressure had half the measured BVI content (1.5 kPa). `ols_trim.py run --core` sets the core. The section data are the generic NACA 0012 deck, and the digitized records undersample the sharpest spikes, so the measured levels are if anything low.
 
