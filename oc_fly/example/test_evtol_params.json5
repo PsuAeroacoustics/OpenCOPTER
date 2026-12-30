@@ -60,7 +60,7 @@
 				{
 					frame: "LiftRotor_symmetry",
 					blade_element_func: "rotation",
-					omega: 200
+					omega: -200 // mirrored, so it spins the other way
 				},
 				{
 					frame: "CruiseProp",
@@ -70,7 +70,7 @@
                 {
 					frame: "CruiseProp_symmetry",
 					blade_element_func: "rotation",
-					omega: 200
+					omega: -200 // mirrored, so it spins the other way
 				},
 				{
 					frame: "HingeGeom",
