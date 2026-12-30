@@ -605,6 +605,10 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 	wake_trail_iterations = max(actual_wake_history)
 
 	convergence_type, convergence_orientation = convergence_settings(computational_parameters)
+	# Whole revolutions, of the slowest rotor: the results are recorded by the revolution.
+	run_for = math.ceil(flight_condition['run_for']) if convergence_type == 'run_for' else None
+	# A run that does not meet its criterion by this revolution goes on to its results as it is.
+	max_revolutions = float(computational_parameters.get('max_revolutions', max(200, 3*(wake_trail_iterations/iter_per_rev + 2))))
 
 	if 'psi_3' in flight_condition:
 		psi_3 = flight_condition['psi_3']*(math.pi/180.0)
@@ -688,7 +692,7 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 			#print("iteration: ", iteration)
 			if (iteration > 0) and (iteration % int(convergence_rev_multiple*iter_per_rev) == 0):
 				#print("rev = ", iteration/iter_per_rev)
-				max_l2 = 1000
+				max_l2 = 0 if convergence_type == 'trim' else 1000
 				for rotor_idx in range(num_rotors):
 					if convergence_type == 'wake':
 						wake_points = []
@@ -713,7 +717,7 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 						C_Mx_delta = np.abs(average_C_Mx_arrays[rotor_idx][iteration % C_T_len[rotor_idx]] - last_C_Mx[rotor_idx])
 						C_My_delta = np.abs(average_C_My_arrays[rotor_idx][iteration % C_T_len[rotor_idx]] - last_C_My[rotor_idx])
 
-						max_l2 = max([C_T_delta, C_Mx_delta, C_My_delta])
+						max_l2 = max([max_l2, C_T_delta, C_Mx_delta, C_My_delta])
 
 						last_C_T[rotor_idx] = average_C_T_arrays[rotor_idx][iteration % C_T_len[rotor_idx]]
 						last_C_Mx[rotor_idx] = average_C_Mx_arrays[rotor_idx][iteration % C_T_len[rotor_idx]]
@@ -725,10 +729,15 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 
 					converged = True
 
-			if  convergence_type == 'run_for':
-				if iteration/iter_per_rev == flight_condition['run_for']:
+			if convergence_type == 'run_for':
+				if not converged and iteration >= run_for*iter_per_rev:
 					converged = True
 					print("converged = ", converged)
+			elif not converged and iteration >= max_revolutions*iter_per_rev:
+				converged = True
+				message = f"NOT CONVERGED after {max_revolutions:g} revolutions (max_revolutions): convergence_type '{convergence_type}' last changed by {max_l2}, above {computational_parameters['convergence_criteria']}; going on to the results"
+				print(message)
+				log_file.write(message + "\n")
 
 			#if iteration % 1 == 0:
 			if iteration % iter_per_rev == 0:
@@ -887,7 +896,7 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 			# 			len1 = vehicle.wake_history.history[0].rotor_wakes[rotor_idx].interaction_perRotor[rotor_idx_2].blade_vortex_interaction.length()
 			# 			len2 = vehicle.wake_history.history[0].rotor_wakes[rotor_idx].interaction_perRotor[rotor_idx_2].blade_vortex_interaction[blade_idx].tip_vortex_interaction.length()
 			
-			if math.isnan(vehicle.ac_state.rotor_states[0].C_T):
+			if any(math.isnan(rotor_state.C_T) for rotor_state in vehicle.ac_state.rotor_states):
 				raise FloatingPointError("Simulation failed: Encountered NaN in rotor thrust")
 			
 			average_F_arrays[0,iteration % C_T_len.max()] = vehicle.ac_state.forces[0]

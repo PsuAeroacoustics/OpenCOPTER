@@ -570,7 +570,8 @@ The ```computational_parameters``` object has the following fields. Those not ma
 | ```shed_release_angle``` | The azimuth angle, degrees, between releases of a shed filament; at least ```d_psi``` |
 | ```r_0``` | An array with one value per rotor. The initial core radius of the tip vortices, average chords |
 | ```wake_trail_distance``` | Optional, default 4 for each. An array with one value per rotor. How far the wake is kept downstream, rotor radii; it is lengthened to pass the rotors behind it |
-| ```convergence_type``` | Optional, default `"wake"`. ```"wake"```: run until the wake repeats; ```"trim"```, until the thrust and hub moments do; ```"run_for"```, for the number of revolutions in the flight condition's ```run_for``` |
+| ```convergence_type``` | Optional, default `"wake"`. ```"wake"```: run until the wake repeats; ```"trim"```, until the thrust and hub moments of every rotor do; ```"run_for"```, for the number of revolutions in the flight condition's ```run_for``` |
+| ```max_revolutions``` | Optional, default 200, or three times the wake's length and six more if that is longer. A ```"wake"``` or ```"trim"``` run that has not converged by then says so in its log and goes on to the results |
 | ```convergence_criteria``` | The change over a revolution below which the run has converged. For ```"wake"```, the root-mean-square change of the height of the tip vortex of each rotor's first blade. It is not tested before the wake is full and two revolutions more. Needed with ```"run_for"``` too |
 | ```wake_convergence_orientation``` | Optional, default ```"z"```. The coordinate that the ```"wake"``` test compares |
 | ```convergence_rotor```, ```convergence_rev_multiple``` | Optional. The index of the only rotor the ```"wake"``` test looks at, by default all; and the revolutions between tests, default 1 |
@@ -592,7 +593,7 @@ The ```flight_conditions``` field is an array of ```flight_condition``` objects 
 | ```c_mx``` and ```c_my```, or ```Mx``` and ```My``` | Optional. Arrays of hub moment coefficients, or moments (N m), to trim the cyclic pitch to. They need ```moment_trim_const```, an array of the trim's coupling constant |
 | ```trim_mode``` | Optional. ```"collective"``` (the default) trims each rotor's collective. ```"shared_collective"``` trims one collective for each group of rotors in ```collective_groups```, to the force along the axis ```collective_force_components``` gives, and ```"rpm"``` the speed of each group. Cyclic and 3/rev pitch and the elastic twist act in ```"collective"``` only |
 | ```trim_frame``` | Optional. The name of the pitch hinge's frame. It has no effect now: the pitch is applied at each blade |
-| ```run_for``` | The revolutions of a run with ```convergence_type: "run_for"``` |
+| ```run_for``` | The revolutions of a run with ```convergence_type: "run_for"```, rounded up to whole ones |
 | ```initial_phase``` | Optional, default 0. An array of the azimuth each rotor starts at, degrees |
 | ```r_0``` | Optional. In place of the computational parameters' for this condition |
 | ```theta_3```, ```psi_3``` | Optional. Amplitude and phase of a 3/rev pitch, degrees |
