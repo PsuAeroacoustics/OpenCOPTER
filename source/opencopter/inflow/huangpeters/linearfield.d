@@ -19,10 +19,15 @@ import std.math : PI;
 
 /// x is positive upstream, z positive below the disk, as in the inflow model;
 /// lengths are in radii.
-struct LinearField {
+///
+/// angle_count is the number of angles of the two integrals, a power of 2.
+/// The angles b of the one along the whole streamline are tan(b) = tan(a)/f of
+/// equally spaced ones a, f = cos(chi)^^gathering: the greater it is, the
+/// closer they gather about 90 deg at high skew.
+struct LinearFieldT(int angle_count, double gathering) {
 	/// Angles of the two integrals. Both integrands repeat, conjugated, over
 	/// the second half circle, so half of each is evaluated.
-	enum int angles = 64;
+	enum int angles = angle_count;
 	enum int half = angles/2; /// ditto
 
 	/// The field is singular at the disk's edge and along the wake from it.
@@ -106,7 +111,7 @@ struct LinearField {
 		// cos(chi) + i sin(chi) cos(a), which peaks at a = 90 deg as the skew
 		// nears it. These are its quadrature weights, exact for as many
 		// harmonics of the rest of the integrand as there are angles.
-		skew_f = sqrt(cos_chi);
+		skew_f = gathering == 0.5 ? sqrt(cos_chi) : cos_chi^^gathering;
 		foreach(j; 0..half) {
 			immutable double t = sin_chi/(1.0 + cos_chi); // tan(chi/2)
 			double re = 1.0, im = 0.0, power = 1.0;
@@ -406,6 +411,14 @@ struct LinearField {
 	}();
 }
 
+/// For the axial component. At high skew its integrand along the whole
+/// streamline is nearly all in a peak at 90 deg.
+alias LinearField = LinearFieldT!(64, 0.5);
+
+/// For the in-plane components, whose integrand is spread around the circle
+/// besides: the angles above leave 5 to 13% at 80 to 86 deg of skew.
+alias InPlaneLinearField = LinearFieldT!(128, 0.45);
+
 /// tau_c cos(m a) + tau_s sin(m a)
 private @nogc double harmonic(long m, double cos_a, double sin_a, double tau_c, double tau_s) {
 	double c = 1.0, s = 0.0;
@@ -532,4 +545,43 @@ unittest {
 	field.velocity!(0, 3)(0.4, 0.0, 0.0, disk);
 	field.velocity!(0, 3)(0.4, 0.0, 40.0, wake);
 	assert(abs(wake[2] - 2.0*disk[2]) < 0.01*wake[2]);
+}
+
+unittest {
+	// Against sums over 2048 angles, for each term of order (4, 2) alone, over
+	// the disk and as far above and below it as the wake's first revolution.
+	import std.algorithm : max;
+	import std.math : cos, sin, sqrt;
+	static immutable long[2][9] terms = [[0, 1], [0, 3], [0, 5], [1, 2], [1, 4], [2, 3], [2, 5], [3, 4], [4, 5]];
+	auto exact = LinearFieldT!(2048, 0.5)(5);
+	auto axial = LinearField(5);
+	auto in_plane = InPlaneLinearField(5);
+	foreach(chi; [0.0, 60.0, 80.0, 84.0, 86.0, 88.0]) {
+		double worst_axial = 0, worst_in_plane = 0;
+		foreach(term; terms) {
+			void load(F)(ref F field) {
+				field.reset(sin(chi*PI/180.0), cos(chi*PI/180.0));
+				field.add(term[0], term[1], 1.0, 0.4);
+			}
+			load(exact);
+			load(axial);
+			load(in_plane);
+			double[2] error = 0, size = 0;
+			foreach(x; [-0.8, -0.4, 0.1, 0.6]) foreach(y; [-0.6, 0.25, 0.7]) foreach(z; [-0.1, 0.05, 0.15]) {
+				double[3] e, a, p;
+				exact.velocity!(0, 3)(x, y, z, e);
+				axial.velocity!(2, 3)(x, y, z, a);
+				in_plane.velocity!(0, 2)(x, y, z, p);
+				error[0] += (a[2] - e[2])^^2;
+				size[0] += e[2]^^2;
+				error[1] += (p[0] - e[0])^^2 + (p[1] - e[1])^^2;
+				size[1] += e[0]^^2 + e[1]^^2;
+			}
+			worst_axial = max(worst_axial, sqrt(error[0]/size[0]));
+			worst_in_plane = max(worst_in_plane, sqrt(error[1]/size[1]));
+		}
+		debug(accuracy) { import std.stdio; writefln("LFACC chi %2.0f axial %.4f in-plane %.4f", chi, worst_axial, worst_in_plane); }
+		assert(worst_axial < 0.05);
+		assert(worst_in_plane < 0.05);
+	}
 }

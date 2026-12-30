@@ -958,7 +958,7 @@ package Chunk[2] in_plane_inflow_at_impl(ArrayContainer AC, C)(HuangPetersInflow
 	foreach(e; 0..chunk_size) {
 		if(x[e].isNaN || y[e].isNaN || z[e].isNaN) continue;
 		double[3] v = void;
-		infl.linear_field.velocity!(0, 2)(x[e], y[e], z[e], v);
+		infl.in_plane_linear_field.velocity!(0, 2)(x[e], y[e], z[e], v);
 		V[0][e] += v[0];
 		V[1][e] += v[1];
 	}

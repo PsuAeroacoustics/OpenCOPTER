@@ -632,6 +632,8 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 	/// the last revolution (see split_states). The wake carries the loads of
 	/// the last wake_revolutions.
 	package LinearField linear_field;
+	/// ditto, for the in-plane components
+	package InPlaneLinearField in_plane_linear_field;
 	private enum double wake_revolutions = 4.0;
 	// The loads of the steps of the last revolution, and how many were kept.
 	private double[][] recent_loads;
@@ -648,6 +650,7 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 		long highest = 0;
 		iterate_odds!((m, n, idx) { highest = max(highest, n); })(Mo, 0);
 		linear_field = LinearField(highest);
+		in_plane_linear_field = InPlaneLinearField(highest);
 		steady_history = new double[][](state_history.length, 2*(total_states + total_sin_states));
 		foreach(ref row; steady_history) row[] = 0;
 		mean_load_c = new double[total_odd_states];
@@ -693,9 +696,13 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 		y_c[0] = mean_load_c[0]/fmax(V_T, min_convection_speed);
 		y_s[0..total_odd_sin_states] = mean_load_s[]/fmax(V, min_convection_speed);
 
-		linear_field.reset(sin_chi, cos_chi);
-		iterate_odds!((m, n, idx) { linear_field.add(m, n, y_c[idx], 0.0); })(Mo, 0);
-		iterate_odds_sin!((m, n, idx) { linear_field.add(m, n, 0.0, y_s[idx]); })(Mo, 0);
+		void load(F)(ref F field) {
+			field.reset(sin_chi, cos_chi);
+			iterate_odds!((m, n, idx) { field.add(m, n, y_c[idx], 0.0); })(Mo, 0);
+			iterate_odds_sin!((m, n, idx) { field.add(m, n, 0.0, y_s[idx]); })(Mo, 0);
+		}
+		load(linear_field);
+		load(in_plane_linear_field);
 
 		void hold(int n, double[] y, double[][] L, double[][] M_inv, double[] x) {
 			if(n == 0) return;
@@ -1817,6 +1824,7 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 		average_loads(h);
 		split_states(get_circular_index(curr_state + 1));
 		linear_field.keep(h, convection_speed, wake_revolutions);
+		in_plane_linear_field.keep(h, convection_speed, wake_revolutions);
 
 		lambda = state_history[get_circular_index(curr_state + 1)][total_states..2*total_states];
 		lambda_s = state_history[get_circular_index(curr_state + 1)][2*total_states + total_sin_states..$];

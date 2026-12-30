@@ -642,7 +642,16 @@ Against the pressure gradient integrated along the streamlines by brute force, f
 | &mu; = 0.15 | 15&ndash;20% | 0.2&ndash;0.3% | 53&ndash;88% above, 94&ndash;166% below |
 | &mu; = 0.25 | 16&ndash;21% | 0.3&ndash;0.5% | 27&ndash;106% above, 48&ndash;188% below |
 
-So the steady field is exact for practical purposes, and the unsteady field is good near axial flow but poor in forward flight, where it is what the model gave before. Loads that change slowly, over ten revolutions or more, are within about 4&ndash;18%, except above the disk at &mu; = 0.06 (26%); over four revolutions 10&ndash;37%, since the average lags them by half a revolution.
+The table is of three of the terms, (0, 1), (1, 2) and (2, 3). The closed form is an integral over a circle, taken as a sum over 64 angles for the axial velocity and 128 for the in-plane ones. Against 2048 angles, with each of the nine terms of order (4, 2) alone, over the disk from 0.1 R above it to 0.15 R below, the RMS error of the worst term is:
+
+| Wake skew | 0&deg; | 60&deg; | 80&deg; | 84&deg; | 86&deg; | 88&deg; |
+|---|---|---|---|---|---|---|
+| Axial velocity | 0.2% | 0.3% | 0.6% | 0.9% | 0.8% | 1.1% |
+| In-plane velocity | 0.0% | 0.1% | 0.7% | 1.5% | 2.4% | 2.7% |
+
+Outside the disk's radius and close to its plane the sums do not resolve the logarithms of the integrand as well: over points down to 2.5 R downstream and within 0.3 R of the plane, the axial velocity of the worst term is up to 6% off, and that of the terms to n = 3, which hold most of the load, 2&ndash;4%.
+
+So the steady field is accurate to a few percent at worst, and the unsteady field is good near axial flow but poor in forward flight, where it is what the model gave before. Loads that change slowly, over ten revolutions or more, are within about 4&ndash;18%, except above the disk at &mu; = 0.06 (26%); over four revolutions 10&ndash;37%, since the average lags them by half a revolution.
 
 The blades' lift is a pressure jump across the disk and loads only the pressure terms. Until this was corrected it also loaded the mass-source terms (m + n even), which stand for a flow out of the disk that lift does not make.
 
@@ -672,7 +681,7 @@ It is meant for hover and low speed, where the wake is convected by the inflow m
 
 The wake contracts to the right radius, but more slowly than measured wakes do over the first revolution, and it still descends too slowly. The run took 19% longer.
 
-In forward flight the in-plane components are not validated and are off in the examples. Those of the steady loads are exact in the linear theory, like the axial one (see [Steady and Unsteady Field](#steady-and-unsteady-field)); those of the unsteady loads are as poor as the axial one there. The table is from before the steady field was exact.
+In forward flight the in-plane components are not validated and are off in the examples. Those of the steady loads follow the linear theory to within 3% over the disk, up to 88&deg; of wake skew (see [Steady and Unsteady Field](#steady-and-unsteady-field)); those of the unsteady loads are as poor as the axial one there. The table is from before the closed form of the steady field.
 
 ### Field Strength
 
