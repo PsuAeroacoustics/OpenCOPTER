@@ -1664,6 +1664,17 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 		curr_state++;
 	}
 
+	/// Turn the frame's x axis upstream, whichever way the freestream crosses
+	/// the disk: from the frame's -x, about its -z, to the freestream in the
+	/// plane of the disk.
+	package void face_freestream(Vec4 freestream) {
+		immutable flow = local_frame.inverse_global_matrix*freestream;
+		if(hypot(flow[0], flow[1]) > 1.0e-9*abs(omega*rotor.radius)) {
+			local_frame.rotate(Vec3(0, 0, -1), atan2(flow[1], -flow[0]));
+			local_frame.update(local_frame.parent.global_matrix);
+		}
+	}
+
 	override void update(AircraftStateT!AC ac_state, WakeT!AC wake, double dt) {
 		omega = rotor_input.angular_velocity;
 		
@@ -1675,26 +1686,10 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 			if(rs.inflow_model.frame == this.frame) own_rotor = r_idx;
 		}
 
-		auto inflow_local_freestream = local_frame.inverse_global_matrix * ac_state.freestream;
-		
-		advance_ratio = abs(inflow_local_freestream[0])/abs(rotor_input.angular_velocity*rotor.radius);
-		axial_advance_ratio = inflow_local_freestream[2]/abs(rotor_input.angular_velocity*rotor.radius);
-
-		//global_inverse = local_frame.global_matrix.inverse.get;
+		face_freestream(ac_state.freestream);
 		global_inverse = local_frame.inverse_global_matrix;
-		if (advance_ratio > 0) {
-			immutable local_freestream = global_inverse*ac_state.freestream;
-			immutable normal = Vec4(0, 0, -1, 0);
-			immutable projected_freestream = local_freestream - local_freestream.dot(normal)*normal;
-			immutable x_axis = Vec4(-1, 0, 0, 0);
-			immutable double freestream_rotation = acos(projected_freestream.dot(x_axis)/projected_freestream.magnitude);
-			local_frame.rotate(Vec3(0, 0, -1), freestream_rotation);
-			local_frame.update(local_frame.parent.global_matrix);
-			//global_inverse = local_frame.global_matrix.inverse.get;
-			global_inverse = local_frame.inverse_global_matrix;
-		}
 
-		inflow_local_freestream = local_frame.inverse_global_matrix * ac_state.freestream;
+		immutable inflow_local_freestream = local_frame.inverse_global_matrix * ac_state.freestream;
 		
 		advance_ratio = abs(inflow_local_freestream[0])/abs(rotor_input.angular_velocity*rotor.radius);
 		axial_advance_ratio = inflow_local_freestream[2]/abs(rotor_input.angular_velocity*rotor.radius);
@@ -2551,4 +2546,23 @@ unittest {
 		}
 		assert(size > 1.0 && error < 1.0e-8*size);
 	}
+}
+
+unittest {
+	// The frame faces the freestream after one turn, from any side, and
+	// stays put in a flow along the shaft.
+	auto hp = test_huang_peters();
+	hp.omega = 109.12;
+	foreach(k; [0, 2, 5, 1, 7, 4, 6, 3, 3]) {
+		immutable double psi = 0.25*PI*k;
+		immutable freestream = Vec4(20.0*cos(psi), 20.0*sin(psi), -3.0, 0.0);
+		hp.face_freestream(freestream);
+		immutable flow = hp.frame.inverse_global_matrix*freestream;
+		assert(isClose(flow[0], -20.0, 1.0e-12));
+		assert(abs(flow[1]) < 1.0e-9);
+	}
+	immutable before = hp.frame.inverse_global_matrix*Vec4(1, 0, 0, 0);
+	hp.face_freestream(Vec4(0, 0, -3.0, 0));
+	immutable after = hp.frame.inverse_global_matrix*Vec4(1, 0, 0, 0);
+	assert(before == after);
 }
