@@ -65,6 +65,9 @@ extern (C++) struct VortexFilamentT(ArrayContainer AC) {
 		foreach(ref chunk; chunks) {
 			chunk.gamma[] = 0;
 			chunk.phi[] = 0;
+			// Those of the newest point, which has not moved yet.
+			chunk.v_z[] = 0;
+			chunk.d_volume[] = 0;
 			chunk.r_c = 0.00001;
 		}
 
@@ -77,6 +80,9 @@ extern (C++) struct VortexFilamentT(ArrayContainer AC) {
 		foreach(ref chunk; chunks) {
 			chunk.gamma[] = 0;
 			chunk.phi[] = 0;
+			// Those of the newest point, which has not moved yet.
+			chunk.v_z[] = 0;
+			chunk.d_volume[] = 0;
 			chunk.r_c = 0.000001;
 		}
 
