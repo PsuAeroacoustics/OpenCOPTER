@@ -60,8 +60,7 @@ jobs:
         sudo make install
 
     - name: 'Runner diagnostics'
-      # LAPACK has returned wrong matrix inverses on some runners, because of the
-      # OpenBLAS kernels avoided below. OpenBLAS
+      # LAPACK has intermittently returned wrong matrix inverses on CI. OpenBLAS
       # picks its kernels by CPU at load time and runner CPUs vary, so record
       # the CPU and which BLAS/LAPACK the loader resolves to.
       run: |
@@ -70,9 +69,6 @@ jobs:
         update-alternatives --display libblas.so.3-x86_64-linux-gnu | head -2
         update-alternatives --display liblapack.so.3-x86_64-linux-gnu | head -2
         dpkg-query -W -f='${Package} ${Version}\n' 'libopenblas0*' liblapack3 liblapacke
-
-    - name: 'Avoid bad OpenBLAS kernels'
-      run: bash .github/avoid_bad_openblas_kernel.sh
 
     - name: 'Build'
       run: |
@@ -140,9 +136,12 @@ jobs:
         ctest --test-dir tests\build --output-on-failure || exit /b 1
 
     - name: 'Run HART II'
+      # OC Fly reports a failed simulation but still exits with 0, so also check
+      # that it wrote its results.
       run: |
         cd oc_fly\example
         python ..\oc_fly -input_geom hart_ii.json5 -input_param hart_ii_params.json5 --aero -fs -flight_condition BL || exit /b 1
+        if not exist hart_ii\BL\results.mat exit /b 1
 
   # Unit tests under AddressSanitizer, hunting the intermittent wrong matrix
   # inverses. Three copies run in parallel to sample more runner CPUs per push.
@@ -183,9 +182,6 @@ jobs:
       run: |
         lscpu | grep -E '^(Model name|Vendor ID|CPU\(s\)):'
         echo "SIMD flags: $(grep -o -w -E 'fma|avx2|avx512f|avx512_bf16|amx_tile' /proc/cpuinfo | sort -u | tr '\n' ' ')"
-
-    - name: 'Avoid bad OpenBLAS kernels'
-      run: bash .github/avoid_bad_openblas_kernel.sh
 
     - name: 'Unit tests (ASan)'
       env:
@@ -244,9 +240,6 @@ jobs:
         lscpu | grep -E '^(Model name|Vendor ID|CPU\(s\)):'
         echo "SIMD flags: $(grep -o -w -E 'fma|avx2|avx512f|avx512_bf16|amx_tile' /proc/cpuinfo | sort -u | tr '\n' ' ')"
 
-    - name: 'Avoid bad OpenBLAS kernels'
-      run: bash .github/avoid_bad_openblas_kernel.sh
-
     - name: 'Unit tests (Valgrind)'
       env:
         # Valgrind's virtual CPU hides AVX-512, so this shows the kernel set
@@ -256,8 +249,6 @@ jobs:
         export CONDA_PREFIX=""
         # Build (and run once natively) to get the test runner binary.
         dub test -c library-novtk --compiler=$DC
-        # The kernels chosen for the real CPU may need AVX-512, which Valgrind lacks.
-        unset OPENBLAS_CORETYPE
         # Parallel GC marking only adds threads for Valgrind to serialise.
         status=0
         valgrind --error-exitcode=99 --num-callers=30 --track-origins=yes \

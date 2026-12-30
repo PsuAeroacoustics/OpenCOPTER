@@ -73,8 +73,6 @@ Most of these dependencies can be obtained through the apt package manager on Ub
 	sudo apt install liblapacke-dev
 ```
 
-> **Warning:** Ubuntu 22.04's OpenBLAS (0.3.20) returns wrong matrix inverses on some CPUs with AVX-512, where it uses its Cooperlake kernels. OpenCOPTER then stops with `LAPACK returned a wrong ... inverse`. Older versions of OpenCOPTER did not check for this and could give wrong results. To see which kernels it uses, run `OPENBLAS_VERBOSE=2 python3 -c "import ctypes; ctypes.CDLL('libopenblas.so.0')"`. If it prints `Core: Cooperlake`, run `export OPENBLAS_CORETYPE=SkylakeX` before using OpenCOPTER, or use the conda environment instead.
-
 The exception to this is SLEEF. As OpenCOPTER statically links SLEEF, when configuring it with cmake, make sure that the `-DBUILD_SHARED_LIBS=OFF` flag is passed to cmake. OpenCOPTER expects that SLEEF is installed in `/usr/local/lib` which is the default prefix on linux and macOS
 
 **macOS**
