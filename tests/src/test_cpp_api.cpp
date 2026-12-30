@@ -163,6 +163,13 @@ static BladeAirfoil make_test_blade_airfoil() {
     return BladeAirfoil::create(models, extents);
 }
 
+TEST(CPP_BladeAirfoil, ExtentsArePairs) {
+    std::vector<AirfoilModel> models;
+    models.push_back(AirfoilModel::thin_airfoil(0.0));
+    EXPECT_THROW(BladeAirfoil::create(models, {0}), std::runtime_error);
+    EXPECT_THROW(BladeAirfoil::create(models, {0, 7, 15}), std::runtime_error);
+}
+
 TEST(CPP_BladeGeo, SetTwistSpan) {
     BladeAirfoil ba = make_test_blade_airfoil();
     ASSERT_TRUE(static_cast<bool>(ba));

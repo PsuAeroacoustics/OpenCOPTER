@@ -904,6 +904,7 @@ void get_state_array(string value, ArrayContainer AC)(const ref BladeStateT!AC b
 	foreach(c_idx, ref chunk; blade.chunks) {
 		immutable out_start_idx = c_idx*chunk_size;
 
+		if(out_start_idx >= state_array.length) break; // shorter than the blade
 		immutable remaining = state_array.length - out_start_idx;
 		
 		immutable out_end_idx = remaining > chunk_size ? (c_idx + 1)*chunk_size : out_start_idx + remaining;
@@ -917,6 +918,7 @@ void get_state_array(string value, ArrayContainer AC)(ref BladeStateT!AC blade, 
 	foreach(c_idx, ref chunk; blade.chunks) {
 		immutable out_start_idx = c_idx*chunk_size;
 
+		if(out_start_idx >= state_array.length) break; // shorter than the blade
 		immutable remaining = state_array.length - out_start_idx;
 		
 		immutable out_end_idx = remaining > chunk_size ? (c_idx + 1)*chunk_size : out_start_idx + remaining;
@@ -930,6 +932,7 @@ void get_state_array(string value, ArrayContainer AC)(const ref BladeStateT!AC b
 	foreach(c_idx, ref chunk; blade.chunks) {
 		immutable out_start_idx = c_idx*chunk_size;
 
+		if(out_start_idx >= state_array.length) break; // shorter than the blade
 		immutable remaining = state_array.length - out_start_idx;
 		
 		immutable out_end_idx = remaining > chunk_size ? (c_idx + 1)*chunk_size : out_start_idx + remaining;
@@ -943,6 +946,7 @@ void get_state_array(string value, ArrayContainer AC)(ref BladeStateT!AC blade, 
 	foreach(c_idx, ref chunk; blade.chunks) {
 		immutable out_start_idx = c_idx*chunk_size;
 
+		if(out_start_idx >= state_array.length) break; // shorter than the blade
 		immutable remaining = state_array.length - out_start_idx;
 		
 		immutable out_end_idx = remaining > chunk_size ? (c_idx + 1)*chunk_size : out_start_idx + remaining;
@@ -957,6 +961,7 @@ void set_state_array(string value, ArrayContainer AC)(ref BladeStateT!AC blade, 
 	foreach(c_idx, ref chunk; blade.chunks) {
 		immutable out_start_idx = c_idx*chunk_size;
 
+		if(out_start_idx >= data.length) break; // shorter than the blade
 		immutable remaining = data.length - out_start_idx;
 		
 		immutable out_end_idx = remaining > chunk_size ? (c_idx + 1)*chunk_size : out_start_idx + remaining;

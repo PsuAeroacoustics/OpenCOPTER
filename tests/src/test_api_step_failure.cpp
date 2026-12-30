@@ -146,6 +146,34 @@ void expect_same_loads(SmallRotor& a, SmallRotor& b) {
 
 }  // namespace
 
+TEST(BladeLoads, ShortBufferIsNotOverrun) {
+    SmallRotor rotor(0.0, false, 50, false, true);
+    ASSERT_EQ(rotor.step(0), 0) << oc_simulation_last_error();
+    auto* blade = oc_rotor_state_get_blade_state(oc_aircraft_state_get_rotor_state(rotor.state, 0), 0);
+    ASSERT_GT(rotor.elements, size_t(8));
+    std::vector<double> v(rotor.elements, -1.0);
+    oc_blade_state_fill_dC_T(blade, v.data(), 3);
+    for (size_t i = 0; i < v.size(); i++) {
+        if (i < 3) EXPECT_NE(v[i], -1.0);
+        else EXPECT_EQ(v[i], -1.0) << "element " << i;
+    }
+}
+
+TEST(BladeLoads, DragPartsAddUp) {
+    SmallRotor rotor(0.0, false, 50, false, true);
+    ASSERT_EQ(rotor.step(0), 0) << oc_simulation_last_error();
+    auto total = blade_vector(rotor, 0, oc_blade_state_fill_dC_Db);
+    auto induced = blade_vector(rotor, 0, oc_blade_state_fill_dC_Db_induced);
+    auto profile = blade_vector(rotor, 0, oc_blade_state_fill_dC_Db_profile);
+    auto torque = blade_vector(rotor, 0, oc_blade_state_fill_dC_Q);
+    for (size_t i = 0; i < total.size(); i++) {
+        EXPECT_NE(total[i], 0.0);
+        EXPECT_NEAR(induced[i] + profile[i], total[i], 1e-14);
+        // A straight blade in the hub plane
+        EXPECT_NEAR(torque[i], total[i]*rotor.r[i], 1e-14);
+    }
+}
+
 TEST(BladeDeflections, FlapVelocityMatchesFlappingRate) {
     // An elastic flap velocity of beta_dot r/Omega at every station is the
     // rigid flapping rate beta_dot: both enter the section's normal flow once.

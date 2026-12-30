@@ -340,10 +340,12 @@ public:
     BladeAirfoil() = default;
 
     /** @brief Construct a BladeAirfoil by combining multiple AirfoilModels across blade chunks.
-     * @param models  Vector of airfoil models (one per chunk).
-     * @param extents Chunk extents — must have size `models.size() + 1`.
-     *        extents[0] is 0, extents[last] is 1.0, monotonically increasing.
-     * @throws std::runtime_error if the C API returns null.
+     * @param models  Vector of airfoil models, from the root out.
+     * @param extents The first and the last blade element of each model, both
+     *        included: `2*models.size()` entries. The first is 0, each model
+     *        starts at the element after the one before it ends at, and the
+     *        elements make whole chunks.
+     * @throws std::runtime_error if extents has another size or the C API returns null.
      * @note Lifetime: BladeAirfoil owns all data. Move-only.
      *       The C API copies the polar data internally, so AirfoilModel
      *       objects can be destroyed after this call. */
@@ -921,6 +923,19 @@ public:
                   std::vector<Inflow*> rotor_inflows,
                   std::vector<Inflow*> wing_inflows,
                   Direction direction);
+
+    /** @brief The same, with a direction of rotation for each rotor. */
+    AircraftState(size_t num_rotors,
+                  const std::vector<size_t>& num_blades,
+                  size_t num_elements,
+                  size_t num_wings,
+                  const std::vector<size_t>& num_wing_parts,
+                  size_t num_span_nodes,
+                  size_t num_chord_nodes,
+                  const Aircraft& aircraft,
+                  std::vector<Inflow*> rotor_inflows,
+                  std::vector<Inflow*> wing_inflows,
+                  const std::vector<Direction>& directions);
 
     ~AircraftState();
 

@@ -144,6 +144,7 @@ unittest {
 		foreach(c_idx, ref chunk; chunk_data) {
 			immutable out_start_idx = c_idx*chunk_size;
 
+			if(out_start_idx >= data.length) break; // shorter than the blade
 			immutable remaining = data.length - out_start_idx;
 			
 			immutable out_end_idx = remaining > chunk_size ? (c_idx + 1)*chunk_size : out_start_idx + remaining;

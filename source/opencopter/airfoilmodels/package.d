@@ -171,14 +171,17 @@ unittest {
 
     auto blade_af = new BladeAirfoil(af_models, extents);
 
-    writeln("blade_af.airfoil_models.length: ", blade_af.airfoil_models.length);
-    foreach(blade_af_models; blade_af.airfoil_models) {
-        writeln("blade_af_models.length: ", blade_af_models.length);
-        foreach(af_model; blade_af_models) {
-            writeln("af_model.name: ", af_model.to!DummyAF.name);
+    // Every element has the airfoil whose extent it is in.
+    assert(blade_af.airfoil_models.length*chunk_size == 32);
+    foreach(e_idx, extent; extents) {
+        foreach(element; extent[0]..extent[1] + 1) {
+            assert(blade_af.airfoil_models[element/chunk_size].length == chunk_size);
+            assert(blade_af.airfoil_models[element/chunk_size][element%chunk_size] is af_models[e_idx]);
         }
-        writeln;
     }
+    import std.exception : assertThrown;
+    extents[1][0] = 8;
+    assertThrown(new BladeAirfoil(af_models, extents));
 }
 
 /// How the flow along the span acts on a blade section (see BladeAirfoil.yawed_flow).
@@ -216,17 +219,13 @@ class BladeAirfoil {
 
         //debug writeln("num_chunks: ", num_chunks);
 
+        // The first and the last element of each airfoil, both included.
+        size_t next = 0;
         foreach(e_idx, extent; extents) {
-            //debug writeln("extent: ", extent);
-            foreach(c_idx; (e_idx != 0 ? extent[0] - 1 : extent[0])..(e_idx != extents.length - 1 ? extent[1] : extent[1] + 1)) {
-                //debug writeln("c_idx: ", c_idx);
-                immutable chunk_idx = c_idx/chunk_size;
-
-                //debug writeln("chunk_idx: ", chunk_idx);
-
-                airfoil_models[chunk_idx] ~= af_models[e_idx];
-
-            }
+            enforce(extent[0] == next, "Airfoil extents must follow one another: the one of airfoil "~e_idx.to!string
+                ~" starts at element "~extent[0].to!string~", not "~next.to!string~".");
+            next = extent[1] + 1;
+            foreach(element; extent[0]..next) airfoil_models[element/chunk_size] ~= af_models[e_idx];
         }
     }
 

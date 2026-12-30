@@ -619,6 +619,8 @@ BladeAirfoil& BladeAirfoil::operator=(BladeAirfoil&& o) noexcept {
 
 BladeAirfoil BladeAirfoil::create(const std::vector<AirfoilModel>& models, const std::vector<size_t>& extents) {
     size_t n = models.size();
+    if (extents.size() != 2*n)
+        throw std::runtime_error("OpenCOPTER: BladeAirfoil::create: extents must hold the first and the last element of each airfoil");
     std::vector<OC_AirfoilModel*> raw(n);
     for (size_t i = 0; i < n; ++i) raw[i] = amp(models[i]);
     OC_BladeAirfoil* result = oc_blade_airfoil_create(raw.data(), extents.data(), n);
@@ -971,14 +973,22 @@ AircraftState::AircraftState(void* p) : ptr_(p) {
 
 AircraftState::AircraftState(size_t nr, const std::vector<size_t>& nb, size_t ne, size_t nw,
     const std::vector<size_t>& nwp, size_t sns, size_t cns,
-    const Aircraft& aircraft, std::vector<Inflow*> ri, std::vector<Inflow*> wi, Direction dir) {
+    const Aircraft& aircraft, std::vector<Inflow*> ri, std::vector<Inflow*> wi, Direction dir)
+    : AircraftState(nr, nb, ne, nw, nwp, sns, cns, aircraft, std::move(ri), std::move(wi), std::vector<Direction>(nr, dir)) {}
+
+AircraftState::AircraftState(size_t nr, const std::vector<size_t>& nb, size_t ne, size_t nw,
+    const std::vector<size_t>& nwp, size_t sns, size_t cns,
+    const Aircraft& aircraft, std::vector<Inflow*> ri, std::vector<Inflow*> wi, const std::vector<Direction>& dirs) {
+    if (dirs.size() != nr)
+        throw std::runtime_error("OpenCOPTER: AircraftState: directions must hold one per rotor");
     std::vector<OC_Inflow*> rri(ri.size());
     for (size_t i = 0; i < ri.size(); ++i) rri[i] = ri[i] ? inl(*ri[i]) : nullptr;
     std::vector<OC_Inflow*> wri(wi.size());
     for (size_t i = 0; i < wi.size(); ++i) wri[i] = wi[i] ? inl(*wi[i]) : nullptr;
     std::vector<size_t> mnb(nb), mw(nwp);
-    // The C API reads direction[0..nr], so give it one entry per rotor.
-    std::vector<double> dv(nr, static_cast<double>(static_cast<int>(dir)));
+    // The C API takes the sign of each rotor's rotation.
+    std::vector<double> dv(nr);
+    for (size_t i = 0; i < nr; ++i) dv[i] = dirs[i] == Direction::Clockwise ? -1.0 : 1.0;
     ptr_ = oc_aircraft_state_create(nr, mnb.data(), ne, nw, mw.data(), sns, cns,
         ap(aircraft), rri.data(), wri.data(), dv.data());
     OC_CHECK(ptr_, "AircraftState constructor: oc_aircraft_state_create returned null");

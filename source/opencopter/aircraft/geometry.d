@@ -1213,6 +1213,7 @@ void set_geometry_array(string value, ArrayContainer AC)(ref BladeGeometryT!AC b
 	foreach(c_idx, ref chunk; blade.chunks) {
 		immutable out_start_idx = c_idx*chunk_size;
 
+		if(out_start_idx >= data.length) break; // shorter than the blade
 		immutable remaining = data.length - out_start_idx;
 		
 		immutable out_end_idx = remaining > chunk_size ? (c_idx + 1)*chunk_size : out_start_idx + remaining;
@@ -1227,6 +1228,7 @@ void set_geometry_array(string value, ArrayContainer AC)(ref BladeGeometryT!AC b
 	foreach(c_idx, ref chunk; blade.chunks) {
 		immutable out_start_idx = c_idx*chunk_size;
 
+		if(out_start_idx >= data.length) break; // shorter than the blade
 		immutable remaining = data.length - out_start_idx;
 		
 		immutable out_end_idx = remaining > chunk_size ? (c_idx + 1)*chunk_size : out_start_idx + remaining;
@@ -1240,6 +1242,7 @@ void set_geometry_array(string value, ArrayContainer AC)(ref BladeGeometryT!AC b
 	foreach(c_idx, ref chunk; blade.chunks) {
 		immutable out_start_idx = c_idx*chunk_size;
 
+		if(out_start_idx >= data.length) break; // shorter than the blade
 		immutable remaining = data.length - out_start_idx;
 		
 		immutable out_end_idx = remaining > chunk_size ? (c_idx + 1)*chunk_size : out_start_idx + remaining;
@@ -1253,6 +1256,7 @@ void set_geometry_array(string value, ArrayContainer AC)(BladeGeometryT!AC* blad
 	foreach(c_idx, ref chunk; blade.chunks) {
 		immutable out_start_idx = c_idx*chunk_size;
 
+		if(out_start_idx >= data.length) break; // shorter than the blade
 		immutable remaining = data.length - out_start_idx;
 		
 		immutable out_end_idx = remaining > chunk_size ? (c_idx + 1)*chunk_size : out_start_idx + remaining;
@@ -1267,6 +1271,7 @@ void set_geometry_array(string value, ArrayContainer AC)(BladeGeometryT!AC* blad
 	foreach(c_idx, ref chunk; blade.chunks) {
 		immutable out_start_idx = c_idx*chunk_size;
 
+		if(out_start_idx >= data.length) break; // shorter than the blade
 		immutable remaining = data.length - out_start_idx;
 		
 		immutable out_end_idx = remaining > chunk_size ? (c_idx + 1)*chunk_size : out_start_idx + remaining;
@@ -1280,6 +1285,7 @@ void set_geometry_array(string value, ArrayContainer AC)(BladeGeometryT!AC* blad
 	foreach(c_idx, ref chunk; blade.chunks) {
 		immutable out_start_idx = c_idx*chunk_size;
 
+		if(out_start_idx >= data.length) break; // shorter than the blade
 		immutable remaining = data.length - out_start_idx;
 		
 		immutable out_end_idx = remaining > chunk_size ? (c_idx + 1)*chunk_size : out_start_idx + remaining;
@@ -1325,6 +1331,7 @@ void set_geometry_array(string value, ArrayContainer AC)(ref WingPartGeometryT!A
 	foreach(c_idx, ref chunk; wing_part.chunks) {
 		immutable out_start_idx = c_idx*chunk_size;
 
+		if(out_start_idx >= data.length) break; // shorter than the blade
 		immutable remaining = data.length - out_start_idx;
 		
 		immutable out_end_idx = remaining > chunk_size ? (c_idx + 1)*chunk_size : out_start_idx + remaining;
@@ -1340,6 +1347,7 @@ void set_geometry_array(string value, ArrayContainer AC)(WingPartGeometryT!AC* w
 	foreach(c_idx, ref chunk; wing_part.chunks) {
 		immutable out_start_idx = c_idx*chunk_size;
 
+		if(out_start_idx >= data.length) break; // shorter than the blade
 		immutable remaining = data.length - out_start_idx;
 		
 		immutable out_end_idx = remaining > chunk_size ? (c_idx + 1)*chunk_size : out_start_idx + remaining;

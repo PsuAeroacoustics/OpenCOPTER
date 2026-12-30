@@ -279,6 +279,7 @@ void set_array(ref Chunk[] chunks, double[] data) {
 	foreach(c_idx, ref chunk; chunks) {
 		immutable out_start_idx = c_idx*chunk_size;
 
+		if(out_start_idx >= data.length) break; // shorter than the blade
 		immutable remaining = data.length - out_start_idx;
 		// Nitya: RESULT = (COND) ? ( STATEMENT IF TRUE) : (STATEMENT IF FALSE)
 		immutable out_end_idx = remaining > chunk_size ? (c_idx + 1)*chunk_size : out_start_idx + remaining;
@@ -292,6 +293,7 @@ void set_array(ref Array!Chunk chunks, double[] data) {
 	foreach(c_idx, ref chunk; chunks) {
 		immutable out_start_idx = c_idx*chunk_size;
 
+		if(out_start_idx >= data.length) break; // shorter than the blade
 		immutable remaining = data.length - out_start_idx;
 		
 		immutable out_end_idx = remaining > chunk_size ? (c_idx + 1)*chunk_size : out_start_idx + remaining;

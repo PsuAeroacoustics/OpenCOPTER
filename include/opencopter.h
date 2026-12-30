@@ -421,7 +421,7 @@ OC_AircraftState* oc_aircraft_state_create(
     OC_Aircraft* aircraft,
     OC_Inflow** rotor_inflows,
     OC_Inflow** wing_inflows,
-    const double* direction
+    const double* direction /* of each rotor, as its sign: 1 or -1 */
 );
 void oc_aircraft_state_destroy(OC_AircraftState* state);
 void oc_aircraft_state_set_freestream(OC_AircraftState* state, const OC_Vec4* freestream);
@@ -764,6 +764,8 @@ OC_AirfoilModel* oc_compressible_airfoil_create(OC_AirfoilModel* base, const OC_
 // ========================================================================
 
 OC_BladeAirfoil* oc_blade_airfoil_create_basic(size_t num_elements, double C_l_alpha_0);
+/* extents: the first and the last blade element of each model, both included
+ * (2*num_af entries), from element 0 on without gaps, in whole chunks. */
 OC_BladeAirfoil* oc_blade_airfoil_create(OC_AirfoilModel** models, const size_t* extents, size_t num_af);
 void oc_blade_airfoil_destroy(OC_BladeAirfoil* blade_af);
 double oc_blade_airfoil_get_Cl(const OC_BladeAirfoil* blade_af, size_t chunk_idx, double alpha, double mach);

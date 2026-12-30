@@ -1230,6 +1230,8 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 	blade_state.C_My = integrate_trapaziodal!"dC_My"(blade_state, blade);
 	blade_state.C_Mx = integrate_trapaziodal(moment_x, blade);
 
+	blade_state.C_L = integrate_trapaziodal!"dC_L"(blade_state, blade);
+	blade_state.C_D = integrate_trapaziodal!"dC_D"(blade_state, blade);
 	blade_state.C_Db = integrate_trapaziodal!"dC_Db"(blade_state, blade);
 	blade_state.C_R = integrate_trapaziodal!"dC_R"(blade_state, blade);
 
@@ -1245,7 +1247,11 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 	// through the aerodynamic frame, as compute_rotor_properties sums them.
 	// C_Mz is positive against the rotation, whichever way that is, and C_Mx
 	// follows the frame.
-	blade_state.C_Q = (rotor.frame.parent.inverse_global_matrix*(aero_frame.to_global*Vec4(rotation_sign*blade_state.C_Mx, blade_state.C_My, blade_state.C_Mz, 0.0)))[2];
+	immutable to_hub = rotor.frame.parent.inverse_global_matrix*aero_frame.to_global;
+	blade_state.C_Q = (to_hub*Vec4(rotation_sign*blade_state.C_Mx, blade_state.C_My, blade_state.C_Mz, 0.0))[2];
+	foreach(chunk_idx, ref chunk; blade_state.chunks) {
+		chunk.dC_Q[] = to_hub[2, 0]*rotation_sign*moment_x[chunk_idx][] + to_hub[2, 1]*chunk.dC_My[] + to_hub[2, 2]*chunk.dC_Mz[];
+	}
 
 	// Nitya, 09.14
 	

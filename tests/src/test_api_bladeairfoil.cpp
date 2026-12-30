@@ -175,6 +175,24 @@ TEST(BladeAirfoil, ChunkAlignedExtentAccepted) {
     oc_airfoil_model_destroy(af);
 }
 
+TEST(BladeAirfoil, ExtentsGiveEachElementItsAirfoil) {
+    // Two airfoils told apart by their zero-lift angles, the first on elements 0 to 7.
+    OC_AirfoilModel* models[2] = {oc_thin_airfoil_create(0.01), oc_thin_airfoil_create(0.02)};
+    size_t extents[4] = {0, 7, 8, 15};
+    OC_BladeAirfoil* ba = oc_blade_airfoil_create(models, extents, 2);
+    ASSERT_NE(ba, nullptr);
+    for (size_t chunk = 0; chunk < 2; ++chunk) {
+        double alpha_0[8];
+        oc_blade_airfoil_fill_zero_lift_aoa(ba, chunk, alpha_0, 8);
+        for (double a : alpha_0) EXPECT_DOUBLE_EQ(a, chunk == 0 ? 0.01 : 0.02);
+    }
+    size_t gap[4] = {0, 6, 8, 15};
+    EXPECT_EQ(oc_blade_airfoil_create(models, gap, 2), nullptr);
+    oc_blade_airfoil_destroy(ba);
+    oc_airfoil_model_destroy(models[0]);
+    oc_airfoil_model_destroy(models[1]);
+}
+
 /* create_basic takes a blade element count, and BladeGeometry rounds that up
  * to a whole number of chunks, so a non-multiple must be padded rather than
  * rejected. */

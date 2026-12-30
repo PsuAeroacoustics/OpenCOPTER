@@ -675,10 +675,10 @@ extern(C) void oc_blade_state_fill_dC_Db(const OC_BladeState* bs, double* data, 
     auto b = cast(const(BladeState)*)bs; if (b !is null && data !is null) (*b).get_state_array!"dC_Db"(data[0..len]);
 }
 extern(C) void oc_blade_state_fill_dC_Db_profile(const OC_BladeState* bs, double* data, size_t len) {
-    auto b = cast(const(BladeState)*)bs; if (b !is null && data !is null) (*b).get_state_array!"dynamic_dC_Db_profile"(data[0..len]);
+    auto b = cast(const(BladeState)*)bs; if (b !is null && data !is null) (*b).get_state_array!"dC_Db_profile"(data[0..len]);
 }
 extern(C) void oc_blade_state_fill_dC_Db_induced(const OC_BladeState* bs, double* data, size_t len) {
-    auto b = cast(const(BladeState)*)bs; if (b !is null && data !is null) (*b).get_state_array!"dynamic_dC_Db_induced"(data[0..len]);
+    auto b = cast(const(BladeState)*)bs; if (b !is null && data !is null) (*b).get_state_array!"dC_Db_induced"(data[0..len]);
 }
 extern(C) void oc_blade_state_fill_dynamic_dC_Db_profile(const OC_BladeState* bs, double* data, size_t len) {
     auto b = cast(const(BladeState)*)bs; if (b !is null && data !is null) (*b).get_state_array!"dynamic_dC_Db_profile"(data[0..len]);
