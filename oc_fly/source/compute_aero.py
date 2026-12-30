@@ -796,18 +796,18 @@ def shed_wake_counts(computational_parameters, omegas):
 	shed_history_angle = np.asarray(computational_parameters["shed_history_angle"])*math.pi/180.0
 	shed_release_angle = computational_parameters["shed_release_angle"]*math.pi/180.0
 
-	max_omega = np.max(np.abs(omegas))
-	rotor_ratios = np.round(max_omega/np.abs(omegas))
+	# Each rotor's own turn in a time step: d_psi is the fastest one's.
+	step_angle = d_psi*np.abs(omegas)/np.max(np.abs(omegas))
 
-	release_ratio = np.round(rotor_ratios*shed_release_angle/d_psi).astype(dtype=np.int64).tolist()
+	release_ratio = np.round(shed_release_angle/step_angle).astype(dtype=np.int64)
 	if np.min(release_ratio) < 1:
 		raise ValueError(f'shed_release_angle ({math.degrees(shed_release_angle)} deg) must round to at least one time step of d_psi ({math.degrees(d_psi)} deg)')
 
-	shed_history = np.round(shed_history_angle/shed_release_angle).astype(dtype=np.int64).tolist()
+	shed_history = np.round(shed_history_angle/(release_ratio*step_angle)).astype(dtype=np.int64)
 	if np.min(shed_history) < 1:
 		raise ValueError(f'shed_history_angle ({np.degrees(shed_history_angle).tolist()} deg) must round to at least one shed_release_angle ({math.degrees(shed_release_angle)} deg)')
 
-	return shed_history, release_ratio
+	return shed_history.tolist(), release_ratio.tolist()
 
 def compute_aero(log_file, args, output_base, do_compute, case, result_queue):
 

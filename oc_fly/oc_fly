@@ -665,9 +665,10 @@ def main():
 				case_list = CaseList()
 				case_list.cases = [case_list_element]
 
-				write_caselist_custom_name(case_list, "./", f'cases_{rank}_{case_idx}.nam')
+				case_list_name = f'cases_{rank}_{case_idx + acoustic_start_idx}.nam'
+				write_caselist_custom_name(case_list, "./", case_list_name)
 
-				compute_acoustics.compute_acoustics(case_list, rank, comm)
+				compute_acoustics.compute_acoustics(case_list_name, rank, comm)
 
 				# After a failed aerodynamics case the file keeps the aero
 				# progress, so that a restart, if this is interrupted, runs

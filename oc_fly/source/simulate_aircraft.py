@@ -114,9 +114,9 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 
 	dt = d_psi*(math.pi/180.0)/np.max(np.abs(omegas))
 
-	# rescale iter_per_rev to be based off slowest rotor in the system
+	# Whole time steps in a revolution of the slowest rotor in the system.
 	min_max_omega_ratio = np.max(np.abs(omegas))/np.min(np.abs(omegas))
-	iter_per_rev = 360/d_psi*int(np.round(min_max_omega_ratio))
+	iter_per_rev = int(np.round(360/d_psi*min_max_omega_ratio))
 
 	d_psi = d_psi*np.abs(omegas)/np.max(np.abs(omegas))
 
@@ -191,8 +191,10 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 		trackBWIevents = computational_parameters["trackBWIevents"]
 
 	log_file.write(f"post_conv_revolutions: {post_conv_revolutions}\n")
+	# Of the recorded loads and motion, the first and the last included.
+	recorded_samples = int(round(post_conv_revolutions*iter_per_rev)) + 1
 	# A case run for its loads alone may have no acoustics settings.
-	thickness_noise = bool(acoustics is not None and acoustics.get("thickness_noise_flag", False))
+	thickness_noise = bool(acoustics is not None and acoustics.get("thickness_noise_flag", True))
 	if do_compute:
 
 		bpm_file_header = BPMFileHeader(
@@ -214,7 +216,7 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 				_includes_section_freestream = False
 			)
 
-		loading_files = [[wopwop_input_files_generator.build_wopwop_loading(rotor, blade, int(round(post_conv_revolutions*iter_per_rev)), naca0012_xsection, wopwop_data_path, thickness_noise) for blade in rotor.blades] for rotor in vehicle.aircraft.rotors]
+		loading_files = [[wopwop_input_files_generator.build_wopwop_loading(rotor, blade, recorded_samples, wopwop_data_path) for blade in rotor.blades] for rotor in vehicle.aircraft.rotors]
 		bpm_files = []
 		bwi_files = []
 		for rotor_idx, rotor in enumerate(vehicle.aircraft.rotors):
@@ -232,9 +234,9 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 
 				real_c = rotor.radius*np.asarray(get_chord(blade), dtype=np.single)
 				
-				bpm_files[rotor_idx].append(wopwop_input_files_generator.build_wopwop_bpm(rotor_idx, blade_idx, int(round(post_conv_revolutions*iter_per_rev)), bpm_file_header, real_c, section_lengths, wopwop_data_path))
+				bpm_files[rotor_idx].append(wopwop_input_files_generator.build_wopwop_bpm(rotor_idx, blade_idx, recorded_samples, bpm_file_header, real_c, section_lengths, wopwop_data_path))
 				if (trackBWIevents):
-					bwi_files[rotor_idx].append(wopwop_input_files_generator.build_wopwop_bwi(rotor_idx, blade_idx, int(round(post_conv_revolutions*iter_per_rev)), bwi_file_header, real_c, section_lengths, wopwop_data_path))
+					bwi_files[rotor_idx].append(wopwop_input_files_generator.build_wopwop_bwi(rotor_idx, blade_idx, recorded_samples, bwi_file_header, real_c, section_lengths, wopwop_data_path))
 	
 	for rotor_idx, rotor in enumerate(vehicle.aircraft.rotors):
 		for blade in rotor.blades:
@@ -270,15 +272,16 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 			if "collective_groups" in flight_condition:
 				num_trim_groups = len(flight_condition["collective_groups"])
 				collective_groups = flight_condition["collective_groups"]
-				rotor_signs = [math.copysign(1.0, omegas[collective_groups[trim_group_idx][0]]) for trim_group_idx in range(num_trim_groups)]
 			else:
-				rotor_signs = [math.copysign(1.0, omegas[rotor_idx]) for rotor_idx in range(num_rotors)]
 				collective_groups = [[rotor_idx] for rotor_idx in range(num_rotors)]
 
 			trim_mode = TRIM_MODE_RPM
 			needs_trim = [True for _ in range(num_trim_groups)]
 			settle_timer = np.zeros(num_rotors)
-			omegas = [abs(omega) for omega in omegas]
+			# A group shares a speed; each rotor keeps its direction of rotation.
+			rotor_signs = np.copysign(1.0, omegas)
+			if "T" not in flight_condition:
+				raise ValueError("trim_mode 'rpm' needs the thrust to trim to as 'T', in N: at a fixed c_t it changes with the speed")
 
 	radii = [vehicle.aircraft.rotors[rotor_idx].radius for rotor_idx in range(num_rotors)]
 
@@ -392,7 +395,7 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 		elif trim_mode == TRIM_MODE_SHARED_COLLECTIVE:
 			thetas[rotor_idx, 1] = vehicle.input_state.rotor_inputs[ collective_groups[rotor_idx][0]].blade_pitches[0]
 		if trim_mode == TRIM_MODE_RPM:
-			thetas[rotor_idx, 1] = abs(vehicle.input_state.rotor_inputs[rotor_idx].angular_velocity)
+			thetas[rotor_idx, 1] = abs(vehicle.input_state.rotor_inputs[collective_groups[rotor_idx][0]].angular_velocity)
 
 	rotor_trim_group = list(range(num_rotors))
 	if trim_mode == TRIM_MODE_SHARED_COLLECTIVE:
@@ -476,26 +479,25 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 							target_span_element_index[rotor_idx][t_idx] = sub_idx
 							closest_element_dist = element_dist
 
-	collective_pitch_array = np.zeros((num_rotors, int(round(post_conv_revolutions*iter_per_rev)) + 1))
+	collective_pitch_array = np.zeros((num_rotors, recorded_samples))
 	if track_blade_loads:
-		blade_load_steps = int(round(post_conv_revolutions*iter_per_rev)) + 1
-		blade_load_dC_T = np.zeros((num_rotors, max(num_blades), blade_load_steps, elements))
-		blade_load_dC_Db = np.zeros((num_rotors, max(num_blades), blade_load_steps, elements))
-		blade_load_azimuth = np.zeros((num_rotors, max(num_blades), blade_load_steps))
-		blade_load_u_t = np.zeros((num_rotors, max(num_blades), blade_load_steps, elements))
-		blade_load_u_r = np.zeros((num_rotors, max(num_blades), blade_load_steps, elements))
-		blade_load_dC_R = np.zeros((num_rotors, max(num_blades), blade_load_steps, elements))
-		blade_load_totals = np.zeros((num_rotors, max(num_blades), blade_load_steps, 5))
-		blade_load_u_p = np.zeros((num_rotors, max(num_blades), blade_load_steps, elements))
-		blade_load_aoa_eff = np.zeros((num_rotors, max(num_blades), blade_load_steps, elements))
-	cos_pitch_array = np.zeros((num_rotors, max(num_blades), int(round(post_conv_revolutions*iter_per_rev)) + 1))
-	sin_pitch_array = np.zeros((num_rotors, max(num_blades), int(round(post_conv_revolutions*iter_per_rev)) + 1))
-	hhc_pitch_array = np.zeros((num_rotors, max(num_blades), int(round(post_conv_revolutions*iter_per_rev)) + 1))
-	blade_flapping_array = np.zeros((num_rotors, max(num_blades), int(round(post_conv_revolutions*iter_per_rev)) + 1))
-	blade_flapping_der_array = np.zeros((num_rotors, max(num_blades), int(round(post_conv_revolutions*iter_per_rev)) + 1))
-	elastic_twist_array = np.zeros((num_rotors, max(num_blades), int(round(post_conv_revolutions*iter_per_rev)) + 1))
-	blade_twist_array = np.zeros((num_rotors, max(num_blades), int(round(post_conv_revolutions*iter_per_rev)) + 1))
-	blade_twist_azimuth = np.zeros((num_rotors, max(num_blades), int(round(post_conv_revolutions*iter_per_rev)) + 1))
+		blade_load_dC_T = np.zeros((num_rotors, max(num_blades), recorded_samples, elements))
+		blade_load_dC_Db = np.zeros((num_rotors, max(num_blades), recorded_samples, elements))
+		blade_load_azimuth = np.zeros((num_rotors, max(num_blades), recorded_samples))
+		blade_load_u_t = np.zeros((num_rotors, max(num_blades), recorded_samples, elements))
+		blade_load_u_r = np.zeros((num_rotors, max(num_blades), recorded_samples, elements))
+		blade_load_dC_R = np.zeros((num_rotors, max(num_blades), recorded_samples, elements))
+		blade_load_totals = np.zeros((num_rotors, max(num_blades), recorded_samples, 5))
+		blade_load_u_p = np.zeros((num_rotors, max(num_blades), recorded_samples, elements))
+		blade_load_aoa_eff = np.zeros((num_rotors, max(num_blades), recorded_samples, elements))
+	cos_pitch_array = np.zeros((num_rotors, max(num_blades), recorded_samples))
+	sin_pitch_array = np.zeros((num_rotors, max(num_blades), recorded_samples))
+	hhc_pitch_array = np.zeros((num_rotors, max(num_blades), recorded_samples))
+	blade_flapping_array = np.zeros((num_rotors, max(num_blades), recorded_samples))
+	blade_flapping_der_array = np.zeros((num_rotors, max(num_blades), recorded_samples))
+	elastic_twist_array = np.zeros((num_rotors, max(num_blades), recorded_samples))
+	blade_twist_array = np.zeros((num_rotors, max(num_blades), recorded_samples))
+	blade_twist_azimuth = np.zeros((num_rotors, max(num_blades), recorded_samples))
 
 	# Nitya: checking if these gets stored in the matlab file!
 
@@ -535,7 +537,7 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 			self.rotorIdx = []
 			self.tipV_idx = []
 	
-	BWI_plot =  [[[interaction_plot() for _ in range(max(num_blades))] for _ in range(num_rotors)] for _ in range(int(round(post_conv_revolutions*iter_per_rev)) + 1)]
+	BWI_plot =  [[[interaction_plot() for _ in range(max(num_blades))] for _ in range(num_rotors)] for _ in range(recorded_samples)]
 	print(len(BWI_plot), len(BWI_plot[0]), len(BWI_plot[0][0]))
 
 	temp_u_p = np.zeros(elements)
@@ -582,10 +584,10 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 	wake_element_blade = np.zeros((num_rotors, len(target_y_slices)), dtype=int)
 	wake_element_found = [[False for _ in range(len(target_y_slices))] for _ in range(num_rotors)]
 
-	wake_element_trajectory = np.zeros((num_rotors, len(target_y_slices), 2, int(post_conv_revolutions*iter_per_rev) + 1))
-	wake_element_core_size = np.zeros((num_rotors, len(target_y_slices), int(post_conv_revolutions*iter_per_rev) + 1))
+	wake_element_trajectory = np.zeros((num_rotors, len(target_y_slices), 2, recorded_samples))
+	wake_element_core_size = np.zeros((num_rotors, len(target_y_slices), recorded_samples))
 	
-	wake_element_piv = np.zeros((num_rotors, max(num_blades), len(piv_slices), 2, int(post_conv_revolutions*iter_per_rev) + 1))
+	wake_element_piv = np.zeros((num_rotors, max(num_blades), len(piv_slices), 2, recorded_samples))
 
 	if num_wings != 0:
 		span_chunks = vehicle.aircraft.wings[0].wing_parts[0].chunks.len()
@@ -605,10 +607,10 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 	wake_trail_iterations = max(actual_wake_history)
 
 	convergence_type, convergence_orientation = convergence_settings(computational_parameters)
-	# Whole revolutions, of the slowest rotor: the results are recorded by the revolution.
+	# Whole revolutions, of the slowest rotor, here and below: the results are recorded by the revolution.
 	run_for = math.ceil(flight_condition['run_for']) if convergence_type == 'run_for' else None
 	# A run that does not meet its criterion by this revolution goes on to its results as it is.
-	max_revolutions = float(computational_parameters.get('max_revolutions', max(200, 3*(wake_trail_iterations/iter_per_rev + 2))))
+	max_revolutions = math.ceil(computational_parameters.get('max_revolutions', max(200, 3*(wake_trail_iterations/iter_per_rev + 2))))
 
 	if 'psi_3' in flight_condition:
 		psi_3 = flight_condition['psi_3']*(math.pi/180.0)
@@ -855,9 +857,10 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 					if ((rotor_idx == 1 and vehicle.name == "helinovi") or
 							(rotor_idx == 0 and vehicle.name == "helinovi_tr")):
 						delta_3 = math.radians(flight_condition["delta_3"])
-						pitch += (1 if blade_idx == 0 else -1)*math.tan(delta_3)*betas[rotor_idx, 0, 0]
+						# The hinge pitches a blade down as it flaps up.
+						pitch -= (1 if blade_idx == 0 else -1)*math.tan(delta_3)*betas[rotor_idx, 0, 0]
 						# betas[..., 1] is by |omega| t, not the signed azimuth.
-						pitch_star += (1 if blade_idx == 0 else -1)*math.tan(delta_3)*betas[rotor_idx, 0, 1]*math.copysign(1.0, rotor_input.angular_velocity)
+						pitch_star -= (1 if blade_idx == 0 else -1)*math.tan(delta_3)*betas[rotor_idx, 0, 1]*math.copysign(1.0, rotor_input.angular_velocity)
 					elif (flapping := own_blade_flapping.get((rotor_idx, blade_idx), blade_flapping)) is not None:
 						# rad/s, positive up.
 						_, flap_rate = flapping(azimuth)
@@ -1026,8 +1029,8 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 						if needs_trim[trim_group_idx]:
 
 							for rotor_idx in collective_groups[trim_group_idx]:
-								vehicle.input_state.rotor_inputs[rotor_idx].angular_velocity = rotor_signs[trim_group_idx]*thetas[trim_group_idx, 1]
-								omegas[rotor_idx] = thetas[trim_group_idx, 1]
+								omegas[rotor_idx] = rotor_signs[rotor_idx]*thetas[trim_group_idx, 1]
+								vehicle.input_state.rotor_inputs[rotor_idx].angular_velocity = omegas[rotor_idx]
 
 							if iteration > wake_trail_iterations:
 								c_t_delta = np.sum([average_Ts[rotor_idx] for rotor_idx in collective_groups[trim_group_idx]]) - c_t_bars[trim_group_idx]
@@ -1052,33 +1055,32 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 				numBladesArray[rotor_idx] = rotor_state.blade_states.length()
 				# print(numBladesArray)
 				if ((rotor_idx == 1) and (vehicle.name == "helinovi")) or ((rotor_idx == 0) and (vehicle.name == "helinovi_tr")):
-					net_blade_moment = rotor_state.blade_states[0].C_My
-					# for _, blade_state in enumerate(rotor_state.blade_states):
-					# 	net_blade_moment = net_blade_moment + blade_state.C_My
-
+					# The two blades teeter as one, by beta where blade 0 is and -beta
+					# where blade 1 is, positive up. Half the difference of their
+					# moments about the hub (over rho pi R^3 (Omega R)^2) drives it
+					# against the centrifugal force; the damping and the stiffness of
+					# the pitch-flap coupling are in those moments. The Lock number
+					# is rho a c R^4/I, a = 2 pi, with the chord at three quarters
+					# of the radius.
+					blade = vehicle.aircraft.rotors[rotor_idx].blades[0]
+					chord = np.interp(0.75, get_r(blade), get_chord(blade))
+					moment = 0.5*(rotor_state.blade_states[0].C_My - rotor_state.blade_states[1].C_My)
 					gamma = flight_condition["lock_number"][rotor_idx]
 					delta_3 = flight_condition["delta_3"]*(math.pi/180.0)
 
-					def flapping_ode(beta):
-						return np.asarray([
-							beta[1],
-							gamma*net_blade_moment - gamma/8.0*beta[1] - (1 + gamma/8.0*math.tan(delta_3))*beta[0]
-						])
+					# By |omega| t; the rate first, or the undamped motion would grow.
+					d_psi_rotor = dt*abs(omegas[rotor_idx])
+					betas[rotor_idx, 0, 1] += d_psi_rotor*(gamma*moment/(2.0*chord) - betas[rotor_idx, 0, 0])
+					betas[rotor_idx, 0, 0] += d_psi_rotor*betas[rotor_idx, 0, 1]
 
-					betas[rotor_idx,0,:] = betas[rotor_idx,0,:] + dt*abs(omegas[rotor_idx])*flapping_ode(betas[rotor_idx,0,:])
-
-					# betas[..., 1] is d(beta)/d(psi); the solver takes the
-					# flapping rate in rad/s (the ODE above is advanced with
-					# dt*|omega|), so scale by |omega|.
+					# The solver takes rad/s.
 					flap_rate = abs(omegas[rotor_idx])*betas[rotor_idx, 0, 1]
 
-					for blade_idx in range(rotor_state.blade_states.length()):
-						if blade_idx == 0:
-							vehicle.aircraft.rotors[rotor_idx].blades[blade_idx].frame.parent.set_rotation(Vec3([math.sin(delta_3), math.cos(delta_3), 0]), -betas[rotor_idx, 0, 0])
-							vehicle.input_state.rotor_inputs[rotor_idx].blade_flapping_rate[blade_idx] = -flap_rate
-						else:
-							vehicle.aircraft.rotors[rotor_idx].blades[blade_idx].frame.parent.set_rotation(Vec3([math.sin(delta_3), math.cos(delta_3), 0]), betas[rotor_idx, 0, 0])
-							vehicle.input_state.rotor_inputs[rotor_idx].blade_flapping_rate[blade_idx] = flap_rate
+					# About the hinge, skewed by delta_3: beta of flap turns it by
+					# beta/cos(delta_3), and a positive angle is down.
+					for blade_idx, up in enumerate((1.0, -1.0)):
+						vehicle.aircraft.rotors[rotor_idx].blades[blade_idx].frame.parent.set_rotation(Vec3([math.sin(delta_3), math.cos(delta_3), 0]), -up*betas[rotor_idx, 0, 0]/math.cos(delta_3))
+						vehicle.input_state.rotor_inputs[rotor_idx].blade_flapping_rate[blade_idx] = up*flap_rate
 
 			loading_data.time = dt*acoustic_iteration
 
@@ -1607,6 +1609,9 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 			omegas = result_dictionary["omegas"][0]
 			dt = result_dictionary["dt"][0][0]
 			rotor_phases = result_dictionary["rotor_phases"][0]
+			collective_pitch_array = result_dictionary["collective_pitch_array"]
+			cos_pitch_array = result_dictionary["cos_pitch_array"]
+			sin_pitch_array = result_dictionary["sin_pitch_array"]
 			print(f'{rotor_phases}')
 			print(f'{omegas}')
 			print(f'{dt}')
@@ -1800,6 +1805,21 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 		for rotor_idx, rotor in enumerate(vehicle.aircraft.rotors):
 			wopwop_motion[rotor.frame.name]["omega"] = vehicle.input_state.rotor_inputs[rotor_idx].angular_velocity
 
+		def pitch_harmonics(rotor_idx):
+			"""The pitch controls flown, as harmonics of a blade's azimuth: of cos, from the mean, and of sin."""
+			group = rotor_trim_group[rotor_idx]
+			if trim_mode == TRIM_MODE_RPM or group is None:
+				collective = fixed_blade_pitches[rotor_idx][0]
+			else:
+				collective = np.mean(collective_pitch_array[group])
+			if trim_mode != TRIM_MODE_COLLECTIVE:
+				return [collective], []
+			phase_3 = psi_3 - math.pi
+			return ([collective, np.mean(cos_pitch_array[rotor_idx, 0]), 0.0, theta_3*math.cos(phase_3)],
+				[np.mean(sin_pitch_array[rotor_idx, 0]), 0.0, theta_3*math.sin(phase_3)])
+
+		pitches = [pitch_harmonics(rotor_idx) for rotor_idx in range(num_rotors)]
+
 		for rotor_idx in range(num_rotors):
 			wopwop_case_path = f'{wopwop_output_path}/rotor_{rotor_idx}/'
 
@@ -1811,7 +1831,7 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 				atmo,
 				dt,
 				flight_condition["V_inf"],
-				acoustic_iteration,
+				recorded_samples,
 				flight_condition["aoa"]*(math.pi/180.0),
 				t_min,
 				t_max,
@@ -1828,7 +1848,8 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 				[rotor_phases[rotor_idx]],
 				rotor_idx,
 				bwi_params,
-				geom_directory
+				geom_directory,
+				[pitches[rotor_idx]]
 			)
 
 			namelists.append(namelist)
@@ -1842,7 +1863,7 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 			atmo,
 			dt,
 			flight_condition["V_inf"],
-			acoustic_iteration,
+			recorded_samples,
 			flight_condition["aoa"]*(math.pi/180.0),
 			t_min,
 			t_max,
@@ -1859,7 +1880,8 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 			rotor_phases,
 			rotor_idx,
 			bwi_params,
-			geom_directory
+			geom_directory,
+			pitches
 		)
 
 		namelists.append(namelist)
