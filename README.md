@@ -642,14 +642,14 @@ Against the pressure gradient integrated along the streamlines by brute force, f
 | &mu; = 0.15 | 15&ndash;20% | 0.2&ndash;0.3% | 53&ndash;88% above, 94&ndash;166% below |
 | &mu; = 0.25 | 16&ndash;21% | 0.3&ndash;0.5% | 27&ndash;106% above, 48&ndash;188% below |
 
-The table is of three of the terms, (0, 1), (1, 2) and (2, 3). The closed form is an integral over a circle, taken as a sum over 64 angles for the axial velocity and 128 for the in-plane ones. Against 2048 angles, with each of the nine terms of order (4, 2) alone, over the disk from 0.1 R above it to 0.15 R below, the RMS error of the worst term is:
+The table is of three of the terms, (0, 1), (1, 2) and (2, 3). The closed form is an integral over a circle, taken as a sum over 64 angles for the axial velocity and 128 for the in-plane ones; the part of it that the wake carries is summed by residues where the streamline does not cross the disk, so that it stays exact up to a wake skew of 90&deg;. Against 8192 angles, with each of the nine terms of order (4, 2) alone, over the disk from 0.1 R above it to 0.15 R below, the RMS error of the worst term is:
 
-| Wake skew | 0&deg; | 60&deg; | 80&deg; | 84&deg; | 86&deg; | 88&deg; |
+| Wake skew | 0&deg; | 60&deg; | 80&deg; | 88&deg; | 89&deg; | 90&deg; |
 |---|---|---|---|---|---|---|
-| Axial velocity | 0.2% | 0.3% | 0.6% | 0.9% | 0.8% | 1.1% |
-| In-plane velocity | 0.0% | 0.1% | 0.7% | 1.5% | 2.4% | 2.7% |
+| Axial velocity | 0.2% | 0.0% | 0.0% | 0.0% | 0.0% | 0.1% |
+| In-plane velocity | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% |
 
-Outside the disk's radius and close to its plane the sums do not resolve the logarithms of the integrand as well: over points down to 2.5 R downstream and within 0.3 R of the plane, the axial velocity of the worst term is up to 6% off, and that of the terms to n = 3, which hold most of the load, 2&ndash;4%.
+Outside the disk's radius and close to its plane the sum for the part above the disk does not resolve the logarithms of the integrand as well: over points 1.2 to 2.5 R downstream and within 0.3 R of the plane, the RMS error of the axial velocity of the worst term is 5&ndash;12%, and 17% at 90&deg;; that of the terms to n = 3, which hold most of the load, is 2&ndash;5%, and 9% at 90&deg;. The in-plane velocity is within 3%.
 
 So the steady field is accurate to a few percent at worst, and the unsteady field is good near axial flow but poor in forward flight, where it is what the model gave before. Loads that change slowly, over ten revolutions or more, are within about 4&ndash;18%, except above the disk at &mu; = 0.06 (26%); over four revolutions 10&ndash;37%, since the average lags them by half a revolution.
 
@@ -663,7 +663,7 @@ The order of the Huang&ndash;Peters model sets how sharply it resolves the blade
 
 - **Hover.** With the [streamtube map](#streamtube-map), the default, keep the default order: the map sets the field below the disk from its azimuthal mean. On the Caradonna&ndash;Tung rotor at 8&deg; the thrust is within 0.5% at `[2, 1]` and `[6, 4]`, and the tip vortex is 0.095 R down at a wake age of 180&deg; with `[2, 1]` and 0.068 R with `[6, 4]`, against 0.087 R measured. Without the map, use `[6, 4]` or higher: with two blades `[2, 1]` does not resolve the tip vortex's slow descent before the next blade passes (0.167 R down at 180&deg;, against 0.099 R with `[6, 4]`).
 - **Forward flight.** Keep the default with two blades. At a wake skew near 90&deg; a few states resolve the field of loads at the blade passage frequency poorly, and the higher states kink the wake: on the AH-1/OLS rotor at &mu; = 0.164, with the series for the steady loads too, a tip vortex departs from its smoothed path by up to 0.14 chords with `[2, 1]`, 1.7 with `[4, 2]` and 2.6 with `[6, 4]`.
-- **Time step.** The states, and the adjoint states behind the field below the disk, are stepped with the trapezoidal rule. It holds at any step, unless the flow itself makes the states grow, and its error falls with the square of the step: for a load that turns n times a revolution it follows (n &times; step)&sup2;/12, with the step in radians. On the model's own equations at order `[4, 2]`, over advance ratios up to 0.45, the states are within about 0.2% at 4 per revolution and 0.5% at 8 with 1&deg; steps, within 0.6% and 2% with 2&deg;, and within 4% and 11% with 5&deg;, for the worst distribution of the load over the disk. The rest of the simulation, the wake and the loads, can need a shorter step than the inflow does.
+- **Time step.** The states, and the adjoint states behind the field below the disk, are stepped with the trapezoidal rule. It holds at any step, unless the flow itself makes the states grow, and while the mean inflow is steady its error falls with the square of the step (the matrices are those of the start of the step, so while the mean inflow changes, as in a transient, only in proportion to it): for a load that turns n times a revolution it follows (n &times; step)&sup2;/12, with the step in radians. On the model's own equations at order `[4, 2]`, over advance ratios up to 0.45, the states are within about 0.2% at 4 per revolution and 0.5% at 8 with 1&deg; steps, within 0.6% and 2% with 2&deg;, and within 4% and 11% with 5&deg;, for the worst distribution of the load over the disk. The rest of the simulation, the wake and the loads, can need a shorter step than the inflow does.
 
 The wake is taken as straight and moving at the present V, so the delay does not include its acceleration below the disk, and fast manoeuvres are approximate.
 
@@ -681,7 +681,7 @@ It is meant for hover and low speed, where the wake is convected by the inflow m
 
 The wake contracts to the right radius, but more slowly than measured wakes do over the first revolution, and it still descends too slowly. The run took 19% longer.
 
-In forward flight the in-plane components are not validated and are off in the examples. Those of the steady loads follow the linear theory to within 3% over the disk, up to 88&deg; of wake skew (see [Steady and Unsteady Field](#steady-and-unsteady-field)); those of the unsteady loads are as poor as the axial one there. The table is from before the closed form of the steady field.
+In forward flight the in-plane components are not validated and are off in the examples. Those of the steady loads follow the linear theory at any wake skew (see [Steady and Unsteady Field](#steady-and-unsteady-field)); those of the unsteady loads are as poor as the axial one there. The table is from before the closed form of the steady field.
 
 ### Field Strength
 

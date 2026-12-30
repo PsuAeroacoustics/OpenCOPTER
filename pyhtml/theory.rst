@@ -231,7 +231,16 @@ with :math:`Q_n` the Legendre function of the second kind and :math:`c^m_n` a co
 
 	\boldsymbol v^m_n(x, y, z) = 2\,\boldsymbol u^m_n(x_0, y, 0)\big|_{w\ \mathrm{real}} - (-1)^{n+1}\boldsymbol u^m_n(-x, -y, z)
 
-where the first term takes the principal value of :math:`Q_n`. There is no blend, and no singularity in hover. Both integrals are sums over equally spaced angles, 64 for the axial velocity and 128 for the in-plane ones, the second one with the angles gathered about 90°, where its integrand peaks at high skew, and with the error the sum makes at the logarithms of :math:`Q_n` at :math:`w = \pm 1` taken out analytically. For the in-plane velocity they are gathered less, as its integrand is spread around the circle too. Over the disk the sums are within about 1% (axial) and 3% (in-plane) up to a wake skew of 88°, for any single term of order (4, 2). The logarithms are smoothed over 0.001 radii. More smoothing makes the tip vortices leave the disk's edge faster, and changes the thrust in hover. The first term of equation :eq:`linear_field_below` is carried by the wake, and uses the average loads of the time at which the air crossed the disk or passed under its upstream edge.
+where the first term takes the principal value of :math:`Q_n`. There is no blend, and no singularity in hover. Both integrals are sums over equally spaced angles, 64 for the axial velocity and 128 for the in-plane ones.
+
+The integrand of the first term peaks at :math:`a = 90°` as the skew nears 90°, and no fixed set of angles resolves it there. Its residues can be summed instead. With :math:`Q_n(w)` written as the integral of :math:`P_n(\xi)/2(w - \xi)` over :math:`\xi` from -1 to 1, those of :math:`w = \xi` are imaginary, and that at :math:`e^{ia} = 0` is a polynomial in :math:`\xi` of a degree below :math:`m < n`, which :math:`P_n` integrates to zero. Where the streamline passes the disk by, :math:`x_0^2 + y^2 > 1`, only the zero of the denominator is left:
+
+.. math::
+	:label: linear_field_residue
+
+	2\,\boldsymbol u^m_n(x_0, y, 0)\big|_{w\ \mathrm{real}} = 4\pi\frac{\bar\tau^m_n}{V}c^m_n\,\mathrm{Re}\left[\left(\cot\chi,\, \frac{i}{\sin\chi},\, 1\right)Q_n(w)\cos(ma)\right], \qquad e^{ia} = i\tan\frac{\chi}{2}, \quad w = \frac{y}{\sin\chi} - i(z + x\cot\chi)
+
+At a skew of 90° this is the potential flow in the plane across the far wake, and the velocity is continuous there. Where the streamline crosses the disk the sum is used, and the error it makes at the same residue, and at the logarithms of :math:`Q_n` at :math:`w = \pm 1`, is added analytically. For any single term of order (4, 2), 0.05 radii or more from the disk's plane, the sums are within about 0.2% at any skew; within 0.01 radii of it they are up to about 10% off (axial) for the terms of the highest order. The logarithms are smoothed over 0.001 radii. More smoothing makes the tip vortices leave the disk's edge faster, and changes the thrust in hover. The first term of equation :eq:`linear_field_below` is carried by the wake, and uses the average loads of the time at which the air crossed the disk or passed under its upstream edge.
 
 The lift of the blades is a pressure jump, so it loads only the terms with :math:`m + n` odd. The mass-source terms take part through the matrices alone.
 
@@ -506,7 +515,7 @@ The parameter :math:`\delta` is the ratio of apparent viscosity to actual viscos
 
 .. math::
 
-	\delta = 1 + a_1\left(\frac{\Gamma_v}{\nu}\right) = 1 + a_1 Re_v
+	\delta = 1 + a_1\frac{|\Gamma_v|}{\nu} = 1 + a_1 Re_v
 
 The constant :math:`a_1` is another empirical parameter that depends on the way eddy viscosity varies radially in the vortex core. Estimates of it from measurements cover a broad range, from :math:`5\times 10^{-5}` to :math:`4\times 10^{-4}`. The default is the value Ramasamy and Leishman fitted, :math:`a_1 = 6.5\times 10^{-5}` :cite:p:`ramasamy_reynolds_2007`; an earlier fit of theirs gave :math:`6\times 10^{-5}` :cite:p:`ramasamy_generalized_2006`.
 

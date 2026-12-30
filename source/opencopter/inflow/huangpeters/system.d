@@ -491,6 +491,8 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 	package double advance_ratio;
 	package double axial_advance_ratio;
 	package double omega;
+	/// How far face_freestream has turned the frame from the hub's.
+	private double freestream_azimuth = 0;
 
 	package double chi;
 	package bool up_flow = false;
@@ -1383,7 +1385,7 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 			immutable double dt = times[upper] - times[lower];
 			const double* l = state_history[lower].ptr, u = state_history[upper].ptr, now = state_history[newest].ptr;
 			const double* ls = steady_history[lower].ptr, us = steady_history[upper].ptr, nows = steady_history[newest].ptr;
-			if(abs(times[newest] - t[e]) <= dt) {
+			if(t[e] >= times[newest]) {
 				foreach(i; 0..nc) alpha[i][e] = now[i] - nows[i];
 				foreach(i; 0..ns) beta[i][e] = now[nc + i] - nows[nc + i];
 			} else {
@@ -1430,17 +1432,16 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 		import core.stdc.string : memcpy;
 		foreach(b_idx, ref blade_state; rotor_state.blade_states) {
 
-			// dC_T is normal to the span in the blade's aerodynamic frame
+			// The loads are components in the blade's aerodynamic frame
 			// (see aerodynamic_frame), not in a blade frame that may also be
 			// rotated about the span.
 			immutable AerodynamicFrame aero_frame = blade_state.load_frame.frame;
 
 			foreach(c_idx, ref chunk; rotor.blades[b_idx].chunks) {
 				auto blade_frame_forces = Vector!(4, Chunk)(0);
+				blade_frame_forces[0][] = blade_state.chunks[c_idx].dC_R[];
+				blade_frame_forces[1][] = -blade_state.load_frame.rotation_sign*blade_state.chunks[c_idx].dC_Db[];
 				blade_frame_forces[2][] = blade_state.chunks[c_idx].dC_T[];
-				//blade_frame_forces[2][] = blade_state.chunks[c_idx].dT[];///(1.125*PI*(rotor.radius)^^2.0*advance_ratio^^2.0);
-
-				//writeln("blade_state.chunks[c_idx].dT[]: ", blade_state.chunks[c_idx].dT[]);
 
 				auto global_frame_forces = aero_frame.to_global*blade_frame_forces;
 				//auto rotor_frame_forces = rotor.frame.parent.global_matrix.inverse.get()*global_frame_forces;
@@ -1461,7 +1462,7 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 						// xi is along the blade frame's y, which leads the blade's
 						// azimuth for either direction of rotation.
 						immutable Chunk psi_r = atan2(chunk.xi, chunk.r);
-						immutable Chunk mpsi = m.to!double*(-blade_state.azimuth - psi_r[]);
+						immutable Chunk mpsi = m.to!double*(freestream_azimuth - blade_state.azimuth - psi_r[]);
 
 						Chunk cos_mpsi;
 						Chunk sin_mpsi;
@@ -1762,8 +1763,10 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 	package void face_freestream(Vec4 freestream) {
 		immutable flow = local_frame.inverse_global_matrix*freestream;
 		if(hypot(flow[0], flow[1]) > 1.0e-9*abs(omega*rotor.radius)) {
-			local_frame.rotate(Vec3(0, 0, -1), atan2(flow[1], -flow[0]));
+			immutable double turn = atan2(flow[1], -flow[0]);
+			local_frame.rotate(Vec3(0, 0, -1), turn);
 			local_frame.update(local_frame.parent.global_matrix);
+			freestream_azimuth += turn;
 		}
 	}
 
@@ -1801,14 +1804,15 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 		}
 	}
 
-	/// The disk-area mean of the other rotors' axial induced velocity over
+	/// The sum over the other rotors of the disk-area mean of their axial induced velocity over
 	/// this disk (positive down through it, as the inflow), in this rotor's
 	/// tip speeds.
 	private double interference_inflow(AS)(auto ref AS ac_state) {
 		enum size_t n_r = 12, n_psi = 12, n = n_r*n_psi;
-		double sum = 0, weights = 0;
+		double total = 0;
 		foreach(ref other; ac_state.rotor_states) {
 			if(other.inflow_model is null || other.inflow_model.frame == this.frame) continue;
+			double sum = 0, weights = 0;
 			for(size_t k0 = 0; k0 < n; k0 += chunk_size) {
 				auto p = Vector!(4, Chunk)(1);
 				Chunk w = 0;
@@ -1831,8 +1835,9 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 					weights += w[e];
 				}
 			}
+			if(weights > 0) total += sum/weights;
 		}
-		return weights > 0 ? sum/weights/abs(omega*rotor.radius) : 0;
+		return total/abs(omega*rotor.radius);
 	}
 
 	override void update_wing_circulation(WingStateT!AC wing_state){
@@ -2087,12 +2092,59 @@ unittest {
 }
 
 unittest {
+	// The field turns over from a wake leaving downward to one leaving upward
+	// without a jump.
+	import std.format : format;
+	immutable double mu = 0.2;
+	immutable double R = 2.0;
+	immutable Chunk x = iota(chunk_size).map!(i => R*(-1.7 + 3.4*i/(chunk_size - 1.0))).staticArray!Chunk;
+	immutable Chunk y = 0.3*R;
+	// Velocities at a skew near `skew`, held steady with the same loads.
+	Chunk[3][] field(double skew) {
+		auto hp = test_huang_peters();
+		hp.tau_c[] = 0;
+		hp.tau_s[] = 0;
+		hp.tau_c[0] = 0.002;
+		hp.tau_c[1] = 0.0005;
+		hp.tau_s[0] = 0.0005;
+		hp.advance_ratio = mu;
+		hp.axial_advance_ratio = 0;
+		hold_steady_solution(hp, mu, 0.0, 1.0e-30);
+		immutable double axial = mu/tan(skew*PI/180.0) - hp.average_inflow;
+		hp.axial_advance_ratio = axial;
+		hold_steady_solution(hp, mu, axial, 1.0e-30);
+		assert(abs(hp.wake_skew*180.0/PI - skew) < 0.05);
+		Chunk[3][] v;
+		foreach(z_n; [-0.2, -0.05, 0.05, 0.2]) {
+			immutable Chunk z = R*z_n;
+			immutable Chunk[2] in_plane = hp.in_plane_inflow_at(Vector!(4, Chunk)(x, y, z, z));
+			immutable Chunk x_e = 0;
+			v ~= [in_plane[0], in_plane[1], hp.inflow_at(x, y, z, x_e, 0.0)];
+		}
+		return v;
+	}
+	double largest_change(Chunk[3][] a, Chunk[3][] b) {
+		double change = 0, size = 0;
+		foreach(i; 0..a.length) foreach(k; 0..3) foreach(c; 0..chunk_size) {
+			assert(a[i][k][c].isFinite && b[i][k][c].isFinite);
+			change = max(change, abs(a[i][k][c] - b[i][k][c]));
+			size = max(size, abs(a[i][k][c]));
+		}
+		return change/size;
+	}
+	foreach(skew; [89.0, 90.0, 91.0]) {
+		immutable double change = largest_change(field(skew - 0.01), field(skew + 0.01));
+		assert(change < 0.05, format!"the field jumps by %s at a skew of %s deg"(change, skew));
+	}
+}
+
+unittest {
 	// With thrust_scaled_loads, blade loads give the mean inflow and the
 	// far wake that momentum theory asks of their thrust, whatever the radial
 	// distribution and the harmonics of the blades. The loads of the states
 	// are 2/pi of that without it.
 	import opencopter.aircraft : BladeLoadFrame;
-	static struct TestChunk { Chunk dC_T; }
+	static struct TestChunk { Chunk dC_T; Chunk dC_R = 0; Chunk dC_Db = 0; }
 	static struct TestBlade { BladeLoadFrame* load_frame; TestChunk[] chunks; double azimuth; }
 	static struct TestRotor { double advance_ratio = 0; TestBlade[] blade_states; }
 
@@ -2157,7 +2209,7 @@ unittest {
 	// disk as a straight blade that much further round, for either direction
 	// of rotation.
 	import opencopter.aircraft : BladeLoadFrame;
-	static struct TestChunk { Chunk dC_T; }
+	static struct TestChunk { Chunk dC_T; Chunk dC_R = 0; Chunk dC_Db = 0; }
 	static struct TestBlade { BladeLoadFrame* load_frame; TestChunk[] chunks; double azimuth; }
 	static struct TestRotor { double advance_ratio = 0; TestBlade[] blade_states; }
 	immutable double angle = 0.3;
@@ -2692,6 +2744,11 @@ unittest {
 		immutable flow = hp.frame.inverse_global_matrix*freestream;
 		assert(isClose(flow[0], -20.0, 1.0e-12));
 		assert(abs(flow[1]) < 1.0e-9);
+		// The harmonics of the loading are taken at a blade's angle in it.
+		immutable double azimuth = 0.7;
+		immutable blade = hp.frame.inverse_global_matrix*(hp.rotor.frame.parent.global_matrix*Vec4(cos(azimuth), sin(azimuth), 0, 0));
+		immutable double angle = hp.freestream_azimuth - azimuth;
+		assert(isClose(blade[0], cos(angle), 1.0e-9, 1.0e-9) && isClose(blade[1], sin(angle), 1.0e-9, 1.0e-9));
 	}
 	immutable before = hp.frame.inverse_global_matrix*Vec4(1, 0, 0, 0);
 	hp.face_freestream(Vec4(0, 0, -3.0, 0));
