@@ -451,7 +451,9 @@ package auto compute_velocities_final_adjoint(ArrayContainer AC, T)(HuangPetersI
 	return V;
 }
 
-package auto inflow_at_impl(ArrayContainer AC, C)(HuangPetersInflowT!AC infl, auto ref C x, auto ref C y, auto ref C z) {
+/// The axial velocity of the swing of the states: what is left of them without
+/// their steady part.
+private auto swing_inflow_at_impl(ArrayContainer AC, C)(HuangPetersInflowT!AC infl, auto ref C x, auto ref C y, auto ref C z) {
 	
 	static import opencopter.math;
 
@@ -476,7 +478,7 @@ package auto inflow_at_impl(ArrayContainer AC, C)(HuangPetersInflowT!AC infl, au
 	if(all_above_or_on_disk || all_somewhere) {
 		Chunk t = infl.times[infl.get_circular_index(infl.curr_state)];
 
-		V_above = compute_velocities_final(infl, infl.a, infl.alpha, infl.delta, infl.lambda, infl.b, infl.beta, infl.delta_s, infl.lambda_s, coords, t, x, z, true);
+		V_above = compute_velocities_final(infl, infl.swing_a, infl.swing_alpha, infl.swing_delta, infl.swing_lambda, infl.swing_b, infl.swing_beta, infl.swing_delta_s, infl.swing_lambda_s, coords, t, x, z, true);
 		if(all_above_or_on_disk && !all_somewhere) {
 			return V_above;
 		}
@@ -548,15 +550,15 @@ package auto inflow_at_impl(ArrayContainer AC, C)(HuangPetersInflowT!AC infl, au
 		CartisianCoords coords3 = CartisianCoords(x3, y0_2, neg_z);
 
 		immutable Chunk v_f_a_2 = compute_velocities_final_adjoint(infl,
-			infl.a,
-			infl.alpha,
-			infl.delta,
-			infl.lambda,
+			infl.swing_a,
+			infl.swing_alpha,
+			infl.swing_delta,
+			infl.swing_lambda,
 
-			infl.b,
-			infl.beta,
-			infl.delta_s,
-			infl.lambda_s,
+			infl.swing_b,
+			infl.swing_beta,
+			infl.swing_delta_s,
+			infl.swing_lambda_s,
 
 			coords3,
 			t,
@@ -861,7 +863,7 @@ package Chunk[2] compute_velocities_final_in_plane(ArrayContainer AC, T)(HuangPe
  +	just interpolated for these points' delay by inflow_at_impl at the same
  +	z, so they are not interpolated again. The delay depends on z only.
  +/
-package Chunk[2] in_plane_inflow_at_impl(ArrayContainer AC, C)(HuangPetersInflowT!AC infl, auto ref C x, auto ref C y, auto ref C z, bool delayed_states_ready = false) {
+private Chunk[2] swing_in_plane_inflow_at_impl(ArrayContainer AC, C)(HuangPetersInflowT!AC infl, auto ref C x, auto ref C y, auto ref C z, bool delayed_states_ready = false) {
 
 	Chunk[2] V;
 	V[0][] = 0.0;
@@ -880,7 +882,7 @@ package Chunk[2] in_plane_inflow_at_impl(ArrayContainer AC, C)(HuangPetersInflow
 
 	if(any_above) {
 		Chunk t = infl.times[infl.get_circular_index(infl.curr_state)];
-		V_above = compute_velocities_final_in_plane(infl, infl.a, infl.delta, infl.b, infl.delta_s, CartisianCoords(x, y, z), t, false);
+		V_above = compute_velocities_final_in_plane(infl, infl.swing_a, infl.swing_delta, infl.swing_b, infl.swing_delta_s, CartisianCoords(x, y, z), t, false);
 	}
 
 	if(any_below) {
@@ -910,7 +912,7 @@ package Chunk[2] in_plane_inflow_at_impl(ArrayContainer AC, C)(HuangPetersInflow
 
 		immutable v_b = compute_velocities_final_in_plane(infl, a_delayed, delta_delayed, b_delayed, delta_s_delayed, CartisianCoords(x_b, y, zero), t_delay, false);
 		immutable v_c = compute_velocities_final_in_plane(infl, a_delayed, delta_delayed, b_delayed, delta_s_delayed, CartisianCoords(neg_x_b, neg_y, zero), t_delay, true);
-		immutable v_d = compute_velocities_final_in_plane(infl, infl.a, infl.delta, infl.b, infl.delta_s, CartisianCoords(neg_x, neg_y, neg_z), t, true);
+		immutable v_d = compute_velocities_final_in_plane(infl, infl.swing_a, infl.swing_delta, infl.swing_b, infl.swing_delta_s, CartisianCoords(neg_x, neg_y, neg_z), t, true);
 
 		foreach(k; 0..2) {
 			V_below[k][] = v_b[k][] + v_c[k][] - v_d[k][];
@@ -923,5 +925,31 @@ package Chunk[2] in_plane_inflow_at_impl(ArrayContainer AC, C)(HuangPetersInflow
 		}
 	}
 
+	return V;
+}
+
+/// The axial induced velocity: the exact linear field of the steady part of the
+/// states (linearfield.d), and the model's of the rest.
+package Chunk inflow_at_impl(ArrayContainer AC, C)(HuangPetersInflowT!AC infl, auto ref C x, auto ref C y, auto ref C z) {
+	Chunk V = swing_inflow_at_impl(infl, x, y, z);
+	foreach(e; 0..chunk_size) {
+		if(x[e].isNaN || y[e].isNaN || z[e].isNaN) continue;
+		double[3] v = void;
+		infl.linear_field.velocity!(2, 3)(x[e], y[e], z[e], v);
+		V[e] += v[2];
+	}
+	return V;
+}
+
+/// ditto, the x and y components
+package Chunk[2] in_plane_inflow_at_impl(ArrayContainer AC, C)(HuangPetersInflowT!AC infl, auto ref C x, auto ref C y, auto ref C z, bool delayed_states_ready = false) {
+	Chunk[2] V = swing_in_plane_inflow_at_impl(infl, x, y, z, delayed_states_ready);
+	foreach(e; 0..chunk_size) {
+		if(x[e].isNaN || y[e].isNaN || z[e].isNaN) continue;
+		double[3] v = void;
+		infl.linear_field.velocity!(0, 2)(x[e], y[e], z[e], v);
+		V[0][e] += v[0];
+		V[1][e] += v[1];
+	}
 	return V;
 }

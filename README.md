@@ -623,12 +623,34 @@ Setting `results: {blade_load_history: true}` adds every blade's spanwise loads 
 
 The surface is only for drawing. An airfoil's shape comes from its `coordinates` or `naca`; one with neither, such as a C81 deck, is drawn as a NACA 00xx of its `thickness`, and either key can be added to it to draw the right shape. From Python, `build_base_vtu_rotor_surface` and `write_rotor_surface_vtu` do the same for any section shapes; C and C++ have matching functions.
 
+### Steady and Unsteady Field
+
+The Huang&ndash;Peters field convects the wake. It is the sum of two parts:
+
+- **The field of the steady loads**, the pressure terms averaged over the last revolution. In the linear theory behind the model this field is known in closed form, everywhere and at any wake skew, so it is evaluated from that and not from the model's series (`inflow/huangpeters/linearfield.d`; [theory](pyhtml/theory.rst)).
+- **The field of the rest of the loads**, their change over a revolution, from the model's states as described under [Inflow Order](#inflow-order).
+
+Against the pressure gradient integrated along the streamlines by brute force, for single pressure terms at order (4, 2), the RMS error of the axial velocity at points 0.03 to 0.15 R from the disk, as a fraction of its RMS:
+
+| | Steady loads, series (before) | Steady loads, closed form | Loads at 1, 2 and 4 per revolution, series |
+|---|---|---|---|
+| Axial flow | 1&ndash;4% | 0.2&ndash;0.5% | 15&ndash;20% |
+| &mu; = 0.06 | 16&ndash;17% | 0.3% | 22&ndash;28% above the disk, 51&ndash;88% below |
+| &mu; = 0.15 | 15&ndash;20% | 0.2&ndash;0.3% | 53&ndash;88% above, 94&ndash;166% below |
+| &mu; = 0.25 | 16&ndash;21% | 0.3&ndash;0.5% | 27&ndash;106% above, 48&ndash;188% below |
+
+So the steady field is exact for practical purposes, and the unsteady field is good near axial flow but poor in forward flight, where it is what the model gave before. Loads that change slowly, over ten revolutions or more, are within about 4&ndash;18%, except above the disk at &mu; = 0.06 (26%); over four revolutions 10&ndash;37%, since the average lags them by half a revolution.
+
+The blades' lift is a pressure jump across the disk and loads only the pressure terms. Until this was corrected it also loaded the mass-source terms (m + n even), which stand for a flow out of the disk that lift does not make.
+
+Some results against measurement got worse with these two corrections, HART-II's noise in MN and MV above all (see [HART-II Airloads and Noise](#hart-ii-airloads-and-noise)). The field is the right one for the loads and wake shape the linear theory assumes, a straight wake that does not roll up, so the earlier agreement came in part from errors that cancelled, and something else is still missing.
+
 ### Inflow Order
 
-The Huang&ndash;Peters field convects the wake, and its order sets how sharply it resolves the blades. Below the disk the field depends on the loads of the past: they reach a point a distance s down the wake after s/V, with V the model's mass flow parameter (twice the mean inflow in hover), and on the adjoint states, which are marched back in time at every step, from three revolutions ahead of the present with the last revolution's loads repeated ([[16](#ref-16)], Eq. (3.27); [[17](#ref-17)], Eq. (4.41)). The unit tests compare the field of unsteady loads with the linear momentum equation integrated along the streamlines (`scripts/huang_peters_unsteady_reference.py` computes the reference values). At order (4, 2), for a load turning once per revolution at a mass flow parameter of 0.06, the axial velocity is within about 15% of the amplitude of the unsteady velocity and the in-plane components within about 30&ndash;45%, and weak in-plane components are not resolved. For a load switched on, the axial velocity is within about 6%, and for a slow variation of thrust in hover, within about 5%.
+The order of the Huang&ndash;Peters model sets how sharply it resolves the blades. Below the disk the field of the unsteady loads depends on the loads of the past: they reach a point a distance s down the wake after s/V, with V the model's mass flow parameter (twice the mean inflow in hover), and on the adjoint states, which are marched back in time at every step, from three revolutions ahead of the present with the last revolution's loads repeated ([[16](#ref-16)], Eq. (3.27); [[17](#ref-17)], Eq. (4.41)). The unit tests compare the field of unsteady loads with the linear momentum equation integrated along the streamlines (`scripts/huang_peters_unsteady_reference.py` computes the reference values). At order (4, 2), for a load turning once per revolution at a mass flow parameter of 0.06, the axial velocity is within about 15% of the amplitude of the unsteady velocity and the in-plane components within about 30&ndash;45%, and weak in-plane components are not resolved. For a load switched on, the axial velocity is within about 6%, and for a slow variation of thrust in hover, within about 5%.
 
 - **Hover.** With the [streamtube map](#streamtube-map), the default, keep the default order: the map sets the field below the disk from its azimuthal mean. On the Caradonna&ndash;Tung rotor at 8&deg; the thrust is within 0.5% at `[2, 1]` and `[6, 4]`, and the tip vortex is 0.095 R down at a wake age of 180&deg; with `[2, 1]` and 0.068 R with `[6, 4]`, against 0.087 R measured. Without the map, use `[6, 4]` or higher: with two blades `[2, 1]` does not resolve the tip vortex's slow descent before the next blade passes (0.167 R down at 180&deg;, against 0.099 R with `[6, 4]`).
-- **Forward flight.** Keep the default with two blades. At a wake skew near 90&deg; a few states resolve the field of loads at the blade passage frequency poorly, and the higher states kink the wake: on the AH-1/OLS rotor at &mu; = 0.164 a tip vortex departs from its smoothed path by up to 0.14 chords with `[2, 1]`, 1.7 with `[4, 2]` and 2.6 with `[6, 4]`.
+- **Forward flight.** Keep the default with two blades. At a wake skew near 90&deg; a few states resolve the field of loads at the blade passage frequency poorly, and the higher states kink the wake: on the AH-1/OLS rotor at &mu; = 0.164, with the series for the steady loads too, a tip vortex departs from its smoothed path by up to 0.14 chords with `[2, 1]`, 1.7 with `[4, 2]` and 2.6 with `[6, 4]`.
 
 The wake is taken as straight and moving at the present V, so the delay does not include its acceleration below the disk, and fast manoeuvres are approximate.
 
@@ -646,7 +668,7 @@ It is meant for hover and low speed, where the wake is convected by the inflow m
 
 The wake contracts to the right radius, but more slowly than measured wakes do over the first revolution, and it still descends too slowly. The run took 19% longer.
 
-In forward flight the in-plane components are not validated and are off in the examples. Against the exact linear solution for single pressure terms, they are within 1&ndash;25% on the disk and above it, but 15&ndash;120% out in the wake downstream of the disk and below it outside the wake, where the axial component is also poor.
+In forward flight the in-plane components are not validated and are off in the examples. Those of the steady loads are exact in the linear theory, like the axial one (see [Steady and Unsteady Field](#steady-and-unsteady-field)); those of the unsteady loads are as poor as the axial one there. The table is from before the steady field was exact.
 
 ### Field Strength
 
@@ -665,20 +687,20 @@ Past both, the model is as without the map, to the bit: HART-II BL, the H-34 and
 
 The other rotors' through-flow is the mean of their axial induced velocity over a rotor's disk. It is added to that rotor's own through-flow, which sets its mass-flow parameter and wake skew as climb would. The loads are not changed by it: the blades already see the other rotors' vortices directly. Without it, a lower rotor's wake is convected as if the upper rotor were not there, and two coincident rotors would not interfere at all.
 
-The tube is read at the centre of each blade's [outboard sheet](#roll-up-of-the-outboard-sheet). The map has no contraction rate of its own: the tube contracts only as fast as the in-plane field moves the tip vortices inward. That is about right for the first blade passage, then too slow (Caradonna&ndash;Tung, 8&deg;: tip vortex 0.113 / 0.250 R below the disk at 180&deg; / 360&deg;, measured 0.087 / 0.273 R), so a lightly loaded rotor's wake stays too wide and its induced power too high. A contraction closure (tip-vortex self-induction) is left for later.
+The tube is read at the centre of each blade's [outboard sheet](#roll-up-of-the-outboard-sheet). The map has no contraction rate of its own: the tube contracts only as fast as the in-plane field moves the tip vortices inward. With the [closed form](#steady-and-unsteady-field) of the steady loads that is somewhat too fast (Caradonna&ndash;Tung, 8&deg;: tip vortex at 0.890 / 0.844 R at 180&deg; / 360&deg;, measured 0.903 / 0.874 R), and the descent after the first blade passage is too slow (0.071 / 0.212 R below the disk, measured 0.087 / 0.273 R).
 
 Results, default (the map) and without it (`"inflow_streamtube": false` with `inflow_in_plane` and the old scale, from before the outboard sheet), at the default inflow order:
 
 | | measured | default | without the map |
 |---|---|---|---|
-| Caradonna&ndash;Tung C<sub>T</sub>, 5&deg; / 8&deg; / 12&deg;, M<sub>tip</sub> 0.44 | 0.00213 / 0.00459 / 0.00796 | 0.00225 / 0.00441 / 0.00778 | 0.00313 / 0.00578 / 0.00960 |
-| Caradonna&ndash;Tung C<sub>T</sub>, 5&deg; / 8&deg; / 12&deg;, M<sub>tip</sub> 0.79 | 0.00200 / 0.00462 / 0.00792 | 0.00243 / 0.00483 / 0.00850 | 0.00344 / 0.00639 / 0.01043 |
-| Harrington single, C<sub>Q</sub> error at C<sub>T</sub> 0.0005&ndash;0.0035 (8-rev wake) | | &minus;8% to +4% | &minus;14% to &minus;23% |
-| Harrington coaxial, C<sub>Q</sub> error at C<sub>T</sub> 0.001&ndash;0.0055 (8-rev wake) | | &minus;4% to +13% | &minus;23% to &minus;37% |
-| Harrington single, the same with a 21-rev wake | | &minus;3% to +9% | |
-| Harrington coaxial, the same with a 21-rev wake | | 0% to +18% | |
+| Caradonna&ndash;Tung C<sub>T</sub>, 5&deg; / 8&deg; / 12&deg;, M<sub>tip</sub> 0.44 | 0.00213 / 0.00459 / 0.00796 | 0.00209 / 0.00440 / 0.00814 | 0.00313 / 0.00578 / 0.00960 |
+| Caradonna&ndash;Tung C<sub>T</sub>, 5&deg; / 8&deg; / 12&deg;, M<sub>tip</sub> 0.79 | 0.00200 / 0.00462 / 0.00792 | 0.00191 / 0.00484 / 0.00938 | 0.00344 / 0.00639 / 0.01043 |
+| Harrington single, C<sub>Q</sub> error at C<sub>T</sub> 0.0005&ndash;0.0035 (8-rev wake) | | &minus;9% to &minus;1% | &minus;14% to &minus;23% |
+| Harrington coaxial, C<sub>Q</sub> error at C<sub>T</sub> 0.001&ndash;0.0055 (8-rev wake) | | &minus;2% to +8% | &minus;23% to &minus;37% |
+| Harrington single, with a 21-rev wake, before the closed form | | &minus;3% to +9% | |
+| Harrington coaxial, with a 21-rev wake, before the closed form | | 0% to +18% | |
 
-The longer wake adds induced power, as more of the slowly contracting helix stays near the disk: the Harrington rotor is lightly loaded and its wake slow, and it is the case most sensitive to the wake's length (Caradonna&ndash;Tung's thrust changes by about 1%). The rest of this paragraph is from before the outboard sheet. The coaxial pair's induced torque is about 1.5 times that of two isolated rotors at half the thrust each, with either wake, against 1.4 measured by the same estimate (a fit of profile torque and induced-power factor to the single rotor's polar) and 1.07 without the map. The coupling checks out: at C<sub>T</sub> 0.004 the lower rotor's through-flow from the upper is 0.026 (the upper's whole flux crosses the lower disk; its own inflow is 0.021), and the upper's from the lower 0.014, against about 0.015 for an actuator disk 0.186 R below. The excess is the slow contraction of both wakes, as for the single rotor, compounded. Conserving the total flux, the upper rotor's through the lower rotor's tube included, took the coaxial excess from up to 26% to 15%.
+The longer wake adds induced power, as more of the slowly contracting helix stays near the disk: the Harrington rotor is lightly loaded and its wake slow, and it is the case most sensitive to the wake's length (Caradonna&ndash;Tung's thrust changes by about 1%). This paragraph is from before the closed form of the [steady loads](#steady-and-unsteady-field), and the rest of it from before the outboard sheet. The coaxial pair's induced torque is about 1.5 times that of two isolated rotors at half the thrust each, with either wake, against 1.4 measured by the same estimate (a fit of profile torque and induced-power factor to the single rotor's polar) and 1.07 without the map. The coupling checks out: at C<sub>T</sub> 0.004 the lower rotor's through-flow from the upper is 0.026 (the upper's whole flux crosses the lower disk; its own inflow is 0.021), and the upper's from the lower 0.014, against about 0.015 for an actuator disk 0.186 R below. The excess is the slow contraction of both wakes, as for the single rotor, compounded. Conserving the total flux, the upper rotor's through the lower rotor's tube included, took the coaxial excess from up to 26% to 15%.
 
 ### Fuselage
 
@@ -765,27 +787,29 @@ The results for BL / MN / MV (15 revolutions), and those of the single tip vorte
 
 | | Predicted | Single tip vortex, `r_0` 0.65 | Measured |
 |---|---|---|---|
-| Collective (&deg;) | 3.47 / 3.72 / 3.52 | 3.55 / 3.80 / 3.60 | 3.8 / 3.9 / 3.8 |
-| Lateral cyclic (&deg;) | 1.70 / 1.72 / 1.72 | 1.82 / 1.81 / 1.81 | 1.92 / 2.00 / 2.00 |
-| Power (kW) | 19.2 / 20.4 / 20.2 | 16.5 / 18.0 / 17.6 | 18.3 / &ndash; / &ndash; |
-| Mean M<sup>2</sup>c<sub>n</sub> at 0.87R | 0.097 / 0.097 / 0.096 | 0.097 / 0.098 / 0.097 | 0.090 / 0.101 / 0.103 |
-| 1&ndash;9/rev airloads, RMS error (measured RMS) | 0.0121 / 0.0187 / 0.0127 | 0.0190 / 0.0218 / 0.0160 | (0.0162 / 0.0429 / 0.0450) |
-| 1&ndash;9/rev airloads, correlation | 0.85 / 0.94 / 0.96 | 0.75 / 0.94 / 0.94 | |
-| 10&ndash;50/rev airloads, predicted/measured RMS | 1.12 / 1.29 / 1.01 | 1.72 / 1.27 / 1.47 | |
-| 10&ndash;50/rev airloads, correlation | 0.41 / 0.66 / 0.30 | 0.21 / 0.46 / 0.36 | |
-| BVI azimuth lag, advancing side (&deg;) | +13.7 / &minus;0.2 / +13.4 | +9.7 / &minus;0.7 / +2.1 | |
-| BVI azimuth lag, retreating side (&deg;) | +1.9 / +1.4 / +1.2 | +2.5 / +1.8 / +1.4 | |
-| Tip-vortex height, RMS error (R) | 0.028 / 0.032 / 0.025 | 0.059 / 0.045 / 0.063 | |
-| BVISPL over the plane, mean error (dB) | &minus;0.2 / +0.3 / &minus;1.9 | +2.6 / +0.2 / +0.7 | |
-| BVISPL over the plane, RMS error (dB) | 2.6 / 3.0 / 4.0 | 5.2 / 3.0 / 3.5 | |
-| Highest BVISPL, advancing side (dB) | 110.7 / 109.2 / 110.9 | 113.3 / 113.0 / 115.2 | 113.5 / 112.4 / 117.0 |
-| Highest BVISPL, retreating side (dB) | 110.6 / 109.7 / 110.5 | 109.8 / 109.5 / 110.7 | 111.5 / 111.1 / 111.7 |
+| Collective (&deg;) | 3.49 / 3.71 / 3.51 | 3.55 / 3.80 / 3.60 | 3.8 / 3.9 / 3.8 |
+| Lateral cyclic (&deg;) | 1.66 / 1.60 / 1.65 | 1.82 / 1.81 / 1.81 | 1.92 / 2.00 / 2.00 |
+| Power (kW) | 19.3 / 20.4 / 19.9 | 16.5 / 18.0 / 17.6 | 18.3 / &ndash; / &ndash; |
+| Mean M<sup>2</sup>c<sub>n</sub> at 0.87R | 0.098 / 0.098 / 0.097 | 0.097 / 0.098 / 0.097 | 0.090 / 0.101 / 0.103 |
+| 1&ndash;9/rev airloads, RMS error (measured RMS) | 0.0108 / 0.0166 / 0.0114 | 0.0190 / 0.0218 / 0.0160 | (0.0162 / 0.0429 / 0.0450) |
+| 1&ndash;9/rev airloads, correlation | 0.87 / 0.95 / 0.97 | 0.75 / 0.94 / 0.94 | |
+| 10&ndash;50/rev airloads, predicted/measured RMS | 1.04 / 1.10 / 1.18 | 1.72 / 1.27 / 1.47 | |
+| 10&ndash;50/rev airloads, correlation | 0.45 / 0.47 / 0.30 | 0.21 / 0.46 / 0.36 | |
+| BVI azimuth lag, advancing side (&deg;) | +14.1 / +9.3 / +13.5 | +9.7 / &minus;0.7 / +2.1 | |
+| BVI azimuth lag, retreating side (&deg;) | +1.6 / +1.4 / +1.6 | +2.5 / +1.8 / +1.4 | |
+| Tip-vortex height, RMS error (R), see below | 0.025 / 0.031 / 0.052 | 0.059 / 0.045 / 0.063 | |
+| BVISPL over the plane, mean error (dB) | &minus;0.1 / &minus;3.1 / &minus;2.4 | +2.6 / +0.2 / +0.7 | |
+| BVISPL over the plane, RMS error (dB) | 2.5 / 4.6 / 4.9 | 5.2 / 3.0 / 3.5 | |
+| Highest BVISPL, advancing side (dB) | 110.1 / 106.3 / 110.9 | 113.3 / 113.0 / 115.2 | 113.5 / 112.4 / 117.0 |
+| Highest BVISPL, retreating side (dB) | 109.9 / 107.9 / 110.2 | 109.8 / 109.5 / 110.7 | 111.5 / 111.1 / 111.7 |
 
-The low-frequency airloads, the wake heights, the size of the BVI airloads and BL's noise are better, with nothing fitted. What is not right:
+The low-frequency airloads, the size of the BVI airloads and BL's noise are better, with nothing fitted.
 
-- **The advancing side is too quiet**: its highest level is 2.8 dB low in BL, 3.2 dB in MN and 6.1 dB in MV, where the fitted core was closer (0.2 low, 0.6 high and 1.8 low). MV's advancing BVI airloads are 0.60 of the measured, peak to peak.
-- **BVI timing on the advancing side** is 13&deg; late in BL and MV, and the correlation of the 10&ndash;50/rev airloads is still low. The wake's height is not the cause in BL: with each blade meeting the trailed vortices at heights fitted to the PIV, as a diagnostic, BL's lag and noise error stay (13.7&deg;, 2.8 dB RMS). In MV the lag falls to 4.9&deg;, but the advancing side is no louder and the noise error grows from 4.0 to 4.6 dB. The fit takes the height error from 0.028 to 0.017 R in BL and from 0.025 to 0.005 R in MV.
-- **The power is 5% high in BL** (19.2 kW against 18.3), and depends on the transition more than on anything else. By the energy balance, for BL in kW:
+The predicted column is with the [exact field of the steady loads](#steady-and-unsteady-field). With the series for all of the loads, and lift loading the mass sources, the 1&ndash;9/rev airloads were 10&ndash;12% worse (0.0121 / 0.0187 / 0.0127), but MN and MV were closer to the test in noise (RMS error 2.6 / 3.0 / 4.0 dB) and in the height of the vortices (0.023 / 0.022 / 0.034 R; in both cases at the measured points of the PIV planes, from the height at which the vortices cross them; the single-vortex column was computed another way). The heights are worst on the advancing side. Taking lift off the mass sources alone, with the series, gives 2.6 / 5.1 / 4.3 dB, so MN's earlier agreement rested on an error. A straight, rigid wake is what the linear theory assumes; what the real wake does instead on the advancing side is not yet known. What is not right:
+
+- **The advancing side is too quiet**: its highest level is 3.4 dB low in BL and 6.1 dB in MN and MV, where the fitted core was closer (0.2 low, 0.6 high and 1.8 low). MV's advancing BVI airloads are 0.49 of the measured, peak to peak.
+- **BVI timing on the advancing side** is 14&deg; late in BL and MV and 9&deg; in MN, and the correlation of the 10&ndash;50/rev airloads is still low. The wake's height is not the cause in BL, by a test made before the steady field was exact: with each blade meeting the trailed vortices at heights fitted to the PIV, as a diagnostic, BL's lag and noise error stay (13.7&deg;, 2.8 dB RMS). In MV the lag falls to 4.9&deg;, but the advancing side is no louder and the noise error grows from 4.0 to 4.6 dB. The fit takes the height error from 0.028 to 0.017 R in BL and from 0.025 to 0.005 R in MV.
+- **The power is 6% high in BL** (19.3 kW against 18.3), and depends on the transition more than on anything else. By the energy balance, for BL in kW (from before the steady field was exact, which adds 0.1 kW):
 
   | Blade drag | Profile | Induced | Taken from the wind | Total | Mean c<sub>d</sub> |
   |---|---|---|---|---|---|
@@ -827,14 +851,18 @@ Results, as C<sub>T</sub> (40 revolutions, 8 revolutions of wake) for the three 
 
 | Case | M<sub>tip</sub> | C<sub>T</sub>, measured | default | `--no-streamtube` | `--no-contraction` | r/R, measured | r/R, default; no streamtube | z/R, measured | z/R, default; no streamtube |
 |---|---|---|---|---|---|---|---|---|---|
-| 5&deg; | 0.433 | 0.00213 | 0.00225 | 0.00313 | 0.00291 | 0.917 / 0.877 | 0.937 / 0.920; 0.928 / 0.886 | 0.050 / 0.195 | 0.073 / 0.168; 0.118 / 0.254 |
-| 8&deg; | 0.439 | 0.00459 | 0.00441 | 0.00578 | 0.00541 | 0.903 / 0.874 | 0.927 / 0.889; 0.910 / 0.853 | 0.087 / 0.273 | 0.113 / 0.250; 0.166 / 0.350 |
-| 12&deg; | 0.433 | 0.00796 | 0.00778 | 0.00960 | 0.00906 | 0.877 / 0.848 | 0.899 / 0.854; 0.895 / 0.821 | 0.112 / 0.393 | 0.160 / 0.347; 0.222 / 0.458 |
-| 5&deg; | 0.794 | 0.00200 | 0.00243 | 0.00344 | 0.00319 | 0.917 / 0.877 | 0.934 / 0.912; 0.925 / 0.881 | 0.050 / 0.195 | 0.083 / 0.181; 0.127 / 0.270 |
-| 8&deg; | 0.794 | 0.00462 | 0.00483 | 0.00639 | 0.00597 | 0.903 / 0.874 | 0.922 / 0.879; 0.907 / 0.848 | 0.087 / 0.273 | 0.119 / 0.272; 0.179 / 0.373 |
-| 12&deg; | 0.794 | 0.00792 | 0.00850 | 0.01043 | 0.00991 | 0.877 / 0.848 | 0.899 / 0.851; 0.894 / 0.817 | 0.112 / 0.393 | 0.167 / 0.363; 0.238 / 0.483 |
+| 5&deg; | 0.433 | 0.00213 | 0.00209 | 0.00313 | 0.00291 | 0.917 / 0.877 | 0.906 / 0.867; 0.928 / 0.886 | 0.050 / 0.195 | 0.056 / 0.141; 0.118 / 0.254 |
+| 8&deg; | 0.439 | 0.00459 | 0.00440 | 0.00578 | 0.00541 | 0.903 / 0.874 | 0.890 / 0.844; 0.910 / 0.853 | 0.087 / 0.273 | 0.071 / 0.212; 0.166 / 0.350 |
+| 12&deg; | 0.433 | 0.00796 | 0.00814 | 0.00960 | 0.00906 | 0.877 / 0.848 | 0.853 / 0.802; 0.895 / 0.821 | 0.112 / 0.393 | 0.114 / 0.311; 0.222 / 0.458 |
+| 5&deg; | 0.794 | 0.00200 | 0.00191 | 0.00344 | 0.00319 | 0.917 / 0.877 | 0.914 / 0.877; 0.925 / 0.881 | 0.050 / 0.195 | 0.054 / 0.132; 0.127 / 0.270 |
+| 8&deg; | 0.794 | 0.00462 | 0.00484 | 0.00639 | 0.00597 | 0.903 / 0.874 | 0.881 / 0.844; 0.907 / 0.848 | 0.087 / 0.273 | 0.079 / 0.231; 0.179 / 0.373 |
+| 12&deg; | 0.794 | 0.00792 | 0.00938 | 0.01043 | 0.00991 | 0.877 / 0.848 | 0.840 / 0.795; 0.894 / 0.817 | 0.112 / 0.393 | 0.121 / 0.338; 0.238 / 0.483 |
 
-With the default the thrust is within 6% at Mach 0.44 (+6%, &minus;4%, &minus;2%) and 5&ndash;22% high at Mach 0.79, and the section lift follows the measured shape inboard (8&deg;, Mach 0.44: 0.233 / 0.290 / 0.231 at 0.50 / 0.80 / 0.96 R, against 0.234 / 0.289 / 0.268), with too little lift at the tip. The tip vortex is 0.02&ndash;0.05 R too low when the next blade passes, at 180&deg;, then descends too slowly (0.25 R at 360&deg; against 0.27 R at 8&deg;) and stays too wide (0.89 R against 0.87 R): the map has no contraction rate of its own. The 22% at 5&deg; and Mach 0.79 rests on the report's C<sub>T</sub> of 0.00200 for that case, 5% below the 0.00211 its own section lift integrates to over the five stations (the other five agree with their printed values within 1%).
+With the default the thrust is within 5% of the measured in five of the six cases (&minus;2%, &minus;4% and +2% at Mach 0.44, &minus;5% and +5% at Mach 0.79) and 18% high at 12&deg; and Mach 0.79. That case is steady to 0.7%, and its excess lift is at 0.8 and 0.89 R (0.64 and 0.65 against 0.50 and 0.51), where the sections are near Mach 0.7. At 5&deg; and Mach 0.79 the report's C<sub>T</sub> of 0.00200 is 5% below the 0.00211 its own section lift integrates to over the five stations; the other five agree with their printed values within 1%.
+
+The section lift is right at the tip and too low inboard (8&deg;, Mach 0.44: 0.194 / 0.286 / 0.271 at 0.50 / 0.80 / 0.96 R, against 0.234 / 0.289 / 0.268), most of all at 5&deg; (0.076 and 0.045 at 0.50 R, against 0.103). So part of the agreement in thrust at 5&deg; is between errors of opposite sign. The tip vortex is within 0.02 R of the measured height when the next blade passes, at 180&deg;, but up to 0.04 R too far in, and from there it descends too slowly: at 360&deg; it is 0.04&ndash;0.08 R too high.
+
+With the series for the [steady loads](#steady-and-unsteady-field) in place of the closed form the thrust was +6%, &minus;4% and &minus;2% at Mach 0.44 and +22%, +5% and +7% at Mach 0.79, with too little lift at the tip, and the vortex 0.02&ndash;0.05 R too low and too wide at 180&deg;.
 
 Without the map the wake is convected in the Huang&ndash;Peters cylinder, where the tip vortices descend at nearly the speed of the jet inside them; the thrust is 21&ndash;72% high, the excess inboard (8&deg;, Mach 0.44: 0.358 at 0.50 R against 0.234). Without contraction too it is 14&ndash;59% high, with the vortices at 0.97 R. The section lift barely depends on the number of inboard trailers (2 to 16), their core, the near-wake angle (20&deg; to 90&deg;) or the airfoil model (C81 or NeuralFoil): each changed the thrust at 8&deg; by 2% or less in earlier runs with the map and the (6,4) order.
 
@@ -861,13 +889,13 @@ Over the 27-point subset (`near_wake`, Huang&ndash;Peters convection), mean valu
 
 | | Measured | oc_fly, rigid, no friction or shank | oc_fly, friction + shank | oc_fly, friction + shank + elastic twist | CAMRAD II | CHARM | RCAS |
 |---|---|---|---|---|---|---|---|
-| C<sub>T</sub>/&sigma; | 0.0314 | 0.0330 (17%) | 0.0330 (17%) | 0.0334 (14%) | 0.0299 (8%) | 0.0365 (29%) | 0.0341 (13%) |
+| C<sub>T</sub>/&sigma; | 0.0314 | 0.0330 (17%) | 0.0330 (17%) | 0.0335 (14%) | 0.0299 (8%) | 0.0365 (29%) | 0.0341 (13%) |
 | C<sub>Q</sub>/&sigma; | 0.00108 | 0.00059 (51%) | 0.00079 (42%) | 0.00086 (43%) | 0.00040 (84%) | 0.00152 (61%) | &minus;0.00003 (113%) |
 | C<sub>H</sub>/&sigma; | 0.00451 | 0.00148 (66%) | 0.00310 (33%) | 0.00315 (32%) | 0.00561 (45%) | 0.01085 (173%) | 0.00482 (15%) |
 | B<sub>1s</sub> | 7.60&deg; | 5.79&deg; (24%) | 5.79&deg; (24%) | 6.78&deg; (11%) | 7.04&deg; (8%) | 7.28&deg; (8%) | 6.88&deg; (11%) |
-| A<sub>1s</sub> | &minus;2.64&deg; | &minus;1.04&deg; (65%) | &minus;1.03&deg; (65%) | &minus;0.99&deg; (68%) | &minus;1.30&deg; (51%) | &minus;1.82&deg; (43%) | &minus;1.57&deg; (41%) |
+| A<sub>1s</sub> | &minus;2.64&deg; | &minus;1.04&deg; (65%) | &minus;1.03&deg; (65%) | &minus;0.91&deg; (71%) | &minus;1.30&deg; (51%) | &minus;1.82&deg; (43%) | &minus;1.57&deg; (41%) |
 
-The column with elastic twist is current; the other two oc_fly columns are from before the pitch-rate term, the smaller shed-wake core and the [outboard sheet](#roll-up-of-the-outboard-sheet), each of which moved the current one by little (the last by 0.0003 in C<sub>T</sub>/&sigma; and 0.03&deg; in cyclic), and from before the lift's direction and the false solutions were corrected, which lowered its C<sub>Q</sub>/&sigma; from 0.00102 to 0.00086. `compare` prints the same per advance-ratio block. Thrust tracks the test closely. It is about 6% low at &mu; = 0.46 and 38% high at &mu; = 1.05. Friction and the shank double the H-force and raise the torque, without moving thrust or cyclic. The prescribed twist halves the longitudinal cyclic error, as Harris found with CAMRAD II, and raises the torque further. The H-force is still a third low at every advance ratio, and nothing tried here moves the lateral cyclic, which no code matched. The hub loads include the coning: the blade loads are resolved in the coned blade's frame and turned into the shaft frame; at these thrusts the coning is under 4.2&deg; and changes C<sub>H</sub>/&sigma; by about 0.00006.
+The column with elastic twist is current; the other two oc_fly columns are from before the pitch-rate term, the smaller shed-wake core and the [outboard sheet](#roll-up-of-the-outboard-sheet), each of which moved the current one by little (the last by 0.0003 in C<sub>T</sub>/&sigma; and 0.03&deg; in cyclic), and from before the lift's direction and the false solutions were corrected, which lowered its C<sub>Q</sub>/&sigma; from 0.00102 to 0.00086. The exact field of the [steady loads](#steady-and-unsteady-field) changed nothing here but the lateral cyclic, by 0.08&deg;. `compare` prints the same per advance-ratio block. Thrust tracks the test closely. It is about 6% low at &mu; = 0.46 and 38% high at &mu; = 1.05. Friction and the shank double the H-force and raise the torque, without moving thrust or cyclic. The prescribed twist halves the longitudinal cyclic error, as Harris found with CAMRAD II, and raises the torque further. The H-force is still a third low at every advance ratio, and nothing tried here moves the lateral cyclic, which no code matched. The hub loads include the coning: the blade loads are resolved in the coned blade's frame and turned into the shaft frame; at these thrusts the coning is under 4.2&deg; and changes C<sub>H</sub>/&sigma; by about 0.00006.
 
 With the removed `legacy` circulation model (tag `last-legacy-circulation`) the thrust was 0.013 high on average and the H-force had the wrong sign. At a fixed collective its near-wake doubling (section angles about twice the geometric angle inboard) was not absorbed by a thrust trim, as it was on HART-II.
 
@@ -889,25 +917,25 @@ Current results (C81, `near_wake`, Huang&ndash;Peters (2,1), `r_0` 0.2, as in th
 
 | | measured | oc_fly |
 |---|---|---|
-| &theta;<sub>75</sub> | 6.14&deg; | 6.31&deg; |
+| &theta;<sub>75</sub> | 6.14&deg; | 6.36&deg; |
 | &theta;<sub>1c</sub> | 0.9&deg; | 1.54&deg; |
-| &theta;<sub>1s</sub> | &minus;1.39&deg; | &minus;1.75&deg; |
-| &Delta;p at 0.96 R, 3% c: mean / 1/rev amplitude / 10&ndash;60/rev RMS | 43.8 / 17.8 / 2.9 kPa | 23.4 / 5.3 / 2.8 kPa |
+| &theta;<sub>1s</sub> | &minus;1.39&deg; | &minus;1.88&deg; |
+| &Delta;p at 0.96 R, 3% c: mean / 1/rev amplitude / 10&ndash;60/rev RMS | 43.8 / 17.8 / 2.9 kPa | 23.6 / 5.9 / 1.8 kPa |
 
 | Mic | Position | Peak-to-peak, measured / oc_fly | BVISPL (6&ndash;40 BPF), measured / oc_fly | Correlation |
 |---|---|---|---|---|
-| 2 | upstream, in plane | 61.6 / 32.9 Pa | 106.7 / 101.3 dB | 0.92 |
-| 3 | upstream, 30&deg; down | 63.2 / 55.5 Pa | 107.5 / 106.7 dB | 0.72 |
-| 4 | upstream, 45&deg; down | 48.1 / 51.7 Pa | 107.0 / 107.0 dB | 0.41 |
-| 6 | advancing side, in plane | 56.0 / 31.3 Pa | 106.7 / 102.3 dB | 0.93 |
-| 7 | advancing side, 30&deg; down | 33.0 / 55.4 Pa | 103.8 / 106.7 dB | 0.49 |
-| 8 | retreating side, in plane | 40.5 / 20.9 Pa | 102.8 / 97.5 dB | 0.89 |
-| 9 | retreating side, 30&deg; down | 42.1 / 36.4 Pa | 104.7 / 103.9 dB | 0.72 |
-| 10 | retreating side, 45&deg; down | 48.1 / 37.0 Pa | 105.7 / 105.0 dB | 0.35 |
+| 2 | upstream, in plane | 61.6 / 34.5 Pa | 106.7 / 101.4 dB | 0.93 |
+| 3 | upstream, 30&deg; down | 63.2 / 65.5 Pa | 107.5 / 107.2 dB | 0.70 |
+| 4 | upstream, 45&deg; down | 48.1 / 57.2 Pa | 107.0 / 106.8 dB | 0.33 |
+| 6 | advancing side, in plane | 56.0 / 31.2 Pa | 106.7 / 102.3 dB | 0.93 |
+| 7 | advancing side, 30&deg; down | 33.0 / 54.2 Pa | 103.8 / 104.9 dB | 0.54 |
+| 8 | retreating side, in plane | 40.5 / 22.0 Pa | 102.8 / 97.6 dB | 0.90 |
+| 9 | retreating side, 30&deg; down | 42.1 / 43.4 Pa | 104.7 / 105.5 dB | 0.71 |
+| 10 | retreating side, 45&deg; down | 48.1 / 44.0 Pa | 105.7 / 105.8 dB | 0.28 |
 
-The in-plane thickness pulses line up in shape and time, but are 4&ndash;6 dB low whatever the core. The BVI pulses below the rotor have the measured sign and timing to within a few degrees; at mics 4 and 10 they arrive early, so their correlation is low. Thrust needs 0.17&deg; more collective than measured and the cyclics are 0.4&ndash;0.6&deg; off. The leading-edge pressure has the measured shape and the measured size of its BVI events (2.75 against 2.88 kPa at 10&ndash;60/rev; correlation 0.76) but half the mean level, at a station within half a chord of the tip.
+The in-plane thickness pulses line up in shape and time, but are 4&ndash;6 dB low whatever the core. The BVI pulses below the rotor have the measured sign and timing to within a few degrees; at mics 4 and 10 they arrive early, so their correlation is low. Thrust needs 0.22&deg; more collective than measured and the cyclics are 0.5&ndash;0.6&deg; off. The leading-edge pressure has the measured shape (correlation 0.83) but 0.64 of the size of its BVI events (1.84 against 2.88 kPa at 10&ndash;60/rev; 2.75 before the [steady field](#steady-and-unsteady-field) was exact) and half the mean level, at a station within half a chord of the tip.
 
-Over the five microphones below the rotor (3, 4, 7, 9, 10) the BVISPL error is +0.2 dB on average and 1.4 dB RMS, most of it microphone 7's +2.9 dB. With a single rolled-up tip vortex it was &minus;0.2 and 1.9 dB with the core that fits this case, 0.5 chord, and the leading-edge pressure had half the measured BVI content (1.5 kPa). `ols_trim.py run --core` sets the core. The section data are the generic NACA 0012 deck, and the digitized records undersample the sharpest spikes, so the measured levels are if anything low.
+Over the five microphones below the rotor (3, 4, 7, 9, 10) the BVISPL error is +0.3 dB on average and 0.6 dB RMS, the largest microphone 7's +1.1 dB. With the series for all of the loads it was +0.2 and 1.4 dB. With a single rolled-up tip vortex it was &minus;0.2 and 1.9 dB with the core that fits this case, 0.5 chord, and the leading-edge pressure had half the measured BVI content (1.5 kPa). `ols_trim.py run --core` sets the core. The section data are the generic NACA 0012 deck, and the digitized records undersample the sharpest spikes, so the measured levels are if anything low.
 
 ### Harrington Rotor 1 in Hover
 
@@ -922,17 +950,17 @@ The blades were wooden, with plywood skin over the spar aft of 22.6% chord, and 
 
 | single C<sub>T</sub> | C<sub>Q</sub> error | FM, oc_fly / measured | | coaxial C<sub>T</sub> | C<sub>Q</sub> error | FM, oc_fly / measured |
 |---|---|---|---|---|---|---|
-| 0.0005 | &minus;8% | 0.19 / 0.17 | | 0.001 | &minus;4% | 0.22 / 0.22 |
-| 0.0015 | +2% | 0.47 / 0.48 | | 0.002 | +8% | 0.40 / 0.43 |
-| 0.0025 | +3% | 0.57 / 0.59 | | 0.004 | +13% | 0.54 / 0.61 |
-| 0.0035 | 0% | 0.61 / 0.61 | | 0.0055 | +9% | 0.59 / 0.64 |
+| 0.0005 | &minus;9% | 0.19 / 0.17 | | 0.001 | &minus;2% | 0.22 / 0.22 |
+| 0.0015 | &minus;2% | 0.49 / 0.48 | | 0.002 | +7% | 0.40 / 0.43 |
+| 0.0025 | &minus;2% | 0.60 / 0.59 | | 0.004 | +7% | 0.57 / 0.61 |
+| 0.0035 | &minus;6% | 0.64 / 0.61 | | 0.0055 | 0% | 0.64 / 0.64 |
 
-Two errors remain, of opposite sign:
+With the series for the [steady loads](#steady-and-unsteady-field) in place of the closed form the errors were &minus;8% to +4% single and &minus;4% to +13% coaxial. What remains:
 
 - **Profile power, about 13% low.** At the lowest thrust the torque is nearly all profile drag. With free transition (n<sub>crit</sub> = 4, no trip) it is 27% low, as the thick inboard sections keep laminar flow over much of the chord; tripping at the seam recovers half of that. What remains is NeuralFoil's drag of these 13&ndash;30% sections, or a rougher surface than a trip at the seam represents.
-- **Induced power, too high.** The map contracts the wake only as fast as the in-plane field moves the tip vortices in, which is too slow after the first blade passage, so the wake stays too wide (see [Streamtube Map](#streamtube-map)). In the coaxial rotor this is compounded, and the pair's induced torque was about 1.5 times two isolated rotors' against 1.4 measured, before the outboard sheet. With a 21-revolution wake the single rotor's error is &minus;3% to +9% and the coaxial's 0% to +18%.
+- **Induced power.** With the profile power 13% low, the single rotor's induced power is about right at low thrust and a few percent low at the highest; the coaxial rotor's is too high except at the highest thrust. In both it falls against the test as the thrust rises. The wake's contraction and descent are not right yet either (see [Streamtube Map](#streamtube-map)).
 
-The other rotors' through-flow is part of that excess: without it the coaxial torque is +1% at C<sub>T</sub> 0.002 and +5% at 0.004, against +8% and +13%. It stays in the model, because without it each wake is convected as if the other rotor were not there.
+These are from before the closed form, and have not been repeated: with a 21-revolution wake the single rotor's error was &minus;3% to +9% and the coaxial's 0% to +18%; and without the other rotors' through-flow the coaxial torque was +1% at C<sub>T</sub> 0.002 and +5% at 0.004, against +8% and +13% with it. It stays in the model, because without it each wake is convected as if the other rotor were not there.
 
 Without the map (`--inflow no_streamtube`, from before the outboard sheet) the torque is 14&ndash;23% low single and 23&ndash;37% low coaxial, the coaxial rotors barely interact, and the coaxial figure of merit exceeds 1 above C<sub>T</sub> = 0.005: the Huang&ndash;Peters field moves the wake down at about the full jet speed in a tube that does not contract, so the helix is too sparse and induces too little. `--inflow thrust_scaled` (`inflow_thrust_scaled_loads` without the map) makes that worse, since the stronger field convects the wake away faster.
 
@@ -952,36 +980,36 @@ Without the map (`--inflow no_streamtube`, from before the outboard sheet) the t
 
 | | &mu; = 0.151, measured / oc_fly | &mu; = 0.231, measured / oc_fly |
 |---|---|---|
-| &theta;<sub>75</sub> | 10.3 / 6.7&deg; | 10.4 / 6.8&deg; |
+| &theta;<sub>75</sub> | 10.3 / 6.8&deg; | 10.4 / 6.9&deg; |
 | &theta;<sub>1c</sub> | &minus;2.7 / &minus;1.8&deg; | &minus;0.4 / &minus;1.6&deg; |
-| &theta;<sub>1s</sub> | 2.4 / 2.1&deg; | 3.8 / 3.5&deg; |
+| &theta;<sub>1s</sub> | 2.4 / 2.3&deg; | 3.8 / 3.5&deg; |
 | Top centreline, RMS error in C<sub>p,mod</sub> &times; 100 | 0.22 | 0.48 |
-| the same without x/l = 1.001 | 0.12 | 0.30 |
+| the same without x/l = 1.001 | 0.12 | 0.29 |
 
-The longitudinal cyclic is within 0.3&deg; of the test and the lateral 0.9&deg; and 1.2&deg; off, in opposite directions; the collective is 3.6&deg; low, against 0.2&ndash;0.3&deg; on HART-II. Smith et al. [[30](#ref-30)] found the same of this test: a Navier-Stokes and a vorticity-transport code both needed 4&ndash;5&deg; less collective than reported. That points to the reported angle rather than to the rotor model here. At &mu; = 0.151 the pressures fall within the range measured over a revolution along most of the body: the nose, the pylon and the tail boom. Two places differ, both at the ends of the pylon, where the inviscid, attached panel flow (see [Fuselage](#fuselage)) meets corners the real flow does not follow. The pylon starts bluntly at x/l = 0.4, and the flow stagnates there and then overshoots in suction over its shoulder: at x/l = 0.467 oc_fly gives &minus;0.70 against &minus;0.04 at &mu; = 0.231. At the pylon's aft end, x/l &asymp; 1.0, its closure meets the body in a concave corner, which the panel flow turns into a stagnation point (+0.44 and +0.66 against a measured suction of &minus;0.18 and &minus;0.61); the real flow leaves the pylon there. The nose stagnation pressure is also about 1.5 times the measured value at both speeds.
+The longitudinal cyclic is within 0.3&deg; of the test and the lateral 0.9&deg; and 1.2&deg; off, in opposite directions; the collective is 3.5&deg; low, against 0.2&ndash;0.3&deg; on HART-II. Smith et al. [[30](#ref-30)] found the same of this test: a Navier-Stokes and a vorticity-transport code both needed 4&ndash;5&deg; less collective than reported. That points to the reported angle rather than to the rotor model here. At &mu; = 0.151 the pressures fall within the range measured over a revolution along most of the body: the nose, the pylon and the tail boom. Two places differ, both at the ends of the pylon, where the inviscid, attached panel flow (see [Fuselage](#fuselage)) meets corners the real flow does not follow. The pylon starts bluntly at x/l = 0.4, and the flow stagnates there and then overshoots in suction over its shoulder: at x/l = 0.467 oc_fly gives &minus;0.71 against &minus;0.04 at &mu; = 0.231. At the pylon's aft end, x/l &asymp; 1.0, its closure meets the body in a concave corner, which the panel flow turns into a stagnation point (+0.45 and +0.70 against a measured suction of &minus;0.18 and &minus;0.61); the real flow leaves the pylon there. The nose stagnation pressure is also about 1.5 times the measured value at both speeds.
 
 **Rotor effect on the mean pressures.** The change of the ring pressures from the low to the high thrust takes out the body's own flow. Averaged around each ring (C<sub>p,mod</sub> &times; 100):
 
 | x/l | &mu; = 0.151, measured / oc_fly | correlation around the ring | &mu; = 0.231, measured / oc_fly | correlation around the ring |
 |---|---|---|---|---|
-| 0.35, nose | 0.077 / 0.084 | 0.66 | 0.088 / 0.099 | 0.91 |
-| 1.17, behind the pylon | 0.084 / 0.099 | &minus;0.25 | 0.092 / 0.099 | &minus;0.23 |
-| 1.35, tail boom | 0.072 / 0.035 | 0.27 | 0.090 / 0.072 | 0.12 |
-| 1.54, tail boom | 0.016 / &minus;0.104 | 0.79 | 0.025 / 0.008 | 0.75 |
+| 0.35, nose | 0.077 / 0.088 | 0.84 | 0.088 / 0.101 | 0.92 |
+| 1.17, behind the pylon | 0.084 / 0.095 | &minus;0.16 | 0.092 / 0.105 | &minus;0.30 |
+| 1.35, tail boom | 0.072 / 0.050 | &minus;0.10 | 0.090 / 0.072 | 0.04 |
+| 1.54, tail boom | 0.016 / &minus;0.048 | 0.65 | 0.025 / 0.000 | 0.69 |
 
-The average over the body is right at &mu; = 0.231 (0.080 / 0.079) and low at 0.151 (0.069 / 0.049), where it falls too steeply along the tail boom: at the last station the pressure drops by 0.10 with thrust, against a measured rise of 0.02. How the change is distributed around the body is only right at the nose and at the last station. The mean pressures themselves are good at the nose (correlation 0.98 and above around the ring at every condition) and poor behind the pylon: at x/l 1.17 and 1.35 they are 0.13&ndash;0.33 too high on average, with a correlation of 0.63 at best and negative in places. The panel flow stays attached behind the pylon, and the test's hub and support strut are not modelled.
+The average over the body is right at &mu; = 0.231 (0.080 / 0.080) and a little low at 0.151 (0.069 / 0.061), where it falls too steeply along the tail boom: at the last station the pressure drops by 0.05 with thrust, against a measured rise of 0.02. How the change is distributed around the body is only right at the nose and at the last station. The mean pressures themselves are good at the nose (correlation 0.97 and above around the ring at every condition) and poor behind the pylon: at x/l 1.17 and 1.35 they are 0.13&ndash;0.33 too high on average, with a correlation of 0.64 at best and negative in places. The panel flow stays attached behind the pylon, and the test's hub and support strut are not modelled.
 
-**Vortices on the tail boom.** This example has a vortex core `r_0` of 0.85 chord, not the 0.2 of the others. At &mu; = 0.151 the rotor's vortices run into the tail boom. A real one is cut or wraps around the body; here it passes through the panels, which then get the suction of its core. At the high thrust, with a core of 0.2, the mean at x/l 1.54 is &minus;0.25 against &minus;0.01 measured; with 0.85 it is &minus;0.04. The larger core hides the problem rather than solving it.
+**Vortices on the tail boom.** This example has a vortex core `r_0` of 0.85 chord, not the 0.2 of the others. At &mu; = 0.151 the rotor's vortices run into the tail boom. A real one is cut or wraps around the body; here it passes through the panels, which then get the suction of its core. At the high thrust, with a core of 0.2, the mean at x/l 1.54 is &minus;0.25 against &minus;0.01 measured; with 0.85 it is +0.02 (the first was run before the [steady field](#steady-and-unsteady-field) was exact; 0.85 gave &minus;0.04 then). The larger core hides the problem rather than solving it.
 
 **Blade pulses.** The part of the pressure at 4 to 24/rev, middle thrust:
 
 | | &mu; = 0.151, oc_fly / measured RMS | correlation | &mu; = 0.231, oc_fly / measured RMS | correlation |
 |---|---|---|---|---|
-| Nose, top (4 orifices) | 1.38 | 0.99 | 1.10 | 1.00 |
-| Pylon, front (2) | 2.13 | 0.72 | 1.84 | 0.61 |
-| Pylon and body at x/l 0.895 (10) | 0.48 | 0.73 | 0.38 | 0.52 |
-| Pylon, aft end (1) | 1.30 | 0.13 | 1.11 | &minus;0.12 |
-| Tail boom, top (3) | 1.09 | 0.98 | 0.95 | 0.98 |
+| Nose, top (4 orifices) | 1.40 | 0.99 | 1.11 | 1.00 |
+| Pylon, front (2) | 2.00 | 0.60 | 1.93 | 0.51 |
+| Pylon and body at x/l 0.895 (10) | 0.48 | 0.71 | 0.38 | 0.51 |
+| Pylon, aft end (1) | 1.24 | 0.17 | 1.16 | &minus;0.25 |
+| Tail boom, top (3) | 1.06 | 0.99 | 0.95 | 0.98 |
 
 The pulses are good on the nose and the tail boom, and not on the pylon. The correlations are after one shift common to all orifices of a condition, fitted on the nose and the tail boom: the measured pulses are 29&ndash;32&deg; of azimuth later than oc_fly's in all six conditions. The report has them 35&deg; (nose) and 28&deg; (tail boom) behind the blades, where oc_fly's are within about 6&deg; of the blade passage. Smith et al. [[30](#ref-30)] shift the same data by 252&deg; for a phase lag of the test, equivalent to 72&deg; with four blades, which would leave a difference of about 13&deg;. The lag is the same at every orifice, speed and thrust to within a few degrees, as one in the measurement would be, but that has not been established.
 

@@ -115,7 +115,7 @@ where :math:`\phi^m_n` is the radial shape function of the term and :math:`\psi_
 
 The equations for the rest of the matrices can be found in reference :cite:p:`morillo_velocity_2002`.
         
-With the system in place to time-march the required states, the final induced velocity computation can take place. The final induced velocity contains several different blends to ensure an accurate solution can be found both above and below the rotor as well as upstream and down stream. The first blended solution, called :math:`V_{BL}`, blends together the NH solution on the disk, and the MD off the disk, i.e.,
+With the system in place to time-march the required states, the final induced velocity computation can take place. For the unsteady part of the loads (see `Steady Loads in Closed Form`_ for the rest) the final induced velocity contains several different blends to ensure an accurate solution can be found both above and below the rotor as well as upstream and down stream. The first blended solution, called :math:`V_{BL}`, blends together the NH solution on the disk, and the MD off the disk, i.e.,
 
 .. math::
     V_{BL} = \frac{1}{1 + bh}V_{NH} + \frac{bh}{1 + bh}V_{MD}
@@ -208,6 +208,32 @@ For the flow above the rotor disk, equation :eq:`final_vel` is all that is neede
 where :math:`x_0 = x + z\tan\chi` is where the free-stream line through the point meets the disk and :math:`s = z\sqrt{1 + \tan^2\chi}` is the distance along it.
 
 Equations :eq:`downstream_vel` and :eq:`final_dyn_vel` need the states at earlier times. They are stored at every step and interpolated linearly. The mass-flow parameter of the present is used for the whole delay, so a wake that speeds up below the disk, and fast maneuvers, are approximate.
+
+Steady Loads in Closed Form
+^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The series above converge slowly in skewed flow, and the blends are fits. For steady loads neither is needed. The states are split into those that would hold the loads averaged over the last revolution, :math:`\bar\tau^m_n`, steady, and the rest. Equation :eq:`final_dyn_vel` gives the velocity of the rest. The velocity of the steady part follows from the potential itself, since each term with :math:`m + n` odd is also, at a height :math:`h` above the disk,
+
+.. math::
+	P^m_n(\nu)Q^m_n(i\eta)\cos(m\psi) = c^m_n \int_0^{2\pi} Q_n(w)\cos(ma)\,\mathrm{d}a, \qquad w = x\cos a + y\sin a - ih
+
+with :math:`Q_n` the Legendre function of the second kind and :math:`c^m_n` a constant, and likewise for :math:`\sin(m\psi)`. In this form the integral of the pressure gradient along a straight streamline from far upstream, which is the velocity, is elementary:
+
+.. math::
+	:label: linear_field_above
+
+	\boldsymbol u^m_n(x, y, h) = \frac{\bar\tau^m_n}{V}c^m_n\,\mathrm{Re}\int_0^{2\pi} \frac{(-i\cos a,\, -i\sin a,\, 1)}{\cos\chi + i\sin\chi\cos a}\,Q_n(w)\cos(ma)\,\mathrm{d}a
+
+(:math:`V_T` in place of :math:`V` for the first term). Below the disk the velocity is the integral along the whole streamline less the part beyond the point, which by symmetry is equation :eq:`linear_field_above` at the opposite point:
+
+.. math::
+	:label: linear_field_below
+
+	\boldsymbol v^m_n(x, y, z) = 2\,\boldsymbol u^m_n(x_0, y, 0)\big|_{w\ \mathrm{real}} - (-1)^{n+1}\boldsymbol u^m_n(-x, -y, z)
+
+where the first term takes the principal value of :math:`Q_n`. There is no blend, and no singularity in hover. Both integrals are sums over 64 angles, the second one with the angles gathered about 90°, where its integrand peaks at high skew, and with the error the sum makes at the logarithms of :math:`Q_n` at :math:`w = \pm 1` taken out analytically. The logarithms are smoothed over 0.001 radii. More smoothing makes the tip vortices leave the disk's edge faster, and changes the thrust in hover. The first term of equation :eq:`linear_field_below` is carried by the wake, and uses the average loads of the time at which the air crossed the disk or passed under its upstream edge.
+
+The lift of the blades is a pressure jump, so it loads only the terms with :math:`m + n` odd. The mass-source terms take part through the matrices alone.
 
 Adjoint States
 ^^^^^^^^^^^^^^
