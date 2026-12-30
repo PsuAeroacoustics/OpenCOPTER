@@ -19,7 +19,7 @@ The present model is inspired by Van der Wall's :cite:p:`van_der_wall_extensions
 #. The blade loads are integrated into the pressure coefficients of each rotor's inflow model, and its states, equations :eq:`main_system` and :eq:`adjoint_system`, are advanced (`Dynamic Inflow Model`_).
 #. The wings' vortex lattices are solved.
 
-The wake moves with the inflow, wing and fuselage states of the previous step, and the blades see the fuselage and the wings as the previous step left them. The states and the wake are advanced with the forward Euler method.
+The wake moves with the inflow, wing and fuselage states of the previous step, and the blades see the fuselage and the wings as the previous step left them. The wake is advanced with the forward Euler method, and the states of the Huang-Peters inflow with the trapezoidal rule.
 
 Dynamic Inflow Model
 --------------------
@@ -238,7 +238,7 @@ The lift of the blades is a pressure jump, so it loads only the terms with :math
 Adjoint States
 ^^^^^^^^^^^^^^
 
-Equation :eq:`adjoint_system` has the opposite sign on its time derivative, so it is stable only when it is integrated backward in time :cite:p:`fei_rigorous_2013`. At every time step it is marched back over the last twelve revolutions, and replaces the adjoint states stored for them. The march needs a start in the future. It begins three revolutions ahead of the present, with the loads of the last revolution repeated, from the steady solution of equation :eq:`adjoint_system` for their mean. That start is exact for a steady load. For a periodic one the three revolutions let the periodic part settle. This replaces the quasi-steady approximation of Guner et al. :cite:p:`guner_approximate_2021`, which earlier versions used.
+Equation :eq:`adjoint_system` has the opposite sign on its time derivative, so it is stable only when it is integrated backward in time :cite:p:`fei_rigorous_2013`. At every time step it is marched back over the last twelve revolutions, with the trapezoidal rule like the states, and replaces the adjoint states stored for them. The march needs a start in the future. It begins three revolutions ahead of the present, with the loads of the last revolution repeated, from the steady solution of equation :eq:`adjoint_system` for their mean. That start is exact for a steady load. For a periodic one the three revolutions let the periodic part settle. This replaces the quasi-steady approximation of Guner et al. :cite:p:`guner_approximate_2021`, which earlier versions used.
 
 Equation :eq:`downstream_vel_adjoint` asks for states at later times. These are taken from the latest whole number of revolutions earlier that is not in the future.
 

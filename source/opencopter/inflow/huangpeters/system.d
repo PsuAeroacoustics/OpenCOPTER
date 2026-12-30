@@ -15,8 +15,6 @@ import opencopter.math.lapacke;
 import opencopter.memory;
 import opencopter.wake;
 
-import numd.calculus.integration.forwardeuler;
-import numd.calculus.integration.rk4;
 import numd.linearalgebra.matrix;
 import numd.utility : linspace;
 
@@ -67,10 +65,6 @@ private immutable double min_convection_speed = 1.0e-3;
 /// A state of the model, or of its adjoint, is of the order of the inflow
 /// ratio; one as large as this has diverged.
 private immutable double diverged_state = 1.0e3;
-/// A step of the states is taken to hold if 2^stability_squarings of them in a
-/// row magnify nothing by more than stability_growth (see stable_step).
-private enum int stability_squarings = 12;
-private enum double stability_growth = 1.0e3; /// ditto
 
 void build_vlm_matrix(ArrayContainer AC)(HuangPetersInflowT!AC infl, double advance_ratio, double axial_advance_ratio) {
 	
@@ -358,38 +352,6 @@ void simple_harmonic_solution(ArrayContainer AC)(HuangPetersInflowT!AC infl, dou
 	infl.split_steady_states();
 }
 
-//void system_derivative(ArrayContainer AC, RIS, RS)(double[] state_dot, double[] state, double t, double dt, HuangPetersInflowT!AC infl, auto ref RIS rotor, auto ref RS rotor_state, double advance_ratio, double axial_advance_ratio) {
-void system_derivative(ArrayContainer AC)(double[] state_dot, double[] state, double t, double dt, HuangPetersInflowT!AC infl, double advance_ratio, double axial_advance_ratio) {
-	
-	double[] alpha = state[0..infl.total_states];
-	double[] lambda = state[infl.total_states..2*infl.total_states];
-
-	double[] beta = state[2*infl.total_states..2*infl.total_states + infl.total_sin_states];
-	double[] lambda_s = state[2*infl.total_states + infl.total_sin_states..$];
-
-	build_vlm_matrix(infl, advance_ratio, axial_advance_ratio);
-
-	// scratch * alpha = V*L_c_inv*M_c*alpha
-	cblas_dgemv(CblasRowMajor, CblasNoTrans, infl.total_states, infl.total_states, 1.0, infl.VLM_c[0].ptr, infl.total_states, alpha.ptr, 1, 0.0, infl.alpha_scratch.ptr, 1);
-
-	// scratch * beta = V*L_s_inv*M_s*beta
-	cblas_dgemv(CblasRowMajor, CblasNoTrans, infl.total_sin_states, infl.total_sin_states, 1.0, infl.VLM_s[0].ptr, infl.total_sin_states, beta.ptr, 1, 0.0, infl.beta_scratch.ptr, 1);
-
-	// scratch * delta = V*L_c_inv*M_c*delta
-	cblas_dgemv(CblasRowMajor, CblasNoTrans, infl.total_states, infl.total_states, 1.0, infl.VLM_c[0].ptr, infl.total_states, lambda.ptr, 1, 0.0, infl.delta_scratch.ptr, 1);
-
-	// scratch * delta_s = V*L_s_inv*M_s*delta_s
-	cblas_dgemv(CblasRowMajor, CblasNoTrans, infl.total_sin_states, infl.total_sin_states, 1.0, infl.VLM_s[0].ptr, infl.total_sin_states, lambda_s.ptr, 1, 0.0, infl.delta_s_scratch.ptr, 1);
-
-	infl.alpha_scratch[] = infl.tau_c[] - infl.alpha_scratch[];
-	infl.beta_scratch[] = infl.tau_s[] - infl.beta_scratch[];
-
-	// M_c_inv*D*alpha_scratch = M_c_inv*D*(tau_c - V*L_c_inv*M_c*alpha)
-	cblas_dgemv(CblasRowMajor, CblasNoTrans, infl.total_states, infl.total_states, 1.0, infl.M_c_inv_D[0].ptr, infl.total_states, infl.alpha_scratch.ptr, 1, 0.0, state_dot[0..infl.total_states].ptr, 1);
-
-	cblas_dgemv(CblasRowMajor, CblasNoTrans, infl.total_sin_states, infl.total_sin_states, 1.0, infl.M_s_inv_D[0].ptr, infl.total_sin_states, infl.beta_scratch.ptr, 1, 0.0, state_dot[2*infl.total_states..2*infl.total_states + infl.total_sin_states].ptr, 1);
-}
-
 /// c[0] and the coefficients c[1..$] of ascending powers of x in the polynomial
 /// factor of the normalised Legendre function (the model's P_coefficients),
 /// P_k^m(x) = c[0] (1 - x^2)^(m/2) (c[1] + c[2] x + ...).
@@ -470,14 +432,21 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 	double[] lambda; // NH adjoint variables
 	double[] delta_s; // MD adjoint variables
 	double[] lambda_s; // NH adjoint variables
-	package double[] delta_scratch;
-	package double[] delta_s_scratch;
 	package double[] adjoint_mat;
 	// The load of the adjoint equation at each past step (see
 	// record_adjoint_load), and the work arrays of march_adjoint.
 	package double[][] adjoint_load;
 	package double[][] adjoint_load_y;
+	// (I + h/2 A)^-1 of the states' step and of the adjoint states', and the
+	// loads of the last step (see trapezoidal_step).
+	private double[] state_step_c;
+	private double[] state_step_s;
+	private double[] last_tau_c;
+	private double[] last_tau_s;
+	private double[] step_work;
 	package double[] adjoint_step_c;
+	private double[] adjoint_load_now;
+	private double[] adjoint_load_next;
 	package double[] adjoint_step_s;
 	package double[] adjoint_now;
 	package double[] adjoint_next;
@@ -486,11 +455,6 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 	package double[] adjoint_start_s;
 	package double[] adjoint_mean_load;
 	package int[] adjoint_ipiv;
-	// Work arrays of stable_step.
-	private double[] stability_system;
-	private double[] stability_step;
-	private double[] stability_power;
-	private double[] stability_square;
 	package double[] adjoint_mat_sin;
 	package double[] LM_c_scratch;
 	package double[][] K_table;
@@ -514,8 +478,6 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 	package Chunk[][] P_md_mn_bar;
 	package Chunk[][] P_nh_mn_bar;
 	
-	alias Integrator = ForwardEuler!double;
-	Integrator integrator;
 
 	package Chunk[] nu_scratch;
 	package Chunk[] forces_scratch;
@@ -909,7 +871,6 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 		debug writeln("total_odd_sin_states: ", total_odd_sin_states);
 		debug writeln("total_even_sin_states: ", total_even_sin_states);
 		
-		integrator = new Integrator(2*total_states + 2*total_sin_states);
 
 		double[][] Meo = allocate_dense(total_even_states, total_odd_states);
 		double[][] Meo_new = allocate_dense(total_even_states, total_odd_states);
@@ -968,8 +929,6 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 		delta_s = new double[total_sin_states];
 		alpha_scratch = new double[total_states];
 		beta_scratch = new double[total_sin_states];
-		delta_scratch = new double[total_states];
-		delta_s_scratch = new double[total_sin_states];
 		tau_c = new double[total_states];
 		tau_c_scratch = new double[total_states];
 		tau_s = new double[total_sin_states];
@@ -977,7 +936,14 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 		adjoint_mat = new double[total_states];
 		adjoint_load = new double[][](time_history);
 		adjoint_load_y = new double[][](time_history);
+		state_step_c = new double[total_states*total_states];
+		state_step_s = new double[total_sin_states*total_sin_states];
+		last_tau_c = new double[total_states];
+		last_tau_s = new double[total_sin_states];
+		step_work = new double[total_states + total_sin_states];
 		adjoint_step_c = new double[total_states*total_states];
+		adjoint_load_now = new double[total_states + total_sin_states];
+		adjoint_load_next = new double[total_states + total_sin_states];
 		adjoint_step_s = new double[total_sin_states*total_sin_states];
 		adjoint_now = new double[total_states + total_sin_states];
 		adjoint_next = new double[total_states + total_sin_states];
@@ -985,17 +951,11 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 		adjoint_start_s = new double[total_sin_states*total_sin_states];
 		adjoint_mean_load = new double[total_states + total_sin_states];
 		adjoint_ipiv = new int[max(total_states, total_sin_states)];
-		stability_system = new double[total_states*total_states];
-		stability_step = new double[total_states*total_states];
-		stability_power = new double[total_states*total_states];
-		stability_square = new double[total_states*total_states];
 		adjoint_mat_sin = new double[total_sin_states];
 		LM_c_scratch = new double[total_states];
 
 		alpha_scratch[] = 0;
 		beta_scratch[] = 0;
-		delta_scratch[] = 0;
-		delta_s_scratch[] = 0;
 		tau_c[] = 0;
 		tau_c_scratch[] = 0;
 		tau_s[] = 0;
@@ -1552,51 +1512,95 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 	private enum double adjoint_window = 12.0;
 	private enum double adjoint_lead = 3.0; /// ditto
 
-	/// Keeps the load of the adjoint equation for the step from curr_state, over
-	/// which h radians pass. Call after the step's system_derivative.
+	/// Sets a, n by n, to A = damping*rest*scale of the equation x' = -A x + load.
+	private void system_matrix(double[] a, double[][] damping, double[][] rest, double scale, int n) {
+		cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, n, n, n, scale, damping[0].ptr, n, rest[0].ptr, n, 0.0, a.ptr, n);
+	}
+
+	/// Inverts a, n by n, in place. False if it is singular.
+	private bool invert(double[] a, int n) {
+		return LAPACKE_dgetrf(LAPACK_ROW_MAJOR, n, n, a.ptr, n, adjoint_ipiv.ptr) == 0
+			&& LAPACKE_dgetri(LAPACK_ROW_MAJOR, n, a.ptr, n, adjoint_ipiv.ptr) == 0;
+	}
+
+	/// Sets step to (I + h/2 A)^-1 for the trapezoidal rule. For x' = -A x + g it
+	/// gives the next x as 2 z - x, with z = step*(x + h/4 (g + g_next)).
+	///
+	/// It is implicit: where the states decay by themselves, every eigenvalue mu
+	/// of A having Re(mu) > 0, each is multiplied by (1 - h mu/2)/(1 + h mu/2) a
+	/// step, less than one in size at any h. (An explicit Euler step holds only
+	/// up to h = 2 Re(mu)/|mu|^2.) For a load that turns n times a revolution it
+	/// is the exact solution at the frequency (2/h) tan(n h/2), n to within
+	/// (n h)^2/12.
+	private void trapezoidal_step(double[] step, double[][] damping, double[][] rest, double scale, double h, int n) {
+		if(n == 0) return;
+		system_matrix(step, damping, rest, scale, n);
+		step[] *= 0.5*h;
+		foreach(i; 0..n) {
+			step[i*n + i] += 1.0;
+		}
+		if(!invert(step, n)) throw new Exception(text("the step of the Huang-Peters inflow's states of order (", Mo, ", ", Me, ") has no solution at step ", curr_state + 1, ", with steps of ", h*180.0/PI, " deg of rotation, advance ratio ", advance_ratio, " and axial advance ratio ", axial_advance_ratio, ": check the rotor's loads and speed, or lower d_psi"));
+	}
+
+	/// Steps the states from the slot curr_state to the next, for the loading in
+	/// tau_c and tau_s at the new time and that of the last step at the old one.
+	private void step_states(double h) {
+		const double[] now = state_history[get_circular_index(curr_state)];
+		double[] next = state_history[get_circular_index(curr_state + 1)];
+		void step(double[] matrix, double[][] damping, double[][] rest, const double[] tau, const double[] last_tau, int n, size_t at) {
+			trapezoidal_step(matrix, damping, rest, 1.0, h, n);
+			foreach(i; 0..n) {
+				double load = 0;
+				foreach(j; 0..n) {
+					load += damping[i][j]*(tau[j] + last_tau[j]);
+				}
+				step_work[i] = now[at + i] + 0.25*h*load;
+			}
+			cblas_dgemv(CblasRowMajor, CblasNoTrans, n, n, 1.0, matrix.ptr, n, step_work.ptr, 1, 0.0, next.ptr + at, 1);
+			foreach(i; 0..n) {
+				next[at + i] = 2.0*next[at + i] - now[at + i];
+			}
+		}
+		step(state_step_c, M_c_inv_D, VLM_c, tau_c, last_tau_c, total_states, 0);
+		step(state_step_s, M_s_inv_D, VLM_s, tau_s, last_tau_s, total_sin_states, 2*total_states);
+	}
+
+	/// Keeps the load of the adjoint equation at the time of a slot, for the
+	/// loading in tau_c and tau_s and the slot's states.
 	///
 	/// The states obey M alpha' = tau - V y, y = L^-1 M alpha (V_T for the mean
 	/// state). About the mass flow V_0 at the time the adjoint is wanted, that is
 	/// M alpha' + V_0 y = (tau - V y) + V_0 y, and the adjoint takes the load on
 	/// the right multiplied by (-1)^(n+1). The two parts are kept apart because
-	/// V_0 is not known yet. y is taken from the unscaled LM_c and LM_s and the
-	/// states at curr_state, those system_derivative has just used, so that
+	/// V_0 is not known yet. y is taken from the unscaled LM_c and LM_s, so that
 	/// nothing is divided by a mass flow that may be zero.
-	private void record_adjoint_load(double h) {
-		immutable ix = get_circular_index(curr_state);
+	private void record_adjoint_load(long slot) {
+		immutable ix = get_circular_index(slot);
 		if(adjoint_load[ix] is null) {
 			adjoint_load[ix] = new double[total_states + total_sin_states];
 			adjoint_load_y[ix] = new double[total_states + total_sin_states];
 		}
 		auto load = adjoint_load[ix];
 		auto load_y = adjoint_load_y[ix];
-		const double[] state = state_history[ix];
-		const double[] alpha_now = state[0..total_states];
-		const double[] beta_now = state[2*total_states..2*total_states + total_sin_states];
 		load[] = 0;
 		load_y[] = 0;
-		foreach(j; 0..total_states) {
-			double y = 0;
-			foreach(k; 0..total_states) {
-				y += LM_c[j][k]*alpha_now[k];
-			}
-			foreach(i; 0..total_states) {
-				immutable double g = h*M_c_inv_D[i][j]*adjoint_mat[j];
-				load[i] += g*alpha_scratch[j];
-				load_y[i] += g*y;
-			}
-		}
-		foreach(j; 0..total_sin_states) {
-			double y = 0;
-			foreach(k; 0..total_sin_states) {
-				y += LM_s[j][k]*beta_now[k];
-			}
-			foreach(i; 0..total_sin_states) {
-				immutable double g = h*M_s_inv_D[i][j]*adjoint_mat_sin[j];
-				load[total_states + i] += g*beta_scratch[j];
-				load_y[total_states + i] += g*y;
+		void record(const double[] x, const double[] tau, double[][] rest, double[][] scaled_rest, double[][] damping, const double[] signs, size_t at) {
+			foreach(j; 0..x.length) {
+				double y = 0, scaled_y = 0;
+				foreach(k; 0..x.length) {
+					y += rest[j][k]*x[k];
+					scaled_y += scaled_rest[j][k]*x[k];
+				}
+				foreach(i; 0..x.length) {
+					immutable double g = damping[i][j]*signs[j];
+					load[at + i] += g*(tau[j] - scaled_y);
+					load_y[at + i] += g*y;
+				}
 			}
 		}
+		const double[] state = state_history[ix];
+		record(state[0..total_states], tau_c, LM_c, VLM_c, M_c_inv_D, adjoint_mat, 0);
+		record(state[2*total_states..2*total_states + total_sin_states], tau_s, LM_s, VLM_s, M_s_inv_D, adjoint_mat_sin, total_states);
 	}
 
 	/// The adjoint states, over the last adjoint_window revolutions.
@@ -1619,46 +1623,37 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 		immutable int N = total_states;
 		immutable int S = total_sin_states;
 
-		// The step back, I - h M^-1 D V_0 L^-1 M, from the unscaled LM_c and
+		// The step back, with A = M^-1 D V_0 L^-1 M from the unscaled LM_c and
 		// LM_s of the last step.
-		adjoint_step_c[] = 0;
-		adjoint_step_s[] = 0;
-		foreach(i; 0..N) {
-			adjoint_step_c[i*N + i] = 1.0;
-			foreach(k; 0..N) {
-				immutable double g = h*M_c_inv_D[i][k]*convection_speed;
-				foreach(j; 0..N) {
-					adjoint_step_c[i*N + j] -= g*LM_c[k][j];
-				}
-			}
-		}
-		foreach(i; 0..S) {
-			adjoint_step_s[i*S + i] = 1.0;
-			foreach(k; 0..S) {
-				immutable double g = h*M_s_inv_D[i][k]*convection_speed;
-				foreach(j; 0..S) {
-					adjoint_step_s[i*S + j] -= g*LM_s[k][j];
-				}
-			}
-		}
+		trapezoidal_step(adjoint_step_c, M_c_inv_D, LM_c, convection_speed, h, N);
+		trapezoidal_step(adjoint_step_s, M_s_inv_D, LM_s, convection_speed, h, S);
 
 		immutable long revolution = max(1L, lround(2.0*PI/h));
 		immutable long now = curr_state + 1;
 		immutable long first = max(0L, now - lround(adjoint_window*revolution), now - time_history + 2);
 
-		steady_adjoint_start(max(first, curr_state - revolution + 1));
-		for(long k = now + lround(adjoint_lead*revolution); k >= first; k--) {
-			// adjoint_next is at k + 1; step back to k with the load at k.
-			long load_idx = k;
-			if(load_idx > curr_state) {
-				load_idx -= revolution*((load_idx - curr_state + revolution - 1)/revolution);
-				load_idx = max(load_idx, first);
+		// The load at slot k, those past now repeated from the last revolution.
+		void load_at(long k, double[] load) {
+			if(k > now) {
+				k -= revolution*((k - now + revolution - 1)/revolution);
+				k = max(k, first);
 			}
-			immutable load_ix = get_circular_index(load_idx);
+			immutable ix = get_circular_index(k);
+			load[] = adjoint_load[ix][] + convection_speed*adjoint_load_y[ix][];
+		}
 
-			cblas_dgemv(CblasRowMajor, CblasNoTrans, N, N, 1.0, adjoint_step_c.ptr, N, adjoint_next.ptr, 1, 0.0, adjoint_now.ptr, 1);
-			cblas_dgemv(CblasRowMajor, CblasNoTrans, S, S, 1.0, adjoint_step_s.ptr, S, adjoint_next.ptr + N, 1, 0.0, adjoint_now.ptr + N, 1);
-			adjoint_next[] = adjoint_now[] + adjoint_load[load_ix][] + convection_speed*adjoint_load_y[load_ix][];
+		steady_adjoint_start(max(first, now - revolution + 1));
+		immutable long last = now + lround(adjoint_lead*revolution);
+		double[] load = adjoint_load_now, load_next = adjoint_load_next;
+		load_at(last + 1, load_next);
+		for(long k = last; k >= first; k--) {
+			// adjoint_next is at k + 1; step back to k.
+			load_at(k, load);
+			step_work[] = adjoint_next[] + (0.25*h)*(load[] + load_next[]);
+			cblas_dgemv(CblasRowMajor, CblasNoTrans, N, N, 1.0, adjoint_step_c.ptr, N, step_work.ptr, 1, 0.0, adjoint_now.ptr, 1);
+			cblas_dgemv(CblasRowMajor, CblasNoTrans, S, S, 1.0, adjoint_step_s.ptr, S, step_work.ptr + N, 1, 0.0, adjoint_now.ptr + N, 1);
+			adjoint_next[] = 2.0*adjoint_now[] - adjoint_next[];
+			swap(load, load_next);
 
 			if(k <= now) {
 				auto state = state_history[get_circular_index(k)];
@@ -1668,118 +1663,30 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 		}
 	}
 
-	/// Sets adjoint_next to the steady solution of the adjoint equation for the
-	/// mean of the loads recorded from slot `from` to curr_state, which the
-	/// march repeats ahead of now: with the step back P = I - h A of
-	/// march_adjoint, the steady state solves (I - P) x = mean load per step.
-	/// Zero if that matrix is singular or the solution is not finite.
+	/// Sets adjoint_next to the steady solution of the adjoint equation, A x =
+	/// load, for the mean of the loads of the slots `from` to curr_state + 1,
+	/// which the march repeats ahead of now. Zero if A is singular or the
+	/// solution is not finite.
 	private void steady_adjoint_start(long from) {
-		immutable int N = total_states;
-		immutable int S = total_sin_states;
-
 		adjoint_mean_load[] = 0;
-		foreach(slot; from..curr_state + 1) {
+		foreach(slot; from..curr_state + 2) {
 			immutable ix = get_circular_index(slot);
 			adjoint_mean_load[] += adjoint_load[ix][] + convection_speed*adjoint_load_y[ix][];
 		}
-		adjoint_mean_load[] /= (curr_state + 1 - from).to!double;
+		adjoint_mean_load[] /= (curr_state + 2 - from).to!double;
 
-		bool solve(double[] step, double[] work, int n, double[] rhs, double[] x) {
-			foreach(i; 0..n*n) {
-				work[i] = -step[i];
+		void solve(double[] work, double[][] damping, double[][] rest, int n, size_t at) {
+			if(n == 0) return;
+			double[] x = adjoint_next[at..at + n];
+			system_matrix(work, damping, rest, convection_speed, n);
+			if(invert(work, n)) {
+				cblas_dgemv(CblasRowMajor, CblasNoTrans, n, n, 1.0, work.ptr, n, adjoint_mean_load.ptr + at, 1, 0.0, x.ptr, 1);
+				if(x.all!(v => v.isFinite)) return;
 			}
-			foreach(i; 0..n) {
-				work[i*n + i] += 1.0;
-			}
-			if(LAPACKE_dgetrf(LAPACK_ROW_MAJOR, n, n, work.ptr, n, adjoint_ipiv.ptr) != 0) return false;
-			if(LAPACKE_dgetri(LAPACK_ROW_MAJOR, n, work.ptr, n, adjoint_ipiv.ptr) != 0) return false;
-			cblas_dgemv(CblasRowMajor, CblasNoTrans, n, n, 1.0, work.ptr, n, rhs.ptr, 1, 0.0, x.ptr, 1);
-			return x.all!(v => v.isFinite);
+			x[] = 0;
 		}
-
-		if(!solve(adjoint_step_c, adjoint_start_c, N, adjoint_mean_load[0..N], adjoint_next[0..N])) {
-			adjoint_next[0..N] = 0;
-		}
-		if(S > 0 && !solve(adjoint_step_s, adjoint_start_s, S, adjoint_mean_load[N..$], adjoint_next[N..$])) {
-			adjoint_next[N..$] = 0;
-		}
-	}
-
-	/// Stops the run if steps of h radians of rotation are too long for the
-	/// states or the adjoint states. Both are stepped explicitly, x - h A x with
-	/// A = M^-1 D V L^-1 M (the adjoint's with the one speed V_0, and marched
-	/// back over revolutions at every step), which holds only while every
-	/// eigenvalue of I - h A lies within the unit circle: up to a step that
-	/// shortens as the order and the flow through the disk rise. Just past it
-	/// the states grow too slowly to be told from their size, and the wake they
-	/// convect is thrown far off all the same. So the step itself is tried:
-	/// 2^stability_squarings of them in a row may magnify nothing by more than
-	/// stability_growth. A system that grows by itself, whatever the step (the
-	/// same number of implicit steps grow too), is let pass.
-	///
-	/// Call after the step's system_derivative, which leaves the matrices.
-	private void stable_step(double h) {
-		// The largest element of step^(2^stability_squarings).
-		double growth(int n) {
-			stability_power[0..n*n] = stability_step[0..n*n];
-			double most = 0;
-			foreach(squaring; 0..stability_squarings) {
-				cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, n, n, n, 1.0, stability_power.ptr, n, stability_power.ptr, n, 0.0, stability_square.ptr, n);
-				most = 0;
-				foreach(i; 0..n*n) {
-					stability_power[i] = stability_square[i];
-					if(!(abs(stability_square[i]) <= most)) most = abs(stability_square[i]);
-				}
-				if(!(most < 1.0e100)) return double.infinity;
-			}
-			return most;
-		}
-		// Whether explicit steps of `step` hold for x' = -stability_system x.
-		bool holds(int n, double step) {
-			foreach(i; 0..n*n) {
-				stability_step[i] = -step*stability_system[i];
-			}
-			foreach(i; 0..n) {
-				stability_step[i*n + i] += 1.0;
-			}
-			return growth(n) < stability_growth;
-		}
-		// Whether implicit steps do, (I + step A)^-1: they grow only if the
-		// system does.
-		bool settles(int n, double step) {
-			foreach(i; 0..n*n) {
-				stability_step[i] = step*stability_system[i];
-			}
-			foreach(i; 0..n) {
-				stability_step[i*n + i] += 1.0;
-			}
-			if(LAPACKE_dgetrf(LAPACK_ROW_MAJOR, n, n, stability_step.ptr, n, adjoint_ipiv.ptr) != 0) return false;
-			if(LAPACKE_dgetri(LAPACK_ROW_MAJOR, n, stability_step.ptr, n, adjoint_ipiv.ptr) != 0) return false;
-			return growth(n) < stability_growth;
-		}
-
-		double longest = double.infinity;
-		void test(double[][] damping, double[][] rest, double scale, int n) {
-			if(n == 0 || !isFinite(h) || h <= 0) return;
-			cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, n, n, n, scale, damping[0].ptr, n, rest[0].ptr, n, 0.0, stability_system.ptr, n);
-			if(!stability_system[0..n*n].all!(v => v.isFinite)) return;
-			if(holds(n, h) || !settles(n, h)) return;
-			double low = 0, high = h;
-			foreach(halving; 0..20) {
-				immutable double middle = 0.5*(low + high);
-				if(holds(n, middle)) {
-					low = middle;
-				} else {
-					high = middle;
-				}
-			}
-			longest = fmin(longest, low);
-		}
-		test(M_c_inv_D, VLM_c, 1.0, total_states);
-		test(M_s_inv_D, VLM_s, 1.0, total_sin_states);
-		test(M_c_inv_D, LM_c, convection_speed, total_states);
-		test(M_s_inv_D, LM_s, convection_speed, total_sin_states);
-		if(longest < double.infinity) throw new Exception(text("steps of ", h*180.0/PI, " deg of rotation are too long for the Huang-Peters inflow of order (", Mo, ", ", Me, "), whose states are stepped explicitly: at advance ratio ", advance_ratio, " and axial advance ratio ", axial_advance_ratio, " they hold up to ", longest*180.0/PI, " deg (step ", curr_state + 1, "). Lower d_psi or inflow_order"));
+		solve(adjoint_start_c, M_c_inv_D, LM_c, total_states, 0);
+		solve(adjoint_start_s, M_s_inv_D, LM_s, total_sin_states, total_states);
 	}
 
 	/// Takes the states, for the loading in tau_c and tau_s, over h radians of
@@ -1789,18 +1696,27 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 
 		times[get_circular_index(curr_state + 1)] = time;
 
-		integrator.step!(system_derivative)(state_history[get_circular_index(curr_state + 1)], state_history[get_circular_index(curr_state)], time, h, this, advance_ratio, axial_advance_ratio);
-		stable_step(h);
-		// The test above is of the step alone: this stops what else may give
-		// states out of all proportion, loads that are not finite among it.
+		build_vlm_matrix(this, advance_ratio, axial_advance_ratio);
+		// The first loading is taken to have acted before it too.
+		immutable bool first_step = adjoint_load[get_circular_index(curr_state)] is null;
+		if(first_step) {
+			last_tau_c[] = tau_c[];
+			last_tau_s[] = tau_s[];
+			record_adjoint_load(curr_state);
+		}
+		step_states(h);
+		// Stops states out of all proportion, from loads that are not finite or
+		// a flow in which the states grow by themselves.
 		void bounded(bool adjoint) {
 			foreach(i, value; state_history[get_circular_index(curr_state + 1)]) {
 				immutable bool of_states = i < total_states || (i >= 2*total_states && i < 2*total_states + total_sin_states);
-				if(of_states != adjoint && !(abs(value) < diverged_state)) throw new Exception(text("the Huang-Peters inflow's ", adjoint ? "adjoint " : "", "states of order (", Mo, ", ", Me, ") are not finite or have diverged at step ", curr_state + 1, ", with steps of ", h*180.0/PI, " deg of rotation, advance ratio ", advance_ratio, " and axial advance ratio ", axial_advance_ratio, ": check the rotor's loads and speed, or lower d_psi or inflow_order"));
+				if(of_states != adjoint && !(abs(value) < diverged_state)) throw new Exception(text("the Huang-Peters inflow's ", adjoint ? "adjoint " : "", "states of order (", Mo, ", ", Me, ") are not finite or have diverged at step ", curr_state + 1, ", with steps of ", h*180.0/PI, " deg of rotation, advance ratio ", advance_ratio, " and axial advance ratio ", axial_advance_ratio, ": check the rotor's loads and speed, or lower d_psi"));
 			}
 		}
 		bounded(false);
-		record_adjoint_load(h);
+		record_adjoint_load(curr_state + 1);
+		last_tau_c[] = tau_c[];
+		last_tau_s[] = tau_s[];
 
 		alpha = state_history[get_circular_index(curr_state + 1)][0..total_states];
 		beta = state_history[get_circular_index(curr_state + 1)][2*total_states..2*total_states + total_sin_states];
@@ -2108,19 +2024,16 @@ unittest {
 	hp.tau_s[0] = 0.0005;
 	immutable n = hp.total_states;
 	immutable n_s = hp.total_sin_states;
-	auto state = hp.state_history[0].dup;
-	auto state_dot = new double[state.length];
+	hp.omega = 109.12;
+	hp.advance_ratio = mu;
+	hp.axial_advance_ratio = mu_z;
 	foreach(step; 0..6000) {
-		state_dot[] = 0;
-		system_derivative(state_dot, state, step*dt, dt, hp, mu, mu_z);
-		state[] += dt*state_dot[];
-		// As update does: the mean inflow from the new states.
-		hp.average_inflow = sqrt(3.0)*iota(n).map!(k => hp.LM_c_scratch[k]*state[k]).sum;
-		assert(state.all!(v => v.isFinite));
-		assert(state.map!(v => abs(v)).maxElement < 1.0);
+		// The mean inflow follows the new states.
+		hp.advance_states(dt);
+		assert(hp.state_history[hp.get_circular_index(hp.curr_state)].all!(v => abs(v) < 100.0));
 	}
 	assert(hp.wake_skew > 100.0*PI/180.0);
-	auto marched = state.dup;
+	auto marched = hp.state_history[hp.get_circular_index(hp.curr_state)].dup;
 	hp.simple_harmonic_solution(mu, mu_z);
 	immutable size = hp.alpha.map!(v => abs(v)).maxElement;
 	foreach(k; 0..n) {
@@ -2787,75 +2700,54 @@ unittest {
 }
 
 unittest {
-	// stable_step stops a run at the step past which the explicit steps of the
-	// states or of the adjoint states grow, and not short of it: the step it
-	// starts to stop at, against the steps themselves taken 20000 times over.
-	import std.exception : collectException;
-
+	// The states and the adjoint states settle on the steady solution of a
+	// steady load at steps far past what an explicit step holds at this order
+	// (6.6 and 2 deg here).
 	foreach(flight; [[0.0, 0.3], [0.35, 0.0]]) {
-		HuangPetersInflow make() {
-			auto hp = axial_huang_peters(flight[1], 0.02, 6, 4);
-			hp.advance_ratio = flight[0];
-			load_modes(hp, 1.0, 0.5);
-			return hp;
-		}
-		bool stops(double h) {
-			auto hp = make();
-			auto stopped = collectException!Exception(hp.advance_states(h));
-			assert(stopped is null || stopped.msg.canFind("too long for the Huang-Peters inflow of order (6, 4)"));
-			return stopped !is null;
-		}
-		double low = PI/180.0, high = 12.0*PI/180.0;
-		assert(!stops(low) && stops(high));
-		foreach(halving; 0..12) {
-			immutable double middle = 0.5*(low + high);
-			if(stops(middle)) {
-				high = middle;
-			} else {
-				low = middle;
-			}
-		}
-
-		auto hp = make();
-		hp.advance_states(PI/180.0);
-		double growth(double h) {
-			double most = 0;
-			void march(double[][] damping, double[][] rest, double scale, size_t n) {
-				auto system = new double[][](n, n);
-				foreach(i; 0..n) foreach(j; 0..n) {
-					system[i][j] = scale*iota(n).map!(k => damping[i][k]*rest[k][j]).sum;
-				}
-				auto x = iota(n).map!(i => 1.0 + 0.37*i).array;
-				auto next = new double[n];
-				immutable double size = x.map!(v => abs(v)).maxElement;
-				foreach(step; 0..20_000) {
-					foreach(i; 0..n) {
-						next[i] = x[i] - h*iota(n).map!(j => system[i][j]*x[j]).sum;
-					}
-					x[] = next[];
-					if(!x.all!(v => abs(v) < 1.0e200)) break;
-				}
-				most = fmax(most, x.map!(v => v.isFinite ? abs(v) : double.infinity).maxElement/size);
-			}
-			march(hp.M_c_inv_D, hp.VLM_c, 1.0, hp.total_states);
-			march(hp.M_s_inv_D, hp.VLM_s, 1.0, hp.total_sin_states);
-			march(hp.M_c_inv_D, hp.LM_c, hp.convection_speed, hp.total_states);
-			march(hp.M_s_inv_D, hp.LM_s, hp.convection_speed, hp.total_sin_states);
-			return most;
-		}
-		assert(growth(0.97*low) < 100.0);
-		assert(growth(1.03*high) > 1.0e6);
-		// In forward flight the limit is near 0.85 deg of rotation over the
-		// advance ratio.
-		if(flight[0] > 0) assert(high*180.0/PI > 2.0 && high*180.0/PI < 2.8);
-	}
-
-	// A system that grows by itself is not the step's doing: a mass flow
-	// against the mean inflow is let pass at any step.
-	{
-		auto hp = axial_huang_peters(-0.03, 0.02, 4, 2);
+		auto hp = axial_huang_peters(flight[1], 0.02, 6, 4);
+		hp.advance_ratio = flight[0];
 		load_modes(hp, 1.0, 0.5);
-		hp.advance_states(PI/90.0);
-		assert(hp.V < 0.0);
+		foreach(step; 0..400) {
+			hp.advance_states(PI/9.0);
+			hp.average_inflow = 0.02;
+		}
+		auto marched = hp.state_history[hp.get_circular_index(hp.curr_state)].dup;
+		hp.simple_harmonic_solution(flight[0], flight[1]);
+		const double[] steady = hp.state_history[hp.get_circular_index(hp.curr_state)];
+		immutable double size = steady.map!(v => abs(v)).maxElement;
+		foreach(i, value; marched) {
+			assert(abs(value - steady[i]) < 1.0e-6*size);
+		}
+	}
+}
+
+unittest {
+	// The error of the states and the adjoint states falls with the square of
+	// the step: for a load that turns twice a revolution, a quarter as much
+	// changes from 2 to 1 deg as from 4 to 2.
+	double[] settled(long steps_per_revolution) {
+		auto hp = axial_huang_peters(0.3, 0.02, 4, 2);
+		immutable double h = 2.0*PI/steps_per_revolution;
+		foreach(step; 0..12*steps_per_revolution + 1) {
+			load_modes(hp, cos(2.0*h*step), sin(2.0*h*step));
+			hp.advance_states(h);
+			hp.average_inflow = 0.02;
+		}
+		return hp.state_history[hp.get_circular_index(hp.curr_state)].dup;
+	}
+	auto coarse = settled(90), middle = settled(180), fine = settled(360);
+	immutable size_t N = (coarse.length - 2*axial_huang_peters(0.3, 0.02, 4, 2).total_sin_states)/2;
+	double change(double[] a, double[] b, bool adjoint) {
+		immutable size_t S = a.length/2 - N;
+		double sum = 0;
+		foreach(i; 0..a.length) {
+			immutable bool of_states = i < N || (i >= 2*N && i < 2*N + S);
+			if(of_states != adjoint) sum += (a[i] - b[i])^^2;
+		}
+		return sqrt(sum);
+	}
+	foreach(adjoint; [false, true]) {
+		immutable double ratio = change(coarse, middle, adjoint)/change(middle, fine, adjoint);
+		assert(ratio > 3.7 && ratio < 4.3, text(ratio));
 	}
 }

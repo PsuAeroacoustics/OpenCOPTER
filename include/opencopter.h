@@ -577,7 +577,7 @@ double oc_inflow_wake_skew(OC_Inflow* inflow);
 OC_Frame* oc_inflow_get_frame(OC_Inflow* inflow);
 const OC_Mat4* oc_inflow_get_inverse_global_frame(OC_Inflow* inflow);
 /* Advance one inflow model by dt. A model may refuse the step, as the
- * Huang-Peters model does one too long for its states: its states are then
+ * Huang-Peters model does when its states diverge: they are then
  * not to be used, and oc_simulation_last_error() describes it ("" after a step
  * that was taken). */
 void oc_inflow_update(OC_Inflow* inflow, OC_AircraftState* ac_state, OC_Wake* wake, double dt);
@@ -613,7 +613,7 @@ void oc_wing_set_vortex_geometry(OC_WingLiftSurf* lift_surf, OC_WingGeometry* wi
  * the step has not updated the wake history or the inflow, and its blade and
  * rotor loads must not be used. When the fuselage's solve fails (a wake
  * velocity at a panel that is not finite: the wake has diverged), or an
- * inflow model refuses the step (one too long for the Huang-Peters states),
+ * inflow model refuses the step (the Huang-Peters states have diverged),
  * the wake has already moved and the run cannot be continued.
  */
 int oc_simulation_step(OC_AircraftState* ac_state, OC_Aircraft* aircraft,
