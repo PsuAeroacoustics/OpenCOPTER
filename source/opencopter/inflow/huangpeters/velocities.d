@@ -642,14 +642,31 @@ unittest {
 
 /// p and dp/dx of the polynomial c[0]*(c[1] + c[2] x + c[3] x^2 + ...).
 @nogc private void polynomial_and_derivative(const double[] c, immutable Chunk x, ref Chunk p, ref Chunk dp) {
-	p[] = 0.0;
-	dp[] = 0.0;
-	foreach_reverse(j; 1..c.length) {
-		dp[] = dp[]*x[] + p[];
-		p[] = p[]*x[] + c[j];
+	// Point by point: LDC 1.43 at -O2 and -O3 compiles the same recurrence
+	// written with whole chunks to a slope of zero in all but the first.
+	foreach(e; 0..chunk_size) {
+		double value = 0.0;
+		double slope = 0.0;
+		foreach_reverse(j; 1..c.length) {
+			slope = slope*x[e] + value;
+			value = value*x[e] + c[j];
+		}
+		p[e] = value*c[0];
+		dp[e] = slope*c[0];
 	}
-	p[] *= c[0];
-	dp[] *= c[0];
+}
+
+unittest {
+	// Every point of a chunk, also in an optimized build.
+	double[5] c = [2.0, 0.3, -1.1, 0.7, 2.2];
+	Chunk x, p, dp;
+	foreach(e; 0..chunk_size) x[e] = -0.8 + 0.2*e;
+	polynomial_and_derivative(c, x, p, dp);
+	foreach(e; 0..chunk_size) {
+		immutable double t = x[e];
+		assert(abs(p[e] - 2.0*(0.3 + t*(-1.1 + t*(0.7 + t*2.2)))) < 1.0e-12);
+		assert(abs(dp[e] - 2.0*(-1.1 + t*(1.4 + t*6.6))) < 1.0e-12);
+	}
 }
 
 /// nu^2 + eta^2 is zero on the disk rim, where the gradient is singular. It is
