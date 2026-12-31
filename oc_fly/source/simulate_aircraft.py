@@ -469,8 +469,8 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 		target_span_element_index = [[0 for _ in range(len(target_span_elements))] for _ in range(num_rotors)]
 
 		for t_idx, target_span_element in enumerate(target_span_elements):
-			closest_element_dist = math.inf
 			for rotor_idx in range(num_rotors):
+				closest_element_dist = math.inf
 				for chunk_idx in range(vehicle.aircraft.rotors[rotor_idx].blades[0].chunks.len()):
 					for sub_idx in range(chunk_size()):
 						element_dist = abs(target_span_element - vehicle.aircraft.rotors[rotor_idx].blades[0].chunks[chunk_idx].r[sub_idx])
@@ -645,10 +645,11 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 					hinges = [name for name in wopwop_motion if m['frame'] in (name, name[0:-2])]
 					axis_y = wopwop_motion[hinges[0]]["vector"][1] if hinges else 1.0
 					flapping = lambda az, a=m['cos'], b=m.get('sin', []), axis_y=axis_y: upward_flapping_at_azimuth(a, b, axis_y, az)
-					own_blades = [] if any(name[0:-2] == m['frame'] for name in hinges) else blades_below_frame(vehicle.aircraft, m['frame'])
-					if len(own_blades) == 1:
-						own_blade_flapping[own_blades[0]] = flapping
-					else:
+					# The blades of the hinges it moves; of every rotor when none is found.
+					own_blades = [blade for name in hinges or [m['frame']] for blade in blades_below_frame(vehicle.aircraft, name)]
+					for own_blade in own_blades:
+						own_blade_flapping[own_blade] = flapping
+					if not own_blades:
 						blade_flapping = flapping
 				elif m['blade_element_func'] == 'pitching':
 					elastic_twist = lambda az, a=m['cos'], b=m.get('sin', []): elastic_twist_at_azimuth(a, b, az)
@@ -715,15 +716,16 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 							max_l2 = np.abs(wake_l2).max()
 
 					elif convergence_type == 'trim':
-						C_T_delta = np.abs(average_C_T_arrays[rotor_idx][iteration % C_T_len[rotor_idx]] - last_C_T[rotor_idx])
-						C_Mx_delta = np.abs(average_C_Mx_arrays[rotor_idx][iteration % C_T_len[rotor_idx]] - last_C_Mx[rotor_idx])
-						C_My_delta = np.abs(average_C_My_arrays[rotor_idx][iteration % C_T_len[rotor_idx]] - last_C_My[rotor_idx])
+						# Means over a revolution, as the trim takes them.
+						C_T_delta = np.abs(average_C_Ts[rotor_idx] - last_C_T[rotor_idx])
+						C_Mx_delta = np.abs(average_C_Mxs[rotor_idx] - last_C_Mx[rotor_idx])
+						C_My_delta = np.abs(average_C_Mys[rotor_idx] - last_C_My[rotor_idx])
 
 						max_l2 = max([max_l2, C_T_delta, C_Mx_delta, C_My_delta])
 
-						last_C_T[rotor_idx] = average_C_T_arrays[rotor_idx][iteration % C_T_len[rotor_idx]]
-						last_C_Mx[rotor_idx] = average_C_Mx_arrays[rotor_idx][iteration % C_T_len[rotor_idx]]
-						last_C_My[rotor_idx] = average_C_My_arrays[rotor_idx][iteration % C_T_len[rotor_idx]]
+						last_C_T[rotor_idx] = average_C_Ts[rotor_idx]
+						last_C_Mx[rotor_idx] = average_C_Mxs[rotor_idx]
+						last_C_My[rotor_idx] = average_C_Mys[rotor_idx]
 
 				if (max_l2 is not None) and (max_l2 <= computational_parameters["convergence_criteria"]) and (iteration > (wake_trail_iterations + 2*iter_per_rev)):
 					if not converged:
@@ -1169,6 +1171,7 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 					blade_idx = 2
 					if (rotor_idx > 0) or ((rotor_idx == 0) and (vehicle.name == "helinovi_tr")):
 						blade_idx = 0
+					blade_idx = min(blade_idx, num_blades[rotor_idx] - 1)
 
 					if start_recording and not done_recording:
 						for t_idx in range(len(target_span_elements)):
@@ -1538,11 +1541,11 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 					for t_idx in range(len(target_y_slices)):
 						for rotor_idx in range(num_rotors):
 							if wake_element_found[rotor_idx][t_idx]:
-								fill_wake_x_component(vehicle.wake_history.history[0].rotor_wakes[0].tip_vortices[wake_element_blade[rotor_idx, t_idx]], temp_wake_array_x)
-								fill_wake_z_component(vehicle.wake_history.history[0].rotor_wakes[0].tip_vortices[wake_element_blade[rotor_idx, t_idx]], temp_wake_array_z)
-								fill_wake_r_c_component(vehicle.wake_history.history[0].rotor_wakes[0].tip_vortices[wake_element_blade[rotor_idx, t_idx]], temp_wake_array_r_c)
+								fill_wake_x_component(vehicle.wake_history.history[0].rotor_wakes[rotor_idx].tip_vortices[wake_element_blade[rotor_idx, t_idx]], temp_wake_array_x)
+								fill_wake_z_component(vehicle.wake_history.history[0].rotor_wakes[rotor_idx].tip_vortices[wake_element_blade[rotor_idx, t_idx]], temp_wake_array_z)
+								fill_wake_r_c_component(vehicle.wake_history.history[0].rotor_wakes[rotor_idx].tip_vortices[wake_element_blade[rotor_idx, t_idx]], temp_wake_array_r_c)
 
-								if wake_element_index[rotor_idx, t_idx] < min(int(post_conv_revolutions*iter_per_rev), wake_lengths[0]):
+								if wake_element_index[rotor_idx, t_idx] < min(int(post_conv_revolutions*iter_per_rev), wake_lengths[rotor_idx]):
 									wake_element_trajectory[rotor_idx, t_idx, 0, wake_element_index[rotor_idx, t_idx]] = temp_wake_array_x[wake_element_index[rotor_idx, t_idx]]/radii[rotor_idx]
 									wake_element_trajectory[rotor_idx, t_idx, 1, wake_element_index[rotor_idx, t_idx]] = temp_wake_array_z[wake_element_index[rotor_idx, t_idx]]/radii[rotor_idx]
 									wake_element_core_size[rotor_idx, t_idx, wake_element_index[rotor_idx, t_idx]] = temp_wake_array_r_c[wake_element_index[rotor_idx, t_idx]]
@@ -1795,7 +1798,7 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 		ref_revolution_time = 2.0*math.pi/min_omega
 		revolution_offset = np.ceil(ref_revolution_time / min_propagation_time_to_observer)
 		t_min = min_propagation_time_to_observer
-		if(revolution_offset > post_conv_revolutions):
+		if(revolution_offset >= post_conv_revolutions):
 			t_max = t_min + post_conv_revolutions*ref_revolution_time
 		else:
 			t_max = t_min + (post_conv_revolutions - revolution_offset)*ref_revolution_time

@@ -162,11 +162,11 @@ def _solid_angle(points, quads):
 	return total/(4.0*np.pi)
 
 def _intersecting(surfaces):
-	"""Whether a panel of one body is inside another."""
+	"""Whether a panel of one body has its centre or a corner inside another."""
 	for i, (_, quads) in enumerate(surfaces):
-		centers = quads.mean(axis = 1)
+		points = np.concatenate([quads.mean(axis = 1), np.unique(quads.reshape(-1, 3), axis = 0)])
 		for j, (_, other) in enumerate(surfaces):
-			if i != j and any((_solid_angle(some, other) > 0.5).any() for some in np.array_split(centers, len(centers)//200 + 1)):
+			if i != j and any((_solid_angle(some, other) > 0.9).any() for some in np.array_split(points, len(points)//200 + 1)):
 				return True
 	return False
 

@@ -623,7 +623,7 @@ def _rotation_matrix(axis, angle):
 	K = np.array([[0.0, -k[2], k[1]], [k[2], 0.0, -k[0]], [-k[1], k[0], 0.0]])
 	return np.eye(3) + math.sin(angle)*K + (1.0 - math.cos(angle))*(K @ K)
 
-def blade_root_mismatches(geometry, components_ref_dict, tolerance=0.02):
+def blade_root_mismatches(geometry, components_ref_dict, tolerance=0.002):
 	"""Blades whose frame does not start at their root cutout.
 
 	A blade's sections sit at (r - r_c) R along its frame's span axis, so the
