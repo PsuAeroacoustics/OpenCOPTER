@@ -602,7 +602,8 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 	/// the last wake_revolutions.
 	package LinearField linear_field;
 	private enum double wake_revolutions = 4.0;
-	// The loads of the steps of the last revolution, and how many were kept.
+	// The loads of the steps of the last revolution, in the axes at rest that
+	// face_freestream first turned from, and how many were kept.
 	private double[][] recent_loads;
 	private size_t loads_kept = 0;
 	private double[] mean_load_c, mean_load_s;
@@ -643,6 +644,7 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 		loads_kept++;
 		load[0..total_odd_states] = tau_c[0..total_odd_states];
 		load[total_odd_states..$] = tau_s[0..total_odd_sin_states];
+		turn_loads(load[0..total_odd_states], load[total_odd_states..$], -freestream_azimuth);
 		mean_load_c[] = 0;
 		mean_load_s[] = 0;
 		immutable have = min(loads_kept, recent_loads.length);
@@ -652,6 +654,19 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 		}
 		mean_load_c[] /= have;
 		mean_load_s[] /= have;
+		turn_loads(mean_load_c, mean_load_s, freestream_azimuth);
+	}
+
+	/// Loads in axes in which a point's azimuth is more by `angle`.
+	private void turn_loads(double[] load_c, double[] load_s, double angle) const {
+		if(angle == 0.0) return;
+		immutable size_t axisymmetric = total_odd_states - total_odd_sin_states;
+		iterate_odds!((m, n, idx) {
+			if(m == 0) return;
+			immutable double c = cos(m*angle), s = sin(m*angle), of_cos = load_c[idx], of_sin = load_s[idx - axisymmetric];
+			load_c[idx] = c*of_cos - s*of_sin;
+			load_s[idx - axisymmetric] = s*of_cos + c*of_sin;
+		})(Mo, 0);
 	}
 
 	/// Split the states in `slot` of the history in two: those that would hold
@@ -2840,4 +2855,31 @@ unittest {
 	}
 	// The field is known before the first step.
 	assert(test_huang_peters().omega == test_huang_peters().rotor_input.angular_velocity);
+}
+
+unittest {
+	// Loads at rest have the same mean while the freestream turns about the
+	// rotor and as it reverses, in axes that turn with it.
+	auto hp = axial_huang_peters(0.05, 0.02, 4, 2);
+	immutable double h = PI/90.0;
+	immutable size_t axisymmetric = hp.total_odd_states - hp.total_odd_sin_states;
+	double turned = 0;
+	foreach(step; 0..300) {
+		if(step >= 100 && step < 150) turned += 0.02;
+		if(step == 200) turned += PI;
+		immutable freestream = Vec4(-20.0*cos(turned), 20.0*sin(turned), 0, 0);
+		hp.face_freestream(freestream);
+		immutable double angle = hp.freestream_azimuth;
+		hp.tau_c[] = 0;
+		hp.tau_s[] = 0;
+		iterate_odds!((m, n, idx) {
+			// The load cos(m (azimuth - 0.4)) at rest
+			hp.tau_c[idx] = cos(m*(angle + 0.4));
+			if(m > 0) hp.tau_s[idx - axisymmetric] = sin(m*(angle + 0.4));
+		})(hp.Mo, 0);
+		hp.average_loads(h);
+		foreach(k; 0..hp.total_odd_states) assert(abs(hp.mean_load_c[k] - hp.tau_c[k]) < 1.0e-9);
+		foreach(k; 0..hp.total_odd_sin_states) assert(abs(hp.mean_load_s[k] - hp.tau_s[k]) < 1.0e-9);
+	}
+	assert(abs(turned) > 4.0 && abs(cos(hp.freestream_azimuth) - cos(turned)) < 1.0e-9);
 }
