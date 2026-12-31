@@ -277,7 +277,7 @@ where :math:`\bar V` is the azimuthal mean of the model's velocity. The factor :
 .. math::
 	k(z) = \frac{(\lambda_f + \bar v_{disk})/R_t^2(z) - \lambda_f}{\bar v_{tube}(z)}
 
-where :math:`\bar v_{disk}` and :math:`\bar v_{tube}` are the means of the model's velocity over the disk, and of the stretched profile over the tube. Outside the tube the velocity is the model's outside its cylinder, and the two blend linearly between 0.9 and 1.1 of the tube's radius, so a tip vortex moves at about the mean of the jet and the still air. Above the disk the map gives way to the model's own field over 0.1 radii. In-plane components are scaled in the same proportion as the axial one. :math:`R_t` follows the vortices with a relaxation of 2% per step and is held between 0.5 and 1.05, and :math:`k` between 0.3 and 2.
+where :math:`\bar v_{disk}` and :math:`\bar v_{tube}` are the means of the model's velocity over the disk, and of the stretched profile over the tube. Outside the tube the velocity is the model's as far outside its cylinder, less the edge's half width, and falls off as a dipole's beyond 1.6 radii; the two blend linearly between 0.9 and 1.1 of the tube's radius, so a tip vortex moves at about the mean of the jet and the still air. Above the disk the map gives way to the model's own field over 0.1 radii. In-plane components are scaled in the same proportion as the axial one. :math:`R_t` follows the vortices with a relaxation of 2% per step and is held between 0.5 and 1.05, and :math:`k` between 0.3 and 2.
 
 The map has a weight, one in hover, that falls to zero between 5° and 15° of wake skew, and between 2 and 5 times the average induced velocity of axial freestream. In forward flight and in cruise as a propeller the model is as without it. With the same weight it brings in the in-plane velocity and the thrust's load factors where they are not already on, and the mean axial velocity of the other rotors at the disk, which is added to :math:`\lambda_f`.
 
@@ -332,7 +332,7 @@ The inflow angle into the blade element is computed as
 
 .. math::
 
-	\phi = \tan^{-1}\left(\frac{u_p}{u_t}\right)
+	\phi = \operatorname{atan2}(u_p, u_t)
 
 which then allows the computation of the local angle of attack
 

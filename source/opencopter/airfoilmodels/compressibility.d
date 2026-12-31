@@ -253,7 +253,7 @@ class CompressibleAirfoil : AirfoilModel {
 		if(abs(alpha_w) >= PI/2.0) {
 			return alpha_w >= 0.0 ? PI - alpha_w : -PI - alpha_w;
 		}
-		return alpha;
+		return alpha_w;
 	}
 
 	/++
@@ -271,7 +271,9 @@ class CompressibleAirfoil : AirfoilModel {
 	double linear_lift_scale(double mach, double mach_limit) const @nogc nothrow {
 		if(!prandtl_glauert.enabled) return 1.0;
 		immutable m = abs(mach) < mach_limit ? abs(mach) : mach_limit;
-		return beta_reference/prandtl_glauert_beta(m);
+		// Past the limit at the reference too, the factor there stays 1.
+		immutable reference = prandtl_glauert.reference_mach > mach_limit ? prandtl_glauert_beta(mach_limit) : beta_reference;
+		return reference/prandtl_glauert_beta(m);
 	}
 
 	/// Factor applied to cl at a given angle: the linear factor, tapered out past stall.

@@ -72,11 +72,13 @@ struct Rollup {
 }
 
 /// What one blade's outboard sheet did at each release, newest first, and the
-/// ages its roll-up is solved at.
+/// ages the next roll-up is solved at.
 struct SheetHistory {
-	/// One release: the roll-up and the global directions of its offsets.
+	/// One release: the roll-up, the ages it was solved at, and the global
+	/// directions of its offsets.
 	static struct Release {
 		Rollup roll;
+		RollupGrid grid;
 		double[3] outboard = 0;
 		double[3] up = 0;
 	}
@@ -84,16 +86,19 @@ struct SheetHistory {
 	RollupGrid grid;
 	Release[] releases;
 	private double grid_steps;
+	private size_t grid_points;
 
 	/// Age every release by one step, and make the newest an empty one of
 	/// num_groups groups at radius r_release. The history is as long as the
 	/// filaments, points; steps_per_rev time steps make a revolution.
 	ref Release push(size_t points, double steps_per_rev, size_t num_groups, double r_release) return {
-		if(releases.length != points || grid_steps != steps_per_rev) {
-			// The ages of the stored roll-ups belong to the old grid.
+		import std.math : isClose;
+		if(releases.length != points) releases = new Release[points];
+		if(grid.age.length == 0 || grid_points != points || !isClose(grid_steps, steps_per_rev, 1.0e-9)) {
+			// The sheets already released keep the ages they were solved at.
 			grid = RollupGrid(steps_per_rev, points);
 			grid_steps = steps_per_rev;
-			releases = new Release[points];
+			grid_points = points;
 		}
 		auto oldest = releases[$ - 1];
 		foreach_reverse(i; 1..points) releases[i] = releases[i - 1];
@@ -103,6 +108,7 @@ struct SheetHistory {
 		oldest.roll.gamma[] = 0;
 		oldest.roll.r_release[] = r_release;
 		oldest.roll.table = null;
+		oldest.grid = grid;
 		releases[0] = oldest;
 		return releases[0];
 	}
@@ -153,8 +159,10 @@ struct SheetHistory {
  +		num_groups = Groups of the peak's sign; the reversed tip has one more.
  +/
 Rollup roll_up(ref const RollupGrid grid, const double[] r, const double[] gamma, size_t peak, size_t extreme, double core, size_t num_groups) {
+	import std.exception : enforce;
 	import std.math : PI, abs, cos, sqrt;
 	enum size_t N = 64;
+	enforce(core > 0, "the vortex sheet needs a core radius, r_0, above zero to roll up");
 	assert(r.length == gamma.length && peak < r.length && num_groups > 0);
 
 	// The bound circulation, falling to zero at the tip.
@@ -313,8 +321,8 @@ unittest {
 }
 
 unittest {
-	// The history keeps each release with its age, and starts again when the
-	// time step changes.
+	// The history keeps each release with its age, and with the ages it was
+	// solved at when the time step changes.
 	SheetHistory h;
 	foreach(i; 0..5) h.push(16, 360, 3, 0.9).roll.gamma[0] = i;
 	foreach(i; 0..5) assert(h.releases[i].roll.gamma[0] == 4 - i && h.releases[i].roll.gamma.length == 3);
@@ -322,5 +330,11 @@ unittest {
 	foreach(i; 0..16) assert(h.releases[i].roll.gamma[0] == 19 - i);
 	assert(h.grid.age[$ - 1] >= 16 && h.grid.age[$ - 1] < 32);
 	h.push(16, 180, 3, 0.9);
+	assert(h.releases[1].roll.gamma[0] == 19 && h.releases[1].grid.age[1] == 0.5 && h.releases[0].grid.age[1] == 0.25);
+	// Rounding does not make new ages, and another length starts again.
+	const ages = h.grid.age.ptr;
+	h.push(16, 180*(1 + 1.0e-15), 3, 0.9);
+	assert(h.grid.age.ptr == ages);
+	h.push(8, 180, 3, 0.9);
 	assert(h.releases[1].roll.gamma.length == 0);
 }

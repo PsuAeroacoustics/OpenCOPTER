@@ -9,6 +9,7 @@ import opencopter.velocityfield;
 
 import numd.linearalgebra.matrix : Matrix, Vector;
 
+import std.algorithm : min;
 import std.conv;
 import std.math;
 import std.stdio;
@@ -1213,8 +1214,6 @@ void write_wake_vtu(W)(string base_filename, size_t iteration, VtkWake vtk_wake,
 
 							vtk_wake.rotor_wakes[rotor_idx].shed_points[shed_idx].SetPoint(point_id, shed_chunk.x[c_idx], shed_chunk.y[c_idx], shed_chunk.z[c_idx]);
 
-							last_circ = shed_chunk.gamma[c_idx];
-
 							vtk_wake.rotor_wakes[rotor_idx].shed_induced[shed_idx].SetTuple1(point_id, shed_chunk.v_z[c_idx]);
 
 							if((idx > 0) || ((idx == 0) && (c_idx > 0))) {
@@ -1223,6 +1222,8 @@ void write_wake_vtu(W)(string base_filename, size_t iteration, VtkWake vtk_wake,
 
 								shed_cell_idx++;
 							}
+							// A segment has the circulation of its first point.
+							last_circ = shed_chunk.gamma[c_idx];
 
 							last_point_id = point_id;
 
@@ -1390,7 +1391,7 @@ void write_inflow_vtu(ACS, W)(string filename, auto ref ACS ac_state, auto ref W
 		auto field = velocity_field(ac_state, wake);
 		foreach(z_idx; 0..num_z) {
 			foreach(y_idx; 0..num_y) {
-				foreach(x_chunk; 0..num_x/chunk_size) {
+				foreach(x_chunk; 0..(num_x + chunk_size - 1)/chunk_size) {
 					vtkIdType[chunk_size] ids;
 
 					Chunk x_e;
@@ -1401,6 +1402,7 @@ void write_inflow_vtu(ACS, W)(string filename, auto ref ACS ac_state, auto ref W
 					foreach(x_c; 0..chunk_size) {
 						size_t x_idx = x_chunk*chunk_size + x_c;
 						g_pos[0][x_c] = x_idx*delta[0] + starts[0];
+						if(x_idx >= num_x) continue;
 						auto int_pos = PosVector(x_idx, y_idx, z_idx);
 						ids[x_c] = points.InsertNextPoint(g_pos[0][x_c], g_pos[1][x_c], g_pos[2][x_c]);
 						
@@ -1411,7 +1413,7 @@ void write_inflow_vtu(ACS, W)(string filename, auto ref ACS ac_state, auto ref W
 					immutable Chunk px = g_pos[0][], py = g_pos[1][], pz = g_pos[2][];
 					immutable global_inflow = field.velocity_at(query, px, py, pz, Sources.induced);
 
-					foreach(c_idx; 0..chunk_size) {
+					foreach(c_idx; 0..min(chunk_size, num_x - x_chunk*chunk_size)) {
 						induced.SetTuple3(ids[c_idx], global_inflow[0][c_idx], global_inflow[1][c_idx], global_inflow[2][c_idx]);
 					}
 				}
@@ -1500,7 +1502,7 @@ void write_wake_field_vtu(ACS, W)(string filename, auto ref ACS ac_state, auto r
 		auto field = velocity_field(ac_state, wake);
 		foreach(z_idx; 0..num_z) {
 			foreach(y_idx; 0..num_y) {
-				foreach(x_chunk; 0..num_x/chunk_size) {
+				foreach(x_chunk; 0..(num_x + chunk_size - 1)/chunk_size) {
 					vtkIdType[chunk_size] ids;
 					Chunk y = y_idx*delta[1] + starts[1];
 					Chunk z = z_idx*delta[2] + starts[2];
@@ -1509,6 +1511,7 @@ void write_wake_field_vtu(ACS, W)(string filename, auto ref ACS ac_state, auto r
 					foreach(x_c; 0..chunk_size) {
 						size_t x_idx = x_chunk*chunk_size + x_c;
 						x[x_c] = x_idx*delta[0] + starts[0];
+						if(x_idx >= num_x) continue;
 						auto int_pos = PosVector(x_idx, y_idx, z_idx);
 						ids[x_c] = points.InsertNextPoint(x[x_c], y[x_c], z[x_c]);
 						
@@ -1518,7 +1521,7 @@ void write_wake_field_vtu(ACS, W)(string filename, auto ref ACS ac_state, auto r
 					immutable VelocityQuery query = { receiver: Receiver.probe_loads };
 					immutable lambda = field.velocity_at(query, x, y, z, Sources.induced);
 
-					foreach(c_idx; 0..chunk_size) {
+					foreach(c_idx; 0..min(chunk_size, num_x - x_chunk*chunk_size)) {
 						induced.SetTuple3(ids[c_idx], lambda[0][c_idx], lambda[1][c_idx], lambda[2][c_idx]);
 					}
 				}

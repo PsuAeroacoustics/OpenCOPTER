@@ -1,11 +1,16 @@
 module opencopter.airfoilmodels.thinaf;
 
 import opencopter.airfoilmodels;
+import opencopter.config : chunk_size;
+import opencopter.math : wrap_angle;
 import opencopter.memory;
 
 
 import std.math;
 
+/// A thin airfoil's lift, 2 pi (alpha - alpha_0), and no drag. Past 90 deg the
+/// air meets the trailing edge first: the angle is then from the reversed chord,
+/// and the zero-lift angle changes sign.
 class ThinAirfoil: AirfoilModel {
 
 	double C_l_alpha_0;
@@ -23,8 +28,8 @@ class ThinAirfoil: AirfoilModel {
     }
 
     override Chunk get_Cl(Chunk alpha_query, Chunk mach_query) {
-        immutable Chunk aoa_eff = alpha_query[] - C_l_alpha_0;
-        Chunk C_l = 2.0*PI*aoa_eff[];
+        Chunk C_l;
+        foreach(i; 0..chunk_size) C_l[i] = get_Cl(alpha_query[i], mach_query[i]);
         return C_l;
     }
 
@@ -34,7 +39,9 @@ class ThinAirfoil: AirfoilModel {
     }
 
     override double get_Cl(double alpha_query, double mach_query) {
-        return 2.0*PI*(alpha_query - C_l_alpha_0);
+        immutable double alpha = wrap_angle(alpha_query);
+        if(abs(alpha) > 0.5*PI) return 2.0*PI*(alpha - copysign(PI, alpha) + C_l_alpha_0);
+        return 2.0*PI*(alpha - C_l_alpha_0);
     }
 
     override double get_Cd(double alpha_query, double mach_query) {
@@ -47,4 +54,7 @@ unittest {
 	// Cl = 2 pi (alpha - alpha_0) like the chunk overload.
 	auto airfoil = new ThinAirfoil(0.0401);
 	assert(isClose(airfoil.get_Cl(0.1, 0.3), 2.0*PI*(0.1 - 0.0401)));
+	// Reversed, 0.1 rad off the chord either way.
+	assert(isClose(airfoil.get_Cl(PI + 0.1, 0.3), 2.0*PI*(0.1 + 0.0401)));
+	assert(isClose(airfoil.get_Cl(PI - 0.1, 0.3), 2.0*PI*(-0.1 + 0.0401)));
 }

@@ -29,8 +29,8 @@ struct ChordwiseGust {
 	/// The mean that sets the quasi-steady circulation, in global axes.
 	Vector!(4, Chunk) velocity;
 	/// The mean over the chord of the upwash weighted by 1 - xi^2, whose rate
-	/// of change gives the noncirculatory lift.
-	Chunk moment;
+	/// of change gives the noncirculatory lift, in global axes.
+	Vector!(4, Chunk) moment;
 }
 
 /// Chordwise point i of num of a section, xi from -1 at the leading edge to 1
@@ -90,14 +90,13 @@ ChordwiseGust chordwise_gust(F, AF)(ref F field, ref const VelocityQuery query, 
 
 	ChordwiseGust gust;
 	gust.velocity = Vector!(4, Chunk)(0);
-	gust.moment[] = 0;
+	gust.moment = Vector!(4, Chunk)(0);
 	foreach(i; 0..num) {
 		immutable point = ChordPoint(i, num);
 		auto velocity = Vector!(4, Chunk)(0);
 		foreach(k; 0..3) velocity[k][] = v[i][k][];
 		foreach(k; 0..3) gust.velocity[k][] += point.circulation_weight*velocity[k][];
-		immutable local = aero_frame.to_local*velocity;
-		gust.moment[] += point.moment_weight*local[2][];
+		foreach(k; 0..3) gust.moment[k][] += point.moment_weight*velocity[k][];
 	}
 	return gust;
 }
@@ -999,13 +998,13 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 		}
 
 		auto wake_global_vel = Vector!(4, Chunk)(0);
-		Chunk gust_moment = 0;
+		auto global_gust_moment = Vector!(4, Chunk)(0);
 		if(chord_samples > 1) {
 			immutable Chunk chord = blade.chunks[chunk_idx].chord[]*rotor.radius;
 			immutable Chunk pitch = pitch_val + twist[];
 			auto gust = chordwise_gust(field, query, aero_frame, x, y, z, chord, pitch, rotation_sign, chord_samples);
 			wake_global_vel = gust.velocity;
-			gust_moment = gust.moment;
+			global_gust_moment = gust.moment;
 			if(track_interactions) track_blade_vortex_interactions(wake, x, y, z, ac_state, rotor_idx, blade_idx, chunk_idx, own_trailer_skip);
 		} else {
 			wake_global_vel = field.velocity_at(query, x, y, z, Sources.rotor_trailed);
@@ -1054,6 +1053,7 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 
 		// The noncirculatory lift of the gust, C_l = 2 pi b/U^2 dM/dt with b the
 		// semichord across the quarter-chord line and M gust_moment.
+		immutable Chunk gust_moment = (aero_frame.to_local*global_gust_moment).dot(axes.normal);
 		if(chord_samples > 1) foreach(e; 0..chunk_size) {
 			immutable double before = blade_state.chunks[chunk_idx].gust_moment[e];
 			if(isFinite(before) && u_t[e] > 0.1) {
@@ -1073,6 +1073,7 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 		if(auto flap_velocity = rotor_input.station_input!"flap_velocity"(blade_idx, chunk_idx)) {
 			u_p_flap[] += (*flap_velocity)[];
 		}
+		immutable Chunk spanwise_flap = u_p_flap[]*axes.along[2][];
 		u_p_flap[] *= axes.normal[2][];
 
 		// The section across the quarter-chord line. A twist about the line turns
@@ -1085,7 +1086,7 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 
 		blade_state.chunks[chunk_idx].u_p[] = u_p[];
 		blade_state.chunks[chunk_idx].u_t[] = u_t[];
-		blade_state.chunks[chunk_idx].u_r[] = relative_vel.dot(span)[]/tip_speed;
+		blade_state.chunks[chunk_idx].u_r[] = relative_vel.dot(span)[]/tip_speed - spanwise_flap[];
 		blade_state.chunks[chunk_idx].theta[] = pitch_val + twist[];
 		blade_state.chunks[chunk_idx].inflow_angle[] = kinematics.inflow_angle[];
 		blade_state.chunks[chunk_idx].aoa[] = kinematics.aoa[];
@@ -1212,13 +1213,21 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 		blade_state.chunks[chunk_idx].dC_N[] = dC_N[];
 		blade_state.chunks[chunk_idx].dC_c[] = dC_c[];
 
-		// Moments about the hub, with the quarter chord's offset from the span axis.
-		immutable offset = pitched_offset(blade.chunks[chunk_idx].xi, pitch_val, rotation_sign);
-		immutable Chunk in_plane_offset = offset[0], normal_offset = offset[1];
-		immutable Chunk r = blade.chunks[chunk_idx].r;
-		blade_state.chunks[chunk_idx].dC_My[] = dC_T[]*r[] - dC_R[]*normal_offset[];
-		blade_state.chunks[chunk_idx].dC_Mz[] = dC_Db[]*r[] + rotation_sign*dC_R[]*in_plane_offset[];
-		moment_x[chunk_idx][] = -dC_T[]*in_plane_offset[] - rotation_sign*dC_Db[]*normal_offset[];
+		// Moments about the hub, from where the quarter chord is: past an
+		// offset hinge, swept, or bent.
+		auto from_hub = Vector!(4, Chunk)(0);
+		from_hub[0][] = blade_state.chunks[chunk_idx].x[];
+		from_hub[1][] = blade_state.chunks[chunk_idx].y[];
+		from_hub[2][] = blade_state.chunks[chunk_idx].z[];
+		immutable hub = rotor.frame.global_position;
+		foreach(k; 0..3) from_hub[k][] = (from_hub[k][] - hub[k])/rotor.radius;
+		immutable arm = aero_frame.to_local*from_hub;
+		// The section's own moment acts about its quarter-chord line, nose up
+		// about the direction outboard for rotation along the frame's y.
+		immutable Chunk couple = dC_M[]*blade.chunks[chunk_idx].chord[]*cos(blade.chunks[chunk_idx].sweep)[];
+		blade_state.chunks[chunk_idx].dC_My[] = dC_T[]*arm[0][] - dC_R[]*arm[2][] - rotation_sign*couple[]*axes.along[1][];
+		blade_state.chunks[chunk_idx].dC_Mz[] = dC_Db[]*arm[0][] + rotation_sign*dC_R[]*arm[1][] - couple[]*axes.along[2][];
+		moment_x[chunk_idx][] = -dC_T[]*arm[1][] - rotation_sign*dC_Db[]*arm[2][] - rotation_sign*couple[]*axes.along[0][];
 
 	}
 
@@ -1616,6 +1625,8 @@ version(unittest) {
 		double alpha_0 = -0.02;
 		double stall = 12.0*PI/180.0;
 		bool nan_out = false;
+		/// Pitching moment about the quarter chord.
+		double moment = 0;
 		/// A full-circle polar for reverse flow: the stall below applied to
 		/// sin(2x)/2 instead of x, so the lift is smooth everywhere, passes
 		/// through zero at 90 and 180 deg, and repeats every 180 deg (the
@@ -1644,6 +1655,8 @@ version(unittest) {
 			foreach(i; 0..chunk_size) r[i] = cd(a[i]);
 			return r;
 		}
+		override Chunk get_Cm(Chunk a, Chunk mach) { Chunk m = moment; return m; }
+		override double get_Cm(double a, double mach) { return moment; }
 		override double get_Cl(double a, double mach) { return nan_out ? double.nan : cl(a); }
 		override double get_Cd(double a, double mach) { return cd(a); }
 	}
@@ -2078,6 +2091,10 @@ version(unittest) {
 		double[3][3] axes = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
 		/// Elastic lag velocity of every station, over |Omega| R.
 		double lag_velocity = 0.0;
+		/// The hinge the axes turn about, over R from the shaft.
+		double hinge = 0.0;
+		/// The airfoil's pitching moment.
+		double c_m = 0.0;
 	}
 
 	private OneBlade one_blade(const OneBladeCase c) {
@@ -2103,10 +2120,12 @@ version(unittest) {
 		rotor_frame.children ~= blade_frame;
 		foreach(row; 0..3) {
 			foreach(col; 0..3) blade_frame.local_matrix[row, col] = c.axes[col][row];
-			blade_frame.local_matrix[row, 3] = c.axes[0][row]*c.r_c*c.R;
+			blade_frame.local_matrix[row, 3] = (c.axes[0][row]*(c.r_c - c.hinge) + (row == 0 ? c.hinge : 0.0))*c.R;
 		}
 
-		auto airfoil = new BladeAirfoil([cast(AirfoilModel)new TestAirfoil], [[0, n - 1]]);
+		auto section = new TestAirfoil;
+		section.moment = c.c_m;
+		auto airfoil = new BladeAirfoil([cast(AirfoilModel)section], [[0, n - 1]]);
 		airfoil.yawed_flow = YawedFlow.friction;
 		auto blade = BladeGeometry(n, 0.0, c.chord*c.R, airfoil, c.r_c);
 		blade.blade_length = c.R*(1.0 - c.r_c);
@@ -2251,12 +2270,13 @@ unittest {
 }
 
 unittest {
-	// The hub loads of a coned, pitched, swept blade are the sums of F and
-	// r x F over its stations, for either sweep and direction of rotation.
+	// The hub loads of a coned, pitched, swept blade, on a hinge at the shaft
+	// or off it, are the sums of F and r x F over its stations, for either
+	// sweep and direction of rotation.
 	// C_Q is against the rotation; C_Mx and C_My are minus the air's moment.
 	static import std.math;
-	foreach(omega; [100.0, -100.0]) foreach(sweep; [0.0, 0.4, -0.4]) foreach(cone; [0.0, 0.12]) {
-		OneBladeCase c = { omega: omega, sweep: sweep, pitch: 0.15, twist: -0.05, chord: 0.05 };
+	foreach(omega; [100.0, -100.0]) foreach(sweep; [0.0, 0.4, -0.4]) foreach(cone; [0.0, 0.12]) foreach(hinge; [0.0, 0.15]) {
+		OneBladeCase c = { omega: omega, sweep: sweep, pitch: 0.15, twist: -0.05, chord: 0.05, hinge: hinge };
 		immutable double cc = std.math.cos(cone), sc = std.math.sin(cone);
 		c.axes = [[cc, 0.0, sc], [0.0, 1.0, 0.0], [-sc, 0.0, cc]];
 		const o = one_blade(c);
@@ -2266,5 +2286,48 @@ unittest {
 		foreach(i; 0..3) assert(abs(o.force[i] - o.summed_force[i]) < 1e-9*force, "hub force");
 		assert(abs(o.C_Q + sgn(omega)*o.summed_moment[2]) < 1e-9*moment, "torque");
 		assert(abs(o.C_Mx + o.summed_moment[0]) < 1e-9*moment && abs(o.C_My + o.summed_moment[1]) < 1e-9*moment, "hub moments");
+	}
+}
+
+unittest {
+	// The sections' own moment, nose up: on a flat blade along the hub's x it
+	// turns the rotor about that axis alone; coned, part of it is torque.
+	static import std.math;
+	foreach(omega; [100.0, -100.0]) foreach(cone; [0.0, 0.3]) {
+		OneBladeCase c = { omega: omega, azimuth: 0.0, chord: 0.05 };
+		immutable double cc = std.math.cos(cone), sc = std.math.sin(cone);
+		c.axes = [[cc, 0.0, sc], [0.0, 1.0, 0.0], [-sc, 0.0, cc]];
+		OneBladeCase d = c;
+		d.c_m = 0.05;
+		const p = one_blade(c), q = one_blade(d);
+		// 1/2 U^2 c^2 c_m along the blade, by the stations' weights. The nose is
+		// at +y for a positive rotation, so nose up is about +x.
+		double couple = 0;
+		foreach(e; 0..p.u_t.length) {
+			immutable double speed2 = (p.u_t[e]^^2 + p.u_p[e]^^2)*omega^^2;
+			couple += 0.5*speed2*(c.chord*c.R)^^2*d.c_m*c.R*(1.0 - c.r_c)/p.u_t.length*(e == 0 || e == p.u_t.length - 1 ? 0.5 : 1.0);
+		}
+		// one_blade's loads are over pi and Omega^2.
+		couple /= PI*omega^^2;
+		immutable double sign = sgn(omega);
+		assert(isClose(q.C_Mx - p.C_Mx, -sign*couple*cc, 1.0e-9));
+		assert(abs(q.C_My - p.C_My) < 1.0e-9*couple);
+		assert(isClose(q.C_Q - p.C_Q, -couple*sc, 1.0e-9, 1.0e-9*couple));
+	}
+}
+
+unittest {
+	// Flapping moves a swept, pitched section through the air at the flapping
+	// velocity, whichever way its axes point.
+	foreach(sweep; [0.0, 0.5]) foreach(pitch; [0.0, 0.5]) {
+		OneBladeCase still = { sweep: sweep, pitch: pitch };
+		OneBladeCase flapping = still;
+		flapping.flapping_rate = 5.0;
+		const p = one_blade(still), q = one_blade(flapping);
+		foreach(e; 0..p.u_t.length) {
+			immutable double r = still.r_c + (1.0 - still.r_c)*(e + 0.5)/p.u_t.length;
+			immutable double change = sqrt((q.u_t[e] - p.u_t[e])^^2 + (q.u_p[e] - p.u_p[e])^^2 + (q.u_r[e] - p.u_r[e])^^2);
+			assert(isClose(change, 5.0/still.omega*r*still.R, 1.0e-9));
+		}
 	}
 }

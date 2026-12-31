@@ -37,6 +37,8 @@ import std.typecons;
 @nogc Tuple!(double, "V_T", double, "V") mass_flow_parameters(double mu, double lambda_f, double lambda_m) {
 	immutable double through_flow = lambda_f + lambda_m;
 	immutable double V_T = sqrt(mu*mu + through_flow*through_flow);
+	// No flow at all; hover's limit.
+	if(V_T == 0) return typeof(return)(0.0, abs(lambda_m));
 	return typeof(return)(V_T, (mu*mu + through_flow*(lambda_f + 2.0*lambda_m))/V_T);
 }
 
@@ -54,6 +56,8 @@ unittest {
 	assert(isClose(mf.V_T, 0.08) && isClose(mf.V, 0.11));
 	// The in-plane advance ratio enters as itself, whatever the through-flow
 	// (it used to be scaled by the sine of the wake skew).
+	mf = mass_flow_parameters(0.0, -0.05, 0.05);
+	assert(mf.V_T == 0 && mf.V == 0.05);
 	mf = mass_flow_parameters(0.4, -0.1, 0.01);
 	assert(isClose(mf.V_T, sqrt(0.16 + 0.0081)));
 	assert(isClose(mf.V, (0.16 + (-0.09)*(-0.08))/sqrt(0.16 + 0.0081)));
@@ -68,7 +72,8 @@ private immutable double diverged_state = 1.0e3;
 
 void build_vlm_matrix(ArrayContainer AC)(HuangPetersInflowT!AC infl, double advance_ratio, double axial_advance_ratio) {
 	
-	if(infl.average_inflow != 0) {
+	// No flow at all has no direction.
+	if(advance_ratio != 0 || infl.average_inflow + axial_advance_ratio != 0) {
 		infl.chi = atan2(advance_ratio, (infl.average_inflow + axial_advance_ratio));
 		//debug writeln("advance_ratio: ", advance_ratio, " infl.average_inflow: ", infl.average_inflow, " axial_advance_ratio: ", axial_advance_ratio, " infl.chi: ", infl.chi*(180.0/PI));
 	}
@@ -625,8 +630,14 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 	/// Average the loads in tau_c and tau_s over the last revolution, in steps
 	/// of h.
 	private void average_loads(double h) {
-		if(recent_loads.length == 0) {
-			recent_loads = new double[][](max(1, lround(2.0*PI/h)), total_odd_states + total_odd_sin_states);
+		immutable size_t revolution = max(1, lround(2.0*PI/h));
+		if(recent_loads.length != revolution) {
+			// The rotor's speed changed: keep the newest loads.
+			auto kept = new double[][](revolution, total_odd_states + total_odd_sin_states);
+			immutable size_t have = min(loads_kept, recent_loads.length, revolution);
+			foreach(i; 0..have) kept[i][] = recent_loads[(loads_kept - have + i) % $][];
+			recent_loads = kept;
+			loads_kept = have;
 		}
 		auto load = recent_loads[loads_kept % $];
 		loads_kept++;
@@ -763,6 +774,7 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 		rotor = _rotor;
 		//rotor_state = _rotor_state;
 		rotor_input = _rotor_input;
+		omega = rotor_input.angular_velocity;
 		size_t num_chunks = rotor.blades[0].chunks.length;
 
 		openblas_set_num_threads(1);
@@ -1686,7 +1698,8 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 	/// Takes the states, for the loading in tau_c and tau_s, over h radians of
 	/// rotor rotation, and then the adjoint states up to the new time.
 	package void advance_states(double h) {
-		immutable double time = h*curr_state.to!double;
+		// The first loading is at time zero.
+		immutable double time = curr_state == 0 ? 0.0 : times[get_circular_index(curr_state)] + h;
 
 		times[get_circular_index(curr_state + 1)] = time;
 
@@ -2799,4 +2812,31 @@ unittest {
 		immutable double ratio = change(coarse, middle, adjoint)/change(middle, fine, adjoint);
 		assert(ratio > 3.7 && ratio < 4.3, text(ratio));
 	}
+}
+
+unittest {
+	// When a trim changes the rotor's speed the steps change: time still runs
+	// forward, and the mean loads are those of a whole revolution, so that a
+	// load of one a revolution leaves none.
+	auto hp = axial_huang_peters(0.3, 0.02, 4, 2);
+	double azimuth = 0, last = -1;
+	foreach(steps; [360, 300, 400]) {
+		immutable double h = 2.0*PI/steps;
+		foreach(step; 0..2*steps) {
+			load_modes(hp, 1.0 + cos(azimuth), 0.0);
+			hp.advance_states(h);
+			hp.average_inflow = 0.02;
+			azimuth += h;
+			immutable double now = hp.times[hp.get_circular_index(hp.curr_state)];
+			assert(now > last || hp.curr_state == 1);
+			assert(hp.curr_state == 1 || isClose(now - last, h, 1.0e-9));
+			last = now;
+		}
+		assert(hp.recent_loads.length == steps);
+		immutable varying = hp.mean_load_c.dup;
+		load_modes(hp, 1.0, 0.0);
+		foreach(i, load; varying) assert(abs(load - hp.tau_c[i]) < 1.0e-9*(1.0 + abs(hp.tau_c[i])));
+	}
+	// The field is known before the first step.
+	assert(test_huang_peters().omega == test_huang_peters().rotor_input.angular_velocity);
 }

@@ -18,8 +18,9 @@ module opencopter.inflow.huangpeters.streamtube;
  +	  peak is the vortex sheet that rolls up into the tip vortex within a
  +	  fraction of a revolution, so below roll_up_depth the part inboard of the
  +	  peak fills the tube, and the jet is about flat out to the vortex.
- +	- Outside the tube, the mean of the model's field the same distance
- +	  outside the cylinder.
+ +	- Outside the tube, the mean of the model's field as far outside the
+ +	  cylinder, past the edge's half width. Beyond the table of means it falls
+ +	  off as the pressure of the net thrust, a dipole, which this field is.
  +	- Across edge_width, a fraction of R(z), on either side of it the two blend, so that a tip
  +	  vortex on the edge moves at about the mean of the jet and the still air
  +	  outside it.
@@ -124,10 +125,13 @@ struct StreamtubeMap {
 		return table[i] + (q - i)*(table[i + 1] - table[i]);
 	}
 
-	/// The mean axial velocity at radius r and depth z, from the table.
+	/// The mean axial velocity at radius r and depth z, from the table, and
+	/// beyond its last radius that of a dipole at the disk, z/(r^2 + z^2)^(3/2).
 	double mean_at(double r, double z) const {
-		immutable double q = fmin(fmax(r, 0.0)/radius_step, radii - 1.001);
-		immutable size_t j = cast(size_t)q;
+		enum double last = (radii - 1)*radius_step;
+		if(r > last) return at_depth(mean_axial[radii - 1], z)*((last*last + z*z)/(r*r + z*z))^^1.5;
+		immutable double q = fmin(fmax(r, 0.0)/radius_step, radii - 1.0);
+		immutable size_t j = q < radii - 1 ? cast(size_t)q : radii - 2;
 		return at_depth(mean_axial[j], z)*(1.0 - (q - j)) + at_depth(mean_axial[j + 1], z)*(q - j);
 	}
 
@@ -343,4 +347,17 @@ unittest {
 	assert(map.mapped_axial(0.75, 1.0).isClose(0.025));
 	assert(map.mapped_axial(1.2, 1.0) == 0.0);
 	assert(StreamtubeMap.at_depth(map.tube_radius, 10.0) == 0.75);
+}
+
+unittest {
+	// Beyond the table the mean goes on as a dipole's: continuous, exact for a
+	// dipole, and small far away.
+	StreamtubeMap map;
+	enum double last = (StreamtubeMap.radii - 1)*StreamtubeMap.radius_step;
+	foreach(j; 0..StreamtubeMap.radii) foreach(k; 0..StreamtubeMap.depths) {
+		immutable double r = j*StreamtubeMap.radius_step, z = k*StreamtubeMap.depth_step;
+		map.mean_axial[j][k] = z > 0 ? z/(r*r + z*z)^^1.5 : 0.0;
+	}
+	assert(map.mean_at(last, 0.5).isClose(map.mean_at(last + 1.0e-9, 0.5), 1.0e-6));
+	foreach(r; [1.7, 3.0, 30.0]) assert(map.mean_at(r, 0.5).isClose(0.5/(r*r + 0.25)^^1.5, 1.0e-9));
 }

@@ -169,6 +169,9 @@ struct AircraftStateT(ArrayContainer _AC) {
 		this.rotor_states = ac.rotor_states;
 		writeln("rotor state defined");
 		this.wing_states = ac.wing_states;
+		this.freestream = ac.freestream;
+		this.forces = ac.forces;
+		this.fuselage = ac.fuselage;
 		return this;
 	}
 
@@ -176,6 +179,9 @@ struct AircraftStateT(ArrayContainer _AC) {
 		this.rotor_states = ac.rotor_states;
 		writeln("rotor state defined");
 		this.wing_states = ac.wing_states;
+		this.freestream = ac.freestream;
+		this.forces = ac.forces;
+		this.fuselage = ac.fuselage;
 		return this;
 	}
 
@@ -183,6 +189,9 @@ struct AircraftStateT(ArrayContainer _AC) {
 		this.rotor_states = ac.rotor_states;
 		writeln("rotor state defined");
 		this.wing_states = ac.wing_states;
+		this.freestream = ac.freestream;
+		this.forces = ac.forces;
+		this.fuselage = ac.fuselage;
 		return this;
 	}
 }

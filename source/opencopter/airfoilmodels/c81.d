@@ -11,6 +11,7 @@ import std.math;
 import std.algorithm;
 import std.range;
 import std.conv;
+import std.exception : enforce;
 
 size_t findindx(double[] array, double query) {
     // find index of the greatest element less then query. Queries past the
@@ -40,35 +41,20 @@ final class Coefftable {
 
     this(double[] aoa, double[] mach, double[][] vals)
     {
+        enforce(aoa.length > 0 && mach.length > 0, "a C81 table needs an angle of attack and a Mach number");
+        enforce(vals.length == aoa.length && vals.all!(row => row.length == mach.length), "a C81 table needs a value at every angle of attack and Mach number");
+        // One Mach number, or one angle, holds at all.
+        if(mach.length == 1) {
+            mach = [mach[0], mach[0] + 1];
+            vals = vals.map!(row => [row[0], row[0]]).array;
+        }
+        if(aoa.length == 1) {
+            aoa = [aoa[0], aoa[0] + 1];
+            vals = [vals[0], vals[0]];
+        }
         this.aoa = aoa;
         this.mach = mach;
         this.vals = vals;
-
-        checkdim();
-    }
-
-    void checkdim() {
-        // checks dimentions  of variables
-        if (mach.length < 2) {
-            writeln("Atleast two values required for Mach Number");
-        } if (aoa.length < 2) {
-            writeln("Atleast two values required for Angle of Attack");
-        }
-
-        // auto cols = mach.length;
-        // auto rows = aoa.length;
-
-        // if (cols != vals.length) {
-        //     writeln("Inconsistant no. of mach");
-        //     debug writeln("Number of Mach number:",cols);
-        //     writeln("Number of Coeffiecient values:",vals.length);
-        // }
-
-        // if (rows != vals.length) {
-        //     writeln("Inconsistant no. of aoa");
-        //     writeln("Number of aoa:",rows);
-        //     writeln("Number of Coeffiecient values:",vals[0].length);
-        // }
     }
 
     auto interpolation(double alpha_query, double mach_query) {
@@ -150,7 +136,8 @@ class C81: AirfoilModel {
         this.airfoilname = airfoilname;
         this.CL = new Coefftable(aoa_L, mach_l, Cl);
         this.CD = new Coefftable(aoa_D, mach_d, Cd);
-        this.CM = new Coefftable(aoa_M, mach_m, Cm);
+        // A deck without moments has none.
+        this.CM = aoa_M.length == 0 || mach_m.length == 0 ? new Coefftable([0], [0], [[0]]) : new Coefftable(aoa_M, mach_m, Cm);
 
         import std.numeric : findRoot;
 
@@ -385,4 +372,16 @@ unittest {
 	Chunk alphas = alpha;
 	immutable chunk_cd = deck.get_Cd_at(alphas, conditions);
 	assert(isClose(chunk_cd[0], deck.get_Cd(alpha, 0.77)));
+}
+
+unittest {
+	import std.exception : assertThrown;
+	import std.math : isClose, PI;
+	// One Mach number holds at all, and a deck may leave the moments out.
+	double[] aoa = [-10.0, 10.0];
+	auto deck = new C81("test", aoa, [0.3], [[-1.0], [1.0]], aoa, [0.3, 0.9], [[0.01, 0.03], [0.01, 0.03]], [], [], []);
+	foreach(mach; [0.0, 0.3, 0.8]) assert(isClose(deck.get_Cl(5.0*PI/180.0, mach), 0.5));
+	assert(isClose(deck.get_Cd(0.0, 0.6), 0.02));
+	assert(deck.get_Cm(0.1, 0.5) == 0);
+	assertThrown(new Coefftable(aoa, [0.3, 0.9], [[-1.0], [1.0]]));
 }

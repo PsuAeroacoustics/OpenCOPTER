@@ -147,7 +147,7 @@ unittest {
 	// growing, and one far from the axes' origin, near the core and far off.
 	import opencopter.bwi : BWIinputsChunk;
 	import opencopter.wake : VortexFilament, compute_filament_induced_velocities;
-	import std.math : abs, cos, fmax, sin;
+	import std.math : abs, cos, fmax, isFinite, sin;
 	enum size_t points = 5*chunk_size;
 	immutable Chunk zero = 0.0;
 	BWIinputsChunk[] no_bwi;
@@ -178,6 +178,7 @@ unittest {
 			auto v = cache.at(x, y, z, first, stop);
 			double size = 0, error = 0;
 			foreach(e; 0..chunk_size) {
+				assert(isFinite(v.v_x[e] + v.v_y[e] + v.v_z[e]) && isFinite(exact.v_x[e] + exact.v_y[e] + exact.v_z[e]));
 				size = fmax(size, fmax(abs(exact.v_x[e]), fmax(abs(exact.v_y[e]), abs(exact.v_z[e]))));
 				error = fmax(error, fmax(abs(v.v_x[e] - exact.v_x[e]), fmax(abs(v.v_y[e] - exact.v_y[e]), abs(v.v_z[e] - exact.v_z[e]))));
 			}

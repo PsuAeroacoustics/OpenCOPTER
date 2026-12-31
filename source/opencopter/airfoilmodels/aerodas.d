@@ -93,6 +93,7 @@ class InputParam {
         this.ACL1_2D = this.alpha[countUntil(this.CL[], this.cl1max_2D)];
         //debug writeln("this.CL: ", this.CL);
         //debug writeln("A0_indx: ", A0_indx);
+        enforce(A0_indx >= 3 && A0_indx + 3 < this.CL.length, "The aerodas model needs three points on either side of the angle of zero lift");
         this.S1_2D = (this.CL[A0_indx + 3] - this.CL[A0_indx - 3]) / (
             this.alpha[A0_indx + 3] - this.alpha[A0_indx - 3]);
         this.CD0 = minElement(this.CD);

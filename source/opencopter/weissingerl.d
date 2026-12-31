@@ -110,7 +110,7 @@ struct WeissingerL(ArrayContainer AC) {
 	/// reverse flow, where the offset is taken about the reversed section.
 	bool[] seed_reversed;
 
-	/// Angle by which the near wake turns the wind at each station's quarter
+	/// The angle by which the near wake turns the wind at each station's quarter
 	/// chord in the last near_wake solve, positive for downwash.
 	double[] quarter_chord_wash;
 	/// The downwash there over the unit of the onset speed, per unit g, row-major.
@@ -130,6 +130,8 @@ struct WeissingerL(ArrayContainer AC) {
 	BoundCirculationModel model;
 	/// Near-wake trailer length, as rotation in radians, the matrix was built for (near_wake model).
 	double near_wake_angle;
+	/// The chord, offset and sweep of the stations it was built for.
+	private Chunk[3][] built_geometry;
 
 	this(size_t _elements, ref BladeGeometryT!AC blade, double _radius, double _direction) {
 		elements = _elements;
@@ -149,14 +151,16 @@ struct WeissingerL(ArrayContainer AC) {
 	}
 
 	/++
-	 +	Rebuild the influence matrix when the model or the near-wake angle
-	 +	differs from the ones it was built for. The free wake can only hand
-	 +	over at whole chunks of time steps, so the blade-element solve calls
-	 +	this with the angle it actually uses, which keeps the near wake
-	 +	counted exactly once.
+	 +	Rebuild the influence matrix when the model, the near-wake angle or
+	 +	the blade's geometry differs from the ones it was built for. The free
+	 +	wake can only hand over at whole chunks of time steps, so the
+	 +	blade-element solve calls this with the angle it actually uses, which
+	 +	keeps the near wake counted once.
 	 +/
 	void ensure(BG)(auto ref BG blade, BoundCirculationModel _model, double angle) {
-		if(_model != model || (_model == BoundCirculationModel.near_wake && abs(angle - near_wake_angle) > 1.0e-12)) {
+		bool same = _model == model && !(_model == BoundCirculationModel.near_wake && abs(angle - near_wake_angle) > 1.0e-12);
+		foreach(i, ref chunk; blade.chunks) same = same && built_geometry[i] == [chunk.chord, chunk.xi, chunk.sweep];
+		if(!same) {
 			static if(is(BG : BladeGeometryT!AC*)) {
 				build(*blade, _model, angle);
 			} else {
@@ -219,7 +223,7 @@ struct WeissingerL(ArrayContainer AC) {
 		foreach(row; 0..elements) {
 			double w = 0;
 			if(active[row]) foreach(col; 0..elements) w += quarter_chord_dense[row][col]*g[col];
-			quarter_chord_wash[row] = active[row] ? w/speed[row] : 0.0;
+			quarter_chord_wash[row] = active[row] ? atan2(w, speed[row]) : 0.0;
 		}
 	}
 
@@ -264,6 +268,8 @@ struct WeissingerL(ArrayContainer AC) {
 	private void build(ref BladeGeometryT!AC blade, BoundCirculationModel _model, double angle) {
 		model = _model;
 		near_wake_angle = angle;
+		built_geometry.length = blade.chunks.length;
+		foreach(i, ref chunk; blade.chunks) built_geometry[i] = [chunk.chord, chunk.xi, chunk.sweep];
 
 		immutable chunks = elements/chunk_size;
 
@@ -372,7 +378,7 @@ struct WeissingerL(ArrayContainer AC) {
 				// longer fixes the circulation. A near wake that short is the
 				// root's, or a few degrees long.
 				double trailer_length(double eta) {
-					immutable r_eta = blade.r_c*radius + 0.5*(eta + 1.0)*blade.blade_length;
+					immutable r_eta = radius - 0.5*(1.0 - eta)*blade.blade_length;
 					return fmax(1.0, r_eta*near_wake_angle/true_chord);
 				}
 
@@ -575,7 +581,7 @@ unittest {
 	// sqrt(1 - y^2): g0/4 everywhere with semi-infinite trailers, the lifting
 	// line's, whose drag is the whole induced drag. With finite ones the far
 	// ends' part is integrated here, over eta = cos(psi).
-	import std.math : PI, cos, isClose, sqrt;
+	import std.math : PI, atan, cos, isClose, sqrt;
 	immutable double R = 2.0, r_c = 0.22, c = 0.06, b = R*(1.0 - r_c);
 	foreach(size_t N; [24, 48]) foreach(angle; [double.infinity, 40.0*PI/180.0]) {
 		auto blade = BladeGeometryT!(ArrayContainer.none)(N, 0.0, c, null, r_c);
@@ -603,7 +609,7 @@ unittest {
 					w -= 0.3*eta/(4*PI)*(L/sqrt(L*L + d*d) - 1.0)/(y[i] - eta)*PI/points;
 				}
 			}
-			assert(isClose(wl.quarter_chord_wash[i], w/0.5, 5.0e-3), "quarter-chord downwash");
+			assert(isClose(wl.quarter_chord_wash[i], atan(w/0.5), 5.0e-3), "quarter-chord downwash");
 		}
 		active[3] = false;
 		wl.set_quarter_chord_wash(g, speed, active);
@@ -725,4 +731,30 @@ unittest {
 			assert(abs(lift[1][i] - lift[0][i]) < 1.0e-12, "either direction of rotation");
 		}
 	}
+}
+
+unittest {
+	// The matrix follows the blade's geometry, and the trailers' length its
+	// radii whichever way the root is given: a frame at the root cutout, or one
+	// at the hub.
+	import std.math : isClose;
+	enum size_t N = 24;
+	immutable double R = 2.0, r_c = 0.22, c = 0.06, angle = 0.7;
+	auto make(double cutout, double chord) {
+		auto blade = BladeGeometryT!(ArrayContainer.none)(N, 0.0, chord, null, cutout);
+		blade.blade_length = R*(1.0 - r_c);
+		blade.near_wake.model = BoundCirculationModel.near_wake;
+		blade.near_wake.angle = angle;
+		foreach(ref ch; blade.chunks) { ch.chord[] = chord; ch.xi[] = 0; ch.xi_p[] = 0; ch.sweep[] = 0; ch.twist[] = 0; }
+		return blade;
+	}
+	auto blade = make(r_c, c), wide = make(r_c, 1.5*c), at_hub = make(0.0, c);
+	auto wl = WeissingerL!(ArrayContainer.none)(N, blade, R, 1.0);
+	auto from_hub = WeissingerL!(ArrayContainer.none)(N, at_hub, R, 1.0);
+	auto of_wide = WeissingerL!(ArrayContainer.none)(N, wide, R, 1.0);
+	auto A = wl.influence_matrix, H = from_hub.influence_matrix, W = of_wide.influence_matrix;
+	foreach(i; 0..A.length) assert(isClose(A[i], H[i], 1.0e-12));
+	assert(!isClose(A[0], W[0], 1.0e-3));
+	wl.ensure(wide, BoundCirculationModel.near_wake, angle);
+	foreach(i, a; wl.influence_matrix) assert(a == W[i]);
 }

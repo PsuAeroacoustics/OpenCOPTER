@@ -358,6 +358,7 @@ private void viterna_section(double alpha, double cd_max, double coeff_a, double
 void extend_polar_post_stall(ref double[] alpha_deg, ref double[] cl, ref double[] cd, ref double[] cm, double cd_max, double step_deg = 5.0) {
 	enforce(alpha_deg.length >= 2, "Post-stall extrapolation needs at least two polar samples.");
 	enforce(cd_max > 0.0, "Post-stall extrapolation needs a positive cd_max.");
+	enforce(step_deg > 0.0, "Post-stall extrapolation needs a positive step_deg.");
 
 	size_t stall_index = 0;
 	foreach(i; 1..cl.length) {

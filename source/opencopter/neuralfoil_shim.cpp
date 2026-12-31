@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstring>
 #include <exception>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -55,13 +56,12 @@ const char* oc_nf_default_resource_dir() {
 void* oc_nf_model_load(const char* data_file, const char* scale_file) {
 #if OPENCOPTER_HAVE_LIBNEURALFOIL
   try {
-    auto* model = new nf::neuralfoil();
+    auto model = std::make_unique<nf::neuralfoil>();
     if (!model->load(data_file ? data_file : "", scale_file ? scale_file : "")) {
-      delete model;
       set_error("libNeuralFoil failed to load its weight or scale archive");
       return nullptr;
     }
-    return model;
+    return model.release();
   } catch (const std::exception& e) {
     set_error(e.what());
     return nullptr;

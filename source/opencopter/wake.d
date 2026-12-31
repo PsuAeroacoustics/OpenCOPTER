@@ -1885,10 +1885,10 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 					immutable ptrdiff_t group = group_of(trailer_idx);
 					if(group >= 0) foreach(e; 0..chunk_size) {
 						immutable size_t age = c_idx*chunk_size + e + 1;
-						if(age >= sheet.releases.length || age >= sheet.grid.node.length) break;
+						if(age >= sheet.releases.length) break;
 						auto leaving = &sheet.releases[age];
-						if(leaving.roll.table.length == 0) continue;
-						immutable now = leaving.roll.at(sheet.grid, group, age), before = leaving.roll.at(sheet.grid, group, age - 1);
+						if(leaving.roll.table.length == 0 || age >= leaving.grid.node.length) continue;
+						immutable now = leaving.roll.at(leaving.grid, group, age), before = leaving.roll.at(leaving.grid, group, age - 1);
 						immutable double outboard = radius*(now[0] - before[0]), up = radius*(now[1] - before[1]);
 						tmp_x[e] += outboard*leaving.outboard[0] + up*leaving.up[0];
 						tmp_y[e] += outboard*leaving.outboard[1] + up*leaving.up[1];
@@ -1964,7 +1964,7 @@ void update_wake(ArrayContainer AC = ArrayContainer.None)(ref AircraftT!AC ac, r
 				immutable ptrdiff_t group = group_of(trailer_idx);
 				if(group >= 0) foreach(age, ref leaving; sheet.releases) {
 					if(leaving.roll.table.length == 0) continue;
-					immutable double spread = radius*leaving.roll.at(sheet.grid, group, age)[2];
+					immutable double spread = radius*leaving.roll.at(leaving.grid, group, age)[2];
 					immutable double core = sqrt(release_r0*release_r0 + spread*spread);
 					(*current_chunks)[age/chunk_size].r_0[age%chunk_size] = core;
 					if(age == 0) (*current_chunks)[0].r_c[0] = core;
