@@ -569,7 +569,7 @@ The ```computational_parameters``` object has the following fields. Those not ma
 | ```shed_history_angle``` | An array with one value per rotor. The age, degrees azimuth, to which the shed wake is kept |
 | ```shed_release_angle``` | The azimuth angle, degrees, between releases of a shed filament; at least ```d_psi``` |
 | ```r_0``` | An array with one value per rotor. The initial core radius of the tip vortices, average chords |
-| ```wake_trail_distance``` | Optional, default 4 for each. An array with one value per rotor. How far the wake is kept downstream, rotor radii; it is lengthened to pass the rotors behind it |
+| ```wake_trail_distance``` | Optional, default 4 for each. An array with one value per rotor. How far the wake is kept downstream, rotor radii; it is lengthened to pass the rotors behind it, and is at least one revolution |
 | ```convergence_type``` | Optional, default `"wake"`. ```"wake"```: run until the wake repeats; ```"trim"```, until the thrust and hub moments of every rotor do; ```"run_for"```, for the number of revolutions in the flight condition's ```run_for``` |
 | ```max_revolutions``` | Optional, default 200, or three times the wake's length and six more if that is longer. A ```"wake"``` or ```"trim"``` run that has not converged by then says so in its log and goes on to the results |
 | ```convergence_criteria``` | The change over a revolution below which the run has converged. For ```"wake"```, the root-mean-square change of the height of the tip vortex of each rotor's first blade. It is not tested before the wake is full and two revolutions more. Needed with ```"run_for"``` too |
@@ -693,7 +693,7 @@ The blade loads enter the Huang&ndash;Peters model with the factors 1/4 (steady)
 
 ### Streamtube Map
 
-Below the disk the Huang&ndash;Peters wake is a cylinder of the disk's radius whose axial velocity doubles with no contraction, so a hovering rotor's wake descends too fast in too wide a tube. With `inflow_streamtube`, the default, each rotor reads its streamtube's radius R(z) from where its own tip vortices are, and the field below the disk becomes the model's azimuthal mean, carried into that tube: inside it, the profile inboard of its far-wake peak (the sheet outboard of the peak rolls up into the tip vortex) is stretched to fill the tube and scaled so that the flux through the tube, of the axial through-flow (the freestream's and the other rotors') and the induced velocity, is that through the disk; outside it, the model's field the same distance outside the cylinder; across &plusmn;10% of the tube's radius about its edge the two blend, so a tip vortex moves at about the mean of the jet and the still air. Above the disk the mean blends back into the model's full field over 0.1 R. The in-plane components are scaled with the axial one. Each rotor's flux stays inside its own tip helix, so in a coaxial rotor each rotor has its own tube. Huang [[18](#ref-18)], Section 6.3, maps the field to a contracted wake in the same spirit, with the radius that continuity gives for the model's mean velocity at each depth; here the radius is that of the tip vortices, and continuity sets the velocity in it. The tube's radius is held between 0.5 and 1.05 R and the flux scale between 0.3 and 2, so that a disturbed wake cannot upset it. In the library the map is off until `set_streamtube_mapping(True)` on a `HuangPeters` in Python, or the same in D. C and C++ cannot change it or the two settings above.
+Below the disk the Huang&ndash;Peters wake is a cylinder of the disk's radius whose axial velocity doubles with no contraction, so a hovering rotor's wake descends too fast in too wide a tube. With `inflow_streamtube`, the default, each rotor reads its streamtube's radius R(z) from where its own tip vortices are, and the field below the disk becomes the model's azimuthal mean, carried into that tube: inside it, the profile inboard of its far-wake peak (the sheet outboard of the peak rolls up into the tip vortex) is stretched to fill the tube and scaled so that the flux through the tube, of the axial through-flow (the freestream's and the other rotors') and the induced velocity, is that through the disk; outside it, the model's field as far outside the cylinder, less the edge's half width, falling off as a dipole's beyond 1.6 R; across &plusmn;10% of the tube's radius about its edge the two blend, so a tip vortex moves at about the mean of the jet and the still air. Above the disk the mean blends back into the model's full field over 0.1 R. The in-plane components are scaled with the axial one. Each rotor's flux stays inside its own tip helix, so in a coaxial rotor each rotor has its own tube. Huang [[18](#ref-18)], Section 6.3, maps the field to a contracted wake in the same spirit, with the radius that continuity gives for the model's mean velocity at each depth; here the radius is that of the tip vortices, and continuity sets the velocity in it. The tube's radius is held between 0.5 and 1.05 R and the flux scale between 0.3 and 2, so that a disturbed wake cannot upset it. In the library the map is off until `set_streamtube_mapping(True)` on a `HuangPeters` in Python, or the same in D. C and C++ cannot change it or the two settings above.
 
 The map needs three other things, and takes them with it: the field at the strength the thrust calls for (`inflow_thrust_scaled_loads`), without which the hovering wake is convected too slowly (Caradonna&ndash;Tung, 8&deg;: C<sub>T</sub> 0.00277 against 0.00459 measured); the in-plane components (`inflow_in_plane`), which contract the wake (without them, 0.00343); and in a multi-rotor, the other rotors' through-flow. Each applies with the map's weight (a setting that is on applies in full), and the map fades out in two ways:
 
@@ -804,29 +804,31 @@ The results for BL / MN / MV (15 revolutions), and those of the single tip vorte
 
 | | Predicted | Single tip vortex, `r_0` 0.65 | Measured |
 |---|---|---|---|
-| Collective (&deg;) | 3.49 / 3.71 / 3.51 | 3.55 / 3.80 / 3.60 | 3.8 / 3.9 / 3.8 |
-| Lateral cyclic (&deg;) | 1.66 / 1.60 / 1.65 | 1.82 / 1.81 / 1.81 | 1.92 / 2.00 / 2.00 |
-| Power (kW) | 19.3 / 20.4 / 19.9 | 16.5 / 18.0 / 17.6 | 18.3 / &ndash; / &ndash; |
-| Mean M<sup>2</sup>c<sub>n</sub> at 0.87R | 0.098 / 0.098 / 0.097 | 0.097 / 0.098 / 0.097 | 0.090 / 0.101 / 0.103 |
-| 1&ndash;9/rev airloads, RMS error (measured RMS) | 0.0108 / 0.0166 / 0.0114 | 0.0190 / 0.0218 / 0.0160 | (0.0162 / 0.0429 / 0.0450) |
+| Collective (&deg;) | 3.39 / 3.61 / 3.41 | 3.55 / 3.80 / 3.60 | 3.8 / 3.9 / 3.8 |
+| Lateral cyclic (&deg;) | 1.62 / 1.57 / 1.62 | 1.82 / 1.81 / 1.81 | 1.92 / 2.00 / 2.00 |
+| Power (kW) | 19.4 / 20.4 / 20.1 | 16.5 / 18.0 / 17.6 | 18.3 / &ndash; / &ndash; |
+| Mean M<sup>2</sup>c<sub>n</sub> at 0.87R | 0.097 / 0.096 / 0.096 | 0.097 / 0.098 / 0.097 | 0.090 / 0.101 / 0.103 |
+| 1&ndash;9/rev airloads, RMS error (measured RMS) | 0.0109 / 0.0171 / 0.0113 | 0.0190 / 0.0218 / 0.0160 | (0.0162 / 0.0429 / 0.0450) |
 | 1&ndash;9/rev airloads, correlation | 0.87 / 0.95 / 0.97 | 0.75 / 0.94 / 0.94 | |
-| 10&ndash;50/rev airloads, predicted/measured RMS | 1.04 / 1.10 / 1.18 | 1.72 / 1.27 / 1.47 | |
-| 10&ndash;50/rev airloads, correlation | 0.45 / 0.46 / 0.30 | 0.21 / 0.46 / 0.36 | |
-| BVI azimuth lag, advancing side (&deg;) | +14.1 / +9.3 / +13.5 | +9.7 / &minus;0.7 / +2.1 | |
-| BVI azimuth lag, retreating side (&deg;) | +1.6 / +1.4 / +1.6 | +2.5 / +1.8 / +1.4 | |
-| Tip-vortex height, RMS error (R), see below | 0.025 / 0.031 / 0.052 | 0.059 / 0.045 / 0.063 | |
-| BVISPL over the plane, mean error (dB) | &minus;0.1 / &minus;3.1 / &minus;2.5 | +2.6 / +0.2 / +0.7 | |
-| BVISPL over the plane, RMS error (dB) | 2.5 / 4.6 / 4.9 | 5.2 / 3.0 / 3.5 | |
-| Highest BVISPL, advancing side (dB) | 110.1 / 106.3 / 110.9 | 113.3 / 113.0 / 115.2 | 113.5 / 112.4 / 117.0 |
-| Highest BVISPL, retreating side (dB) | 109.9 / 107.9 / 110.2 | 109.8 / 109.5 / 110.7 | 111.5 / 111.1 / 111.7 |
+| 10&ndash;50/rev airloads, predicted/measured RMS | 1.00 / 1.11 / 1.11 | 1.72 / 1.27 / 1.47 | |
+| 10&ndash;50/rev airloads, correlation | 0.52 / 0.54 / 0.30 | 0.21 / 0.46 / 0.36 | |
+| BVI azimuth lag, advancing side (&deg;) | +14.1 / +9.5 / +3.9 | +9.7 / &minus;0.7 / +2.1 | |
+| BVI azimuth lag, retreating side (&deg;) | +1.2 / +1.1 / +1.1 | +2.5 / +1.8 / +1.4 | |
+| Tip-vortex height, RMS error (R), see below | 0.027 / 0.030 / 0.055 | 0.059 / 0.045 / 0.063 | |
+| BVISPL over the plane, mean error (dB) | &minus;0.7 / &minus;2.4 / &minus;3.1 | +2.6 / +0.2 / +0.7 | |
+| BVISPL over the plane, RMS error (dB) | 2.8 / 4.2 / 5.1 | 5.2 / 3.0 / 3.5 | |
+| Highest BVISPL, advancing side (dB) | 109.6 / 107.2 / 110.1 | 113.3 / 113.0 / 115.2 | 113.5 / 112.4 / 117.0 |
+| Highest BVISPL, retreating side (dB) | 109.8 / 108.7 / 109.0 | 109.8 / 109.5 / 110.7 | 111.5 / 111.1 / 111.7 |
 
 The low-frequency airloads, the size of the BVI airloads and BL's noise are better, with nothing fitted.
 
-The predicted column is with the [exact field of the steady loads](#steady-and-unsteady-field). With the series for all of the loads, and lift loading the mass sources, the 1&ndash;9/rev airloads were 10&ndash;12% worse (0.0121 / 0.0187 / 0.0127), but MN and MV were closer to the test in noise (RMS error 2.6 / 3.0 / 4.0 dB) and in the height of the vortices (0.023 / 0.022 / 0.034 R; in both cases at the measured points of the PIV planes, from the height at which the vortices cross them; the single-vortex column was computed another way). The heights are worst on the advancing side. Taking lift off the mass sources alone, with the series, gives 2.6 / 5.1 / 4.3 dB, so MN's earlier agreement rested on an error. A straight, rigid wake is what the linear theory assumes; what the real wake does instead on the advancing side is not yet known. What is not right:
+In the predicted column the blades start at their root cutout, 0.22 R. Until then the example had them 0.0075 R further in, and the tips with them, in the single-vortex column and in all the comparisons below too. Moving them out took the collective down by 0.1&deg;, the power up by 0.04 / 0.05 / 0.11 kW, the mean noise error from &minus;0.1 / &minus;3.1 / &minus;2.5 to &minus;0.7 / &minus;2.4 / &minus;3.1 dB and MV's advancing BVI lag from 13.5 to 3.9&deg;.
 
-- **The advancing side is too quiet**: its highest level is 3.4 dB low in BL and 6.1 dB in MN and MV, where the fitted core was closer (0.2 low, 0.6 high and 1.8 low). MV's advancing BVI airloads are 0.49 of the measured, peak to peak.
-- **BVI timing on the advancing side** is 14&deg; late in BL and MV and 9&deg; in MN, and the correlation of the 10&ndash;50/rev airloads is still low. The wake's height is not the cause in BL, by a test made before the steady field was exact: with each blade meeting the trailed vortices at heights fitted to the PIV, as a diagnostic, BL's lag and noise error stay (13.7&deg;, 2.8 dB RMS). In MV the lag falls to 4.9&deg;, but the advancing side is no louder and the noise error grows from 4.0 to 4.6 dB. The fit takes the height error from 0.028 to 0.017 R in BL and from 0.025 to 0.005 R in MV.
-- **The power is 6% high in BL** (19.3 kW against 18.3), and depends on the transition more than on anything else. By the energy balance, for BL in kW (from before the steady field was exact, which adds 0.1 kW):
+The predicted column is also with the [exact field of the steady loads](#steady-and-unsteady-field). With the series for all of the loads, and lift loading the mass sources, the 1&ndash;9/rev airloads were 10&ndash;12% worse (0.0121 / 0.0187 / 0.0127), but MN and MV were closer to the test in noise (RMS error 2.6 / 3.0 / 4.0 dB) and in the height of the vortices (0.023 / 0.022 / 0.034 R; in both cases at the measured points of the PIV planes, from the height at which the vortices cross them; the single-vortex column was computed another way). The heights are worst on the advancing side. Taking lift off the mass sources alone, with the series, gives 2.6 / 5.1 / 4.3 dB, so MN's earlier agreement rested on an error. A straight, rigid wake is what the linear theory assumes; what the real wake does instead on the advancing side is not yet known. What is not right:
+
+- **The advancing side is too quiet**: its highest level is 3.9, 5.2 and 6.9 dB low in BL, MN and MV, where the fitted core was closer (0.2 low, 0.6 high and 1.8 low). MV's advancing BVI airloads are 0.53 of the measured, peak to peak.
+- **BVI timing on the advancing side** is 14&deg; late in BL, 9&deg; in MN and 4&deg; in MV, and the correlation of the 10&ndash;50/rev airloads is still low. The wake's height is not the cause in BL, by a test made before the steady field was exact: with each blade meeting the trailed vortices at heights fitted to the PIV, as a diagnostic, BL's lag and noise error stay (13.7&deg;, 2.8 dB RMS). In MV the lag, 13.5&deg; then, falls to 4.9&deg;, but the advancing side is no louder and the noise error grows from 4.0 to 4.6 dB. The fit takes the height error from 0.028 to 0.017 R in BL and from 0.025 to 0.005 R in MV.
+- **The power is 6% high in BL** (19.4 kW against 18.3), and depends on the transition more than on anything else. By the energy balance, for BL in kW (from before the steady field was exact, which adds 0.1 kW):
 
   | Blade drag | Profile | Induced | Taken from the wind | Total | Mean c<sub>d</sub> |
   |---|---|---|---|---|---|

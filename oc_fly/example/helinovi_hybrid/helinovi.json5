@@ -223,7 +223,8 @@
 			{
 				type: "blade",
 				name: "hart_blade",
-				origin: [0, 0, 0],
+				// The blade starts at its root cutout, 0.22 R, past the hinge.
+				origin: [0.015, 0, 0],
 				AR: 16.5,
 				theta_tw: -6.2,
 				r_c: 0.22,
@@ -249,7 +250,7 @@
             {
 				type: "blade",
 				name: "tailrotor_blade",
-				origin: [0.16, 0, 0],
+				origin: [0.16086, 0, 0],
 				AR: 5.18,
 				theta_tw: 0,
 				r_c: 0.42,
@@ -493,7 +494,8 @@
 			{
 				type: "blade",
 				name: "hart_blade",
-				origin: [0, 0, 0],
+				// The blade starts at its root cutout, 0.22 R, past the hinge.
+				origin: [0.015, 0, 0],
 				AR: 16.5,
 				theta_tw: -6.2,
 				r_c: 0.22,
@@ -519,7 +521,7 @@
             {
 				type: "blade",
 				name: "tailrotor_blade_0012",
-				origin: [0.16, 0, 0],
+				origin: [0.16086, 0, 0],
 				AR: 5.18,
 				theta_tw: 0,
 				r_c: 0.42,
