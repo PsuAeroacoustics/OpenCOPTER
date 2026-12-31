@@ -188,7 +188,7 @@ struct LinearFieldT(int angle_count) {
 		immutable double opposite = n % 2 == 0 ? -1.0 : 1.0;
 		line.load_c[n*(N + 1) + m] += scale*tau_c;
 		line.load_s[n*(N + 1) + m] += scale*tau_s;
-		if(line.sin_chi > least_sin) {
+		if(line.sin_chi > least_pole_sin) {
 			// cos(m b) and sin(m b) of exp(i b) = i tan(chi/2)
 			immutable double t = line.sin_chi/(1.0 + line.cos_chi);
 			immutable double inside = t^^m, outside = 1.0/inside;
@@ -378,17 +378,18 @@ struct LinearFieldT(int angle_count) {
 		}
 	}
 
-	/// Below this sine of the skew the terms of the closed form are too unequal,
-	/// and the angles do as well.
-	private enum double least_sin = 0.05;
+	/// The loads at the zero of the denominator are kept above this sine of the
+	/// skew; they go to infinity as the wake turns straight down.
+	private enum double least_pole_sin = 1.0e-4;
 
 	/// The integral along the whole streamline of a point (x, y, z), below the
 	/// disk.
 	private @nogc void whole(int first, int last)(double x, double y, double z, ref const Line line, ref double[3] v) const {
 		import std.math : sqrt;
 		immutable double crossing = x + z*line.tan_chi;
-		if(line.sin_chi > least_sin && crossing*crossing + y*y > 1.0) {
-			beside!(first, last)(x, y, z, line, v);
+		if(crossing*crossing + y*y > 1.0) {
+			// Straight down, no such streamline meets a load.
+			if(line.sin_chi > least_pole_sin) beside!(first, last)(x, y, z, line, v);
 		} else {
 			by_angles!(first, last)(crossing, y, line, v);
 		}
@@ -455,7 +456,7 @@ struct LinearFieldT(int angle_count) {
 	///
 	/// K(Z) with those harmonics alone: the ones that the angles take for others
 	/// and the ones left out, half of each at k = N/2. It falls as Z^(N/2) along
-	/// the cut, so three points of Gauss and Laguerre's rule do, once what is
+	/// the cut, so a few points of Gauss and Laguerre's rule do, once what is
 	/// singular near Z^N = -1 and K_1 Z = 1 is integrated with the rest held at
 	/// the start of the cut.
 	private @nogc void correct_sum(int first, int last)(double x, double y, double h, ref const Line line, bool opposite, double part, ref double[3] v) const {
@@ -474,11 +475,11 @@ struct LinearFieldT(int angle_count) {
 		immutable double size2 = er*er + ei*ei;
 		if(size2 < negligible) return;
 
-		// Four points on each of the two cuts, the first at its start
-		double[lanes] zr = void, zi = void, side = void;
-		foreach(e; 0..lanes) {
-			side[e] = e < lanes/2 ? 1.0 : -1.0;
-			immutable double cb = x/r, sb = side[e]*y/r, shrink = cut_shrink[e % (lanes/2)];
+		// Sixteen points on each of the two cuts, the first at its start
+		double[cut_lanes] zr = void, zi = void, side = void;
+		foreach(e; 0..cut_lanes) {
+			side[e] = e < cut_lanes/2 ? 1.0 : -1.0;
+			immutable double cb = x/r, sb = side[e]*y/r, shrink = cut_shrink[e % (cut_lanes/2)];
 			zr[e] = shrink*(er*cb - ei*sb);
 			zi[e] = shrink*(er*sb + ei*cb);
 		}
@@ -486,11 +487,11 @@ struct LinearFieldT(int angle_count) {
 		double t_half = t;
 		for(int k = 1; k < half; k *= 2) t_half *= t_half;
 
-		double[lanes] cr = void, ci = void, sr = void, si = void, wr = void, wi = void;
+		double[cut_lanes] cr = void, ci = void, sr = void, si = void, wr = void, wi = void;
 		// The kernel: K(Z), Z^N/(1 + Z^N), and the harmonics left out
-		double[lanes] kr = void, ki = void, ar = void, ai = void, or = void, oi = void;
-		double[lanes] nr = void, ni = void;
-		foreach(e; 0..lanes) {
+		double[cut_lanes] kr = void, ki = void, ar = void, ai = void, or = void, oi = void;
+		double[cut_lanes] nr = void, ni = void;
+		foreach(e; 0..cut_lanes) {
 			immutable double over = 1.0/(zr[e]*zr[e] + zi[e]*zi[e]);
 			immutable double ir = zr[e]*over, ii = -zi[e]*over; // 1/Z
 			cr[e] = 0.5*(zr[e] + ir);
@@ -533,29 +534,29 @@ struct LinearFieldT(int angle_count) {
 		}
 
 		// The loads times -P_n(w)/2
-		double[lanes] gr = 0, gi = 0;
-		double[lanes][highest_n + 1] cmr = void, cmi = void, smr = void, smi = void;
+		double[cut_lanes] gr = 0, gi = 0;
+		double[cut_lanes][highest_n + 1] cmr = void, cmi = void, smr = void, smi = void;
 		cmr[0][] = 1.0; cmi[0][] = 0.0; smr[0][] = 0.0; smi[0][] = 0.0;
-		foreach(m; 0..N) foreach(e; 0..lanes) {
+		foreach(m; 0..N) foreach(e; 0..cut_lanes) {
 			cmr[m + 1][e] = cmr[m][e]*cr[e] - cmi[m][e]*ci[e] - smr[m][e]*sr[e] + smi[m][e]*si[e];
 			cmi[m + 1][e] = cmr[m][e]*ci[e] + cmi[m][e]*cr[e] - smr[m][e]*si[e] - smi[m][e]*sr[e];
 			smr[m + 1][e] = smr[m][e]*cr[e] - smi[m][e]*ci[e] + cmr[m][e]*sr[e] - cmi[m][e]*si[e];
 			smi[m + 1][e] = smr[m][e]*ci[e] + smi[m][e]*cr[e] + cmr[m][e]*si[e] + cmi[m][e]*sr[e];
 		}
-		double[lanes] pr0 = 1.0, pi0 = 0.0, pr1 = wr, pi1 = wi; // P_(n-1), P_n
+		double[cut_lanes] pr0 = 1.0, pi0 = 0.0, pr1 = wr, pi1 = wi; // P_(n-1), P_n
 		foreach(n; 1..N + 1) {
-			double[lanes] lr = 0, li = 0;
+			double[cut_lanes] lr = 0, li = 0;
 			for(int m = (n + 1) % 2; m < n; m += 2) {
 				immutable double sign = opposite && m % 2 == 1 ? 0.5 : -0.5;
 				immutable double tc = sign*line.load_c[n*(N + 1) + m], ts = sign*line.load_s[n*(N + 1) + m];
 				if(tc == 0.0 && ts == 0.0) continue;
-				foreach(e; 0..lanes) {
+				foreach(e; 0..cut_lanes) {
 					lr[e] += tc*cmr[m][e] + ts*smr[m][e];
 					li[e] += tc*cmi[m][e] + ts*smi[m][e];
 				}
 			}
 			immutable double f = n < N ? (2.0*n + 1.0)*inverse[n + 1] : 0.0, g = n < N ? n*inverse[n + 1] : 0.0;
-			foreach(e; 0..lanes) {
+			foreach(e; 0..cut_lanes) {
 				gr[e] += pr1[e]*lr[e] - pi1[e]*li[e];
 				gi[e] += pr1[e]*li[e] + pi1[e]*lr[e];
 				immutable double next_r = f*(wr[e]*pr1[e] - wi[e]*pi1[e]) - g*pr0[e], next_i = f*(wr[e]*pi1[e] + wi[e]*pr1[e]) - g*pi0[e];
@@ -568,7 +569,7 @@ struct LinearFieldT(int angle_count) {
 		// harmonics left out
 		double[2] log_r = void, log_i = void, out_r = 0, out_i = 0;
 		foreach(c; 0..2) {
-			immutable int e = c*lanes/2;
+			immutable int e = c*cut_lanes/2;
 			log_r[c] = 0.5*log((1.0 + nr[e])*(1.0 + nr[e]) + ni[e]*ni[e])/angles;
 			log_i[c] = atan2(ni[e], 1.0 + nr[e])/angles;
 			if(t_half*t_half*size2^^half > 1.0e-14) {
@@ -589,8 +590,8 @@ struct LinearFieldT(int angle_count) {
 
 		static foreach(k; first..last) {{
 			// -i cos(a), -i sin(a) or 1 times the loads
-			double[lanes] br = void, bi = void;
-			foreach(e; 0..lanes) {
+			double[cut_lanes] br = void, bi = void;
+			foreach(e; 0..cut_lanes) {
 				static if(k == 0) {
 					br[e] = gr[e]*ci[e] + gi[e]*cr[e];
 					bi[e] = gi[e]*ci[e] - gr[e]*cr[e];
@@ -604,11 +605,11 @@ struct LinearFieldT(int angle_count) {
 			}
 			double sum = 0;
 			foreach(c; 0..2) {
-				immutable int s = c*lanes/2;
+				immutable int s = c*cut_lanes/2;
 				immutable double b0r = br[s], b0i = bi[s];
 				immutable double start_r = b0r*kr[s] - b0i*ki[s], start_i = b0r*ki[s] + b0i*kr[s];
 				sum += start_r*log_r[c] - start_i*log_i[c] + b0r*out_r[c] - b0i*out_i[c];
-				foreach(j; 1..lanes/2) {
+				foreach(j; 1..cut_lanes/2) {
 					immutable int e = s + j;
 					immutable double kbr = br[e]*kr[e] - bi[e]*ki[e] - start_r, kbi = br[e]*ki[e] + bi[e]*kr[e] - start_i;
 					sum += cut_weight[j]*(kbr*ar[e] - kbi*ai[e] + (br[e] - b0r)*or[e] - (bi[e] - b0i)*oi[e]);
@@ -618,21 +619,26 @@ struct LinearFieldT(int angle_count) {
 		}}
 	}
 
-	/// The points of the rule with three points for the integral of exp(-s) f(s),
+	/// The points of the rule with fifteen points for the integral of exp(-s) f(s),
 	/// after the start of the cut, as Z over that at the start, exp(-s/(N/2)), and
 	/// their weights, times exp(s)/(N/2).
-	private static immutable double[4] cut_points = [0, 0.41577455678347908, 2.2942803602790417, 6.2899450829374792];
-	private static immutable double[4] cut_shrink = () {
+	///
+	/// Along a cut P_n(w) grows as the power n of the distance times r, and the
+	/// rule is exact for powers up to 29. With three points the field of the
+	/// terms of n = 7 and 9 was far too large a few radii from an edgewise disk.
+	private enum int cut_lanes = 32;
+	private static immutable double[cut_lanes/2] cut_points = [0, 0.093307812017281541, 0.49269174030188406, 1.2155954120709493, 2.2699495262037437, 3.667622721751437, 5.4253366274135537, 7.5659162266130675, 10.120228568019114, 13.130282482175724, 16.654407708329959, 20.776478899448769, 25.62389422672878, 31.40751916975394, 38.530683306486011, 48.026085572685794];
+	private static immutable double[cut_lanes/2] cut_shrink = () {
 		import std.math : exp;
-		double[4] f;
-		foreach(j; 0..4) f[j] = exp(-cut_points[j]/half);
+		double[cut_lanes/2] f;
+		foreach(j; 0..cut_lanes/2) f[j] = exp(-cut_points[j]/half);
 		return f;
 	}();
-	private static immutable double[4] cut_weight = () { // ditto
+	private static immutable double[cut_lanes/2] cut_weight = () { // ditto
 		import std.math : exp;
-		immutable double[4] w = [0, 0.71109300992917302, 0.27851773356924085, 0.010389256501586136];
-		double[4] f;
-		foreach(j; 0..4) f[j] = w[j]*exp(cut_points[j])/half;
+		immutable double[cut_lanes/2] w = [0, 0.21823488594008333, 0.34221017792288433, 0.26302757794168119, 0.12642581810593195, 0.040206864921001007, 0.0085638778036118864, 0.0012124361472142645, 0.00011167439234425276, 6.4599267620229182e-06, 2.226316907096285e-07, 4.227430384979369e-09, 3.9218972670411439e-11, 1.4565152640731088e-13, 1.4830270511132705e-16, 1.6005949062111299e-20];
+		double[cut_lanes/2] f;
+		foreach(j; 0..cut_lanes/2) f[j] = w[j]*exp(cut_points[j])/half;
 		return f;
 	}();
 	/// |Z|^2 at which Z^(N/2) is 1e-7
@@ -938,4 +944,32 @@ unittest {
 	field.whole!(0, 3)(0.2, 0.3, 0.1, *kept, now);
 	old.whole!(0, 3)(0.2, 0.3, 0.1, old.line, then);
 	foreach(c; 0..3) assert(abs(now[c] - then[c]) < 1.0e-12);
+}
+
+unittest {
+	// The terms of n = 7 and 9 alone a few radii from an edgewise disk, and all
+	// round a wake that is all but straight down, against 8192 angles.
+	import std.algorithm : max;
+	import std.math : cos, sin, sqrt;
+	auto exact = LinearFieldT!8192(9);
+	auto field = LinearField(9);
+	static immutable double[3][] beside = [[-1.5, 0.3, 0.1], [-3.0, 1.2, -0.2], [-2.5, -0.6, 0.02], [2.0, 1.5, 0.4], [-6.0, 0.5, 0.6]];
+	static immutable double[3][] around = [[1.05, 0.1, 0.3], [-0.8, 0.8, 1.0], [0.2, -1.2, 0.1], [-1.3, 0.0, 2.0]];
+	foreach(chi; [0.5, 2.0, 86.0, 89.0]) foreach(term; [[0, 1], [0, 7], [3, 4], [6, 7], [1, 8], [8, 9]]) {
+		void load(F)(ref F f) {
+			f.reset(sin(chi*PI/180.0), cos(chi*PI/180.0));
+			f.add(term[0], term[1], 1.0, 0.4);
+		}
+		load(exact);
+		load(field);
+		double error = 0;
+		foreach(x; chi > 45.0 ? beside : around) {
+			double[3] e, v;
+			exact.velocity!(0, 3)(x[0], x[1], x[2], e);
+			field.velocity!(0, 3)(x[0], x[1], x[2], v);
+			foreach(c; 0..3) error = max(error, (v[c] - e[c])^^2);
+		}
+		debug(accuracy) { import std.stdio; writefln("LFACC n %s chi %4.1f %.5f", term, chi, sqrt(error)); }
+		assert(sqrt(error) < 0.002);
+	}
 }
