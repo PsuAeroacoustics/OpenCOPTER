@@ -291,12 +291,12 @@ package auto compute_velocities_final(ArrayContainer AC, T)(HuangPetersInflowT!A
 
 	immutable auto coords = to_eliptical(ccoords);
 
-	immutable Chunk rho_axial = 1;
-
 	immutable Chunk y2z2 = ccoords.y[]*ccoords.y[] + ccoords.z[]*ccoords.z[];
 	//immutable Chunk y2z2 = ccoords.x[]*ccoords.x[] + ccoords.y[]*ccoords.y[] + ccoords.z[]*ccoords.z[];
-	immutable Chunk rho2 = rho_axial[]*rho_axial[];
-	immutable Chunk s_0 = zip(y2z2[], rho2[]).map!(a => a[0] < a[1] ? sqrt(a[1] - a[0]) : 0).staticArray!Chunk;
+	// Point by point: LDC 1.43 at -O2 gets the same written with zip and map
+	// wrong in all but the first.
+	Chunk s_0 = void;
+	foreach(e; 0..chunk_size) s_0[e] = y2z2[e] < 1.0 ? sqrt(1.0 - y2z2[e]) : 0.0;
 	
 	immutable Chunk neg_s_0 = -s_0[];
 	immutable Chunk neg_y = -ccoords.y[];
@@ -384,11 +384,11 @@ package auto compute_velocities_final_adjoint(ArrayContainer AC, T)(HuangPetersI
 
 	immutable auto coords = to_eliptical(ccoords);
 
-	immutable Chunk rho_axial = 1;
-
 	immutable Chunk y2z2 = ccoords.y[]*ccoords.y[] + ccoords.z[]*ccoords.z[];
-	immutable Chunk rho2 = rho_axial[]*rho_axial[];
-	immutable Chunk s_0 = zip(y2z2[], rho2[]).map!(a => a[0] < a[1] ? sqrt(a[1] - a[0]) : 0).staticArray!Chunk;
+	// Point by point: LDC 1.43 at -O2 gets the same written with zip and map
+	// wrong in all but the first.
+	Chunk s_0 = void;
+	foreach(e; 0..chunk_size) s_0[e] = y2z2[e] < 1.0 ? sqrt(1.0 - y2z2[e]) : 0.0;
 
 	immutable Chunk neg_s_0 = -s_0[];
 	immutable Chunk neg_y = -ccoords.y[];

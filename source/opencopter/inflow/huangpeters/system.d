@@ -2947,3 +2947,28 @@ unittest {
 	}
 	assert(abs(turned) > 4.0 && abs(cos(hp.freestream_azimuth) - cos(turned)) < 1.0e-9);
 }
+
+unittest {
+	// Each point of a chunk has the velocity it has alone, of the changing loads
+	// too, on both sides of the disk's edge and in a skewed wake.
+	foreach(chi; [0.0, 40.0, 75.0]) foreach(depth; [-0.2, 0.05, 0.6]) {
+		auto hp = test_huang_peters();
+		in_plane_test_state(hp, 0.2*sin(chi*PI/180.0), 0.2*cos(chi*PI/180.0), 0.01, 0);
+		foreach(ref row; hp.state_history) foreach(k, ref state; row) state += 0.02*cos(1.0*k);
+		hp.split_states(hp.get_circular_index(hp.curr_state));
+		Chunk x, y, z = depth;
+		foreach(e; 0..chunk_size) {
+			x[e] = -1.1 + 0.3*e;
+			y[e] = 1.3 - 0.33*e;
+		}
+		immutable Chunk axial = inflow_at_impl(hp, x, y, z);
+		immutable Chunk[2] in_plane = in_plane_inflow_at_impl(hp, x, y, z);
+		foreach(e; 0..chunk_size) {
+			Chunk x_e = x[e], y_e = y[e];
+			immutable Chunk alone = inflow_at_impl(hp, x_e, y_e, z);
+			immutable Chunk[2] in_plane_alone = in_plane_inflow_at_impl(hp, x_e, y_e, z);
+			assert(isFinite(axial[e]) && abs(axial[e] - alone[0]) < 1.0e-10);
+			foreach(k; 0..2) assert(isFinite(in_plane[k][e]) && abs(in_plane[k][e] - in_plane_alone[k][0]) < 1.0e-10);
+		}
+	}
+}
