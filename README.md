@@ -369,7 +369,7 @@ Limitations of the circulation models:
 - **No free wake.** Wake filaments are convected by the freestream, the dynamic-inflow velocity of every rotor, the wings and the fuselage, not by their mutual induction. Two things are exceptions: the two-dimensional [roll-up of each blade's own sheet](#roll-up-of-the-outboard-sheet), and the `hybrid` option of the [parameters](#parameters-file), with which the first rotor's vortices move the second rotor's trailed wake.
 - **Sensitivity to the near-wake settings.** Changed one at a time on HART-II BL and MV, OLS and two Caradonna&ndash;Tung points: five trailers instead of two, or a near wake of 24&deg; or 80&deg; instead of 40&deg;, move the mean noise by at most 0.3 dB and the hover thrust by at most 1%; five trailers take about 40% longer. A shed-wake core of 1.5 chords instead of 0.25 makes HART-II's advancing side 1.4 dB (BL) and 2.9 dB (MV) louder, closer to the measurement, but takes the OLS noise error from 1.4 to 2.7 dB RMS and lowers the correlation of HART-II's 10&ndash;50/rev airloads, and it does not follow Theodorsen's function. The defaults stand.
 - **No dynamic stall.** The airfoil tables are read as steady at every angle.
-- **Validation range.** With the outboard sheet, the chordwise samples and one vortex core of 0.2 chord for all of them, the model has been compared with the three HART-II descent cases, the AH-1/OLS rotor, the [Caradonna&ndash;Tung](#caradonnatung-rotor-in-hover) and Harrington rotors in hover and the H-34 at high advance ratio; the sections below give the results. In hover the thrust is &minus;4% to +22% of Caradonna and Tung's, and the torque &minus;8% to +4% (single) and &minus;4% to +13% (coaxial) of Harrington's: the tip vortex descends and contracts too slowly. A vortex that strikes a body is not modelled, and the ROBIN example needs a core of 0.85 chord for it (see [ROBIN Fuselage Pressures](#robin-fuselage-pressures)).
+- **Validation range.** With the outboard sheet, the chordwise samples and one vortex core of 0.2 chord for all of them, the model has been compared with the three HART-II descent cases, the AH-1/OLS rotor, the [Caradonna&ndash;Tung](#caradonnatung-rotor-in-hover) and Harrington rotors in hover and the H-34 at high advance ratio; the sections below give the results. In hover the thrust is within &minus;5% to +17% of Caradonna and Tung's, and the torque within &minus;8% to &minus;1% (single) and &minus;3% to +9% (coaxial) of Harrington's: the tip vortex descends and contracts too slowly. A vortex that strikes a body is not modelled, and the ROBIN example needs a core of 0.85 chord for it (see [ROBIN Fuselage Pressures](#robin-fuselage-pressures)).
 - **Chordwise samples in reverse flow.** The weights across the chord are those of flow from the leading edge, on the reversed sections too, and the noncirculatory gust lift is left out where u<sub>t</sub> is below 0.1 of the tip speed, which includes all the reversed sections, and in the first step.
 
 ## OC Fly
@@ -710,10 +710,10 @@ Results, default (the map) and without it (`"inflow_streamtube": false` with `in
 
 | | measured | default | without the map |
 |---|---|---|---|
-| Caradonna&ndash;Tung C<sub>T</sub>, 5&deg; / 8&deg; / 12&deg;, M<sub>tip</sub> 0.44 | 0.00213 / 0.00459 / 0.00796 | 0.00209 / 0.00440 / 0.00814 | 0.00313 / 0.00578 / 0.00960 |
-| Caradonna&ndash;Tung C<sub>T</sub>, 5&deg; / 8&deg; / 12&deg;, M<sub>tip</sub> 0.79 | 0.00200 / 0.00462 / 0.00792 | 0.00191 / 0.00484 / 0.00938 | 0.00344 / 0.00639 / 0.01043 |
-| Harrington single, C<sub>Q</sub> error at C<sub>T</sub> 0.0005&ndash;0.0035 (8-rev wake) | | &minus;9% to &minus;1% | &minus;14% to &minus;23% |
-| Harrington coaxial, C<sub>Q</sub> error at C<sub>T</sub> 0.001&ndash;0.0055 (8-rev wake) | | &minus;2% to +8% | &minus;23% to &minus;37% |
+| Caradonna&ndash;Tung C<sub>T</sub>, 5&deg; / 8&deg; / 12&deg;, M<sub>tip</sub> 0.44 | 0.00213 / 0.00459 / 0.00796 | 0.00210 / 0.00438 / 0.00811 | 0.00313 / 0.00578 / 0.00960 |
+| Caradonna&ndash;Tung C<sub>T</sub>, 5&deg; / 8&deg; / 12&deg;, M<sub>tip</sub> 0.79 | 0.00200 / 0.00462 / 0.00792 | 0.00191 / 0.00482 / 0.00930 | 0.00344 / 0.00639 / 0.01043 |
+| Harrington single, C<sub>Q</sub> error at C<sub>T</sub> 0.0005&ndash;0.0035 (8-rev wake) | | &minus;8% to &minus;1% | &minus;14% to &minus;23% |
+| Harrington coaxial, C<sub>Q</sub> error at C<sub>T</sub> 0.001&ndash;0.0055 (8-rev wake) | | &minus;3% to +9% | &minus;23% to &minus;37% |
 | Harrington single, with a 21-rev wake, before the closed form | | &minus;3% to +9% | |
 | Harrington coaxial, with a 21-rev wake, before the closed form | | 0% to +18% | |
 
@@ -969,10 +969,12 @@ The blades were wooden, with plywood skin over the spar aft of 22.6% chord, and 
 
 | single C<sub>T</sub> | C<sub>Q</sub> error | FM, oc_fly / measured | | coaxial C<sub>T</sub> | C<sub>Q</sub> error | FM, oc_fly / measured |
 |---|---|---|---|---|---|---|
-| 0.0005 | &minus;8% | 0.19 / 0.17 | | 0.001 | 0% | 0.23 / 0.23 |
+| 0.0005 | &minus;8% | 0.19 / 0.17 | | 0.001 | &minus;3% | 0.22 / 0.22 |
 | 0.0015 | &minus;1% | 0.49 / 0.48 | | 0.002 | +8% | 0.40 / 0.43 |
 | 0.0025 | &minus;2% | 0.60 / 0.59 | | 0.004 | +8% | 0.57 / 0.61 |
 | 0.0035 | &minus;6% | 0.64 / 0.61 | | 0.0055 | +1% | 0.63 / 0.64 |
+
+At the coaxial rotor's lowest thrust the wake is so slow that the trim takes about 45 revolutions to settle: that point is from a run of 60 (`--revs 60`). After 24 its thrust still swings about the target.
 
 With the series for the [steady loads](#steady-and-unsteady-field) in place of the closed form the errors were &minus;8% to +4% single and &minus;4% to +13% coaxial. What remains:
 
