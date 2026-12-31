@@ -615,6 +615,10 @@ InducedVelocities compute_filament_induced_velocities(FC, BWI)(auto ref FC chunk
 		immutable Chunk dy_p1 = (y_bp1[] - y_ap1[]);
 		immutable Chunk dz_p1 = (z_bp1[] - z_ap1[]);
 
+		// Out here and not in the loop, where LDC 1.43 left the interaction record
+		// without it at -O3.
+		immutable Chunk r_c_ave = (1.0/3.0)*(r_cm1[] + r_c[] + r_cp1[]);
+
 		// Perform Biot-savart calc for each passed in point.
 		foreach(n_idx; 0..Chunk.length) {
 			immutable Chunk x_p = x[n_idx];
@@ -663,7 +667,6 @@ InducedVelocities compute_filament_induced_velocities(FC, BWI)(auto ref FC chunk
 			immutable Chunk miss_dist3 = r_x3[]*r_x3[] + r_y3[]*r_y3[] + r_z3[]*r_z3[];
 
 			immutable Chunk miss_dist = (1.0/3.0)*(miss_dist1[] + miss_dist2[] + miss_dist3[]);
-			immutable Chunk r_c_ave = (1.0/3.0)*(r_cm1[] + r_c[] + r_cp1[]);
 			import std.stdio : writeln;
 
 			// Nitya: WHAT IS r_c?? 

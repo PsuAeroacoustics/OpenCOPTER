@@ -1215,12 +1215,12 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 
 		// Moments about the hub, from where the quarter chord is: past an
 		// offset hinge, swept, or bent.
+		// Not in place: LDC 1.43 can get x[] = (x[] - a)/b wrong at -O3.
 		auto from_hub = Vector!(4, Chunk)(0);
-		from_hub[0][] = blade_state.chunks[chunk_idx].x[];
-		from_hub[1][] = blade_state.chunks[chunk_idx].y[];
-		from_hub[2][] = blade_state.chunks[chunk_idx].z[];
 		immutable hub = rotor.frame.global_position;
-		foreach(k; 0..3) from_hub[k][] = (from_hub[k][] - hub[k])/rotor.radius;
+		from_hub[0][] = (blade_state.chunks[chunk_idx].x[] - hub[0])/rotor.radius;
+		from_hub[1][] = (blade_state.chunks[chunk_idx].y[] - hub[1])/rotor.radius;
+		from_hub[2][] = (blade_state.chunks[chunk_idx].z[] - hub[2])/rotor.radius;
 		immutable arm = aero_frame.to_local*from_hub;
 		// The section's own moment acts about its quarter-chord line, nose up
 		// about the direction outboard for rotation along the frame's y.

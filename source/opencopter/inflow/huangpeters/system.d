@@ -1658,7 +1658,8 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 			step_work[] = adjoint_next[] + (0.25*h)*(load[] + load_next[]);
 			cblas_dgemv(CblasRowMajor, CblasNoTrans, N, N, 1.0, adjoint_step_c.ptr, N, step_work.ptr, 1, 0.0, adjoint_now.ptr, 1);
 			cblas_dgemv(CblasRowMajor, CblasNoTrans, S, S, 1.0, adjoint_step_s.ptr, S, step_work.ptr + N, 1, 0.0, adjoint_now.ptr + N, 1);
-			adjoint_next[] = 2.0*adjoint_now[] - adjoint_next[];
+			// Element by element: LDC 1.43 can get x[] = a[] - x[] wrong at -O3.
+			foreach(i, ref next; adjoint_next) next = 2.0*adjoint_now[i] - next;
 			swap(load, load_next);
 
 			if(k <= now) {
