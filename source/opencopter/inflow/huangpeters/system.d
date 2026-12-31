@@ -1888,30 +1888,54 @@ class HuangPetersInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 	/// axial one; with the streamtube map, by in_plane_weight.
 	/// The components share one coordinate transform and, below the disk,
 	/// one interpolation of the delayed states.
+	///
+	/// The map's axial velocity is the mean around the disk, without what the
+	/// loads change by over a revolution. Its in-plane velocity is that of the
+	/// steady loads then, as one without the other would not conserve mass, and
+	/// is scaled by the mapped axial velocity over the steady loads' own, which
+	/// keeps the streamlines. Over the whole axial velocity, small or upward in
+	/// places near the blades, the wake of a hovering rotor could run away.
 	override Vector!(4, Chunk) induced_velocity_at(immutable Vector!(4, Chunk) xyz) {
 		auto v = Vector!(4, Chunk)(0);
 		immutable Chunk[3] c = model_coordinates(xyz[0], xyz[1], xyz[2]);
-		v[2][] = model_axial_inflow_at(c)[];
 		immutable double w_ip = in_plane_weight;
-		if(w_ip > 0.0) {
-			immutable Chunk[2] v_xy = in_plane_inflow_at(c, true);
-			v[0][] = w_ip*v_xy[0][];
-			v[1][] = w_ip*v_xy[1][];
+		Chunk map_share = 0.0;
+		bool any_mapped = false, all_mapped = true;
+		foreach(e; 0..chunk_size) {
+			if(streamtube_mapping) map_share[e] = streamtube.blend(c[2][e]);
+			if(map_share[e] > 0.0) any_mapped = true;
+			if(!(map_share[e] >= 1.0)) all_mapped = false;
 		}
-		if(streamtube_mapping) {
-			Chunk mapped = v[2][];
-			map_axial(c, mapped);
+
+		if(!all_mapped) {
+			v[2][] = model_axial_inflow_at(c)[];
 			if(w_ip > 0.0) {
-				// Along the same streamlines, at the mapped speed.
-				immutable double tip_speed = abs(omega*rotor.radius);
-				foreach(e; 0..chunk_size) {
-					if(mapped[e] == v[2][e]) continue;
-					immutable double ratio = v[2][e] > 1.0e-3*tip_speed ? fmin(1.5, fmax(0.0, mapped[e]/v[2][e])) : 1.0;
-					v[0][e] *= ratio;
-					v[1][e] *= ratio;
-				}
+				immutable Chunk[2] v_xy = in_plane_inflow_at(c, true);
+				v[0][] = w_ip*v_xy[0][];
+				v[1][] = w_ip*v_xy[1][];
 			}
-			v[2][] = mapped[];
+		}
+		if(any_mapped) {
+			immutable double tip_speed = abs(omega*rotor.radius);
+			// Without in_plane_velocities all of the in-plane velocity is the
+			// map's, and in_plane_weight is the map's weight already.
+			immutable double in_plane_share = in_plane_velocities ? 1.0 : 1.0/streamtube.weight;
+			foreach(e; 0..chunk_size) {
+				immutable double b = map_share[e];
+				if(b == 0.0) continue;
+				immutable double x = c[0][e], y = c[1][e], z = c[2][e];
+				if(x.isNaN || y.isNaN) {
+					foreach(k; 0..3) v[k][e] = double.nan;
+					continue;
+				}
+				double[3] steady = void;
+				linear_field.velocity!(0, 3)(x, y, z, steady);
+				immutable double mapped = streamtube.mapped_axial(sqrt(x*x + y*y), z);
+				immutable double ratio = steady[2] > 1.0e-3 ? fmin(1.5, fmax(0.0, mapped/steady[2])) : 1.0;
+				immutable double b_ip = b*in_plane_share;
+				foreach(k; 0..2) v[k][e] = (1.0 - b_ip)*v[k][e] + b_ip*w_ip*tip_speed*ratio*steady[k];
+				v[2][e] = (1.0 - b)*v[2][e] + b*tip_speed*mapped;
+			}
 		}
 		return v;
 	}
@@ -2855,6 +2879,46 @@ unittest {
 	}
 	// The field is known before the first step.
 	assert(test_huang_peters().omega == test_huang_peters().rotor_input.angular_velocity);
+}
+
+unittest {
+	// The streamtube map has the velocity of the steady loads alone: what the
+	// loads change by over a revolution is in neither its axial nor its in-plane
+	// part, while it is in both of the model's own field.
+	auto hp = test_huang_peters();
+	in_plane_test_state(hp, 0.0, 0.0, 0.05, 0);
+	hp.streamtube_mapping = true;
+	hp.streamtube.weight = 1.0;
+	hp.streamtube.build_tables(hp);
+	hp.streamtube.ready = true;
+	auto below = Vector!(4, Chunk)(0);
+	foreach(e; 0..chunk_size) {
+		immutable double r = 0.3 + 0.1*e;
+		below[0][e] = r*cos(0.7*e);
+		below[1][e] = r*sin(0.7*e);
+		below[2][e] = 0.02 + 0.1*e;
+	}
+	immutable then = hp.induced_velocity_at(below);
+	immutable Chunk[2] model_then = hp.in_plane_inflow_at(below);
+	foreach(e; 0..chunk_size) {
+		immutable double r = 0.3 + 0.1*e;
+		// Inward, or none, and no swirl
+		immutable double radial = (then[0][e]*below[0][e] + then[1][e]*below[1][e])/r, swirl = (then[1][e]*below[0][e] - then[0][e]*below[1][e])/r;
+		immutable double model_radial = (model_then[0][e]*below[0][e] + model_then[1][e]*below[1][e])/r;
+		assert(radial*model_radial > 0.0 && abs(radial) <= 1.5*abs(model_radial)*1.001);
+		assert(abs(swirl) < 1.0e-3*abs(radial) + 1.0e-3);
+	}
+
+	foreach(ref row; hp.state_history) foreach(k, ref state; row) state += 0.02*cos(1.0*k);
+	hp.split_states(hp.get_circular_index(hp.curr_state));
+	immutable now = hp.induced_velocity_at(below);
+	immutable Chunk[2] model_now = hp.in_plane_inflow_at(below);
+	double moved = 0;
+	foreach(e; 0..chunk_size) {
+		foreach(k; 0..3) assert(now[k][e] == then[k][e]);
+		foreach(k; 0..2) moved = fmax(moved, abs(model_now[k][e] - model_then[k][e]));
+	}
+	assert(moved > 0.01);
 }
 
 unittest {

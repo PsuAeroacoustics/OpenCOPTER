@@ -32,8 +32,10 @@ module opencopter.inflow.huangpeters.streamtube;
  +	the model's field there, the pressure field of the loading under each
  +	blade: with them, a Caradonna-Tung tip vortex descends 0.070 R in the
  +	first 60 deg (measured 0.016 R), and without them 0.024 R. The in-plane
- +	components, when the wake is convected with them, are scaled with the
- +	axial one, which keeps the direction of the streamlines.
+ +	components, when the wake is convected with them, leave the same
+ +	harmonics out, as the field would not conserve mass with them in one
+ +	part only: they are those of the steady loads, scaled as their axial
+ +	velocity is, which keeps the direction of the streamlines.
  +
  +	The map gives no contraction of its own: the tube contracts only as fast
  +	as the in-plane velocities move the tip vortices inward. With the model's
@@ -250,7 +252,7 @@ struct StreamtubeMap {
 
 	/// The azimuthal means of the model's axial velocity, the far wake's
 	/// peak, and the radius and flux scales at each depth.
-	private void build_tables(ArrayContainer AC)(HuangPetersInflowT!AC infl) {
+	package void build_tables(ArrayContainer AC)(HuangPetersInflowT!AC infl) {
 		static assert(depths % chunk_size == 0);
 		foreach(j; 0..radii) {
 			immutable double r = fmax(0.01, j*radius_step);
