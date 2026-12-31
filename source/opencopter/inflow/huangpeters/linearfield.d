@@ -24,6 +24,10 @@
 ///
 /// The other integrals are sums over angles, whose error is in closed form too
 /// but for a short integral (see correct_sum).
+///
+/// The solution itself is that of J. T. Conway, "Analytical Solutions for the
+/// General Non-Axisymmetric Linearized Actuator Disk," AIAA Paper 2003-3521,
+/// who leaves the integral along the wake to be done numerically.
 module opencopter.inflow.huangpeters.linearfield;
 
 import std.math : PI;
@@ -849,6 +853,51 @@ unittest {
 		debug(accuracy) { import std.stdio; writefln("LFACC chi %2.0f %s axial %.4f in-plane %.4f", chi, place == 0 ? "disk" : "edge", worst_axial, worst_in_plane); }
 		assert(worst_axial < (place == 0 ? 0.001 : 0.025));
 		assert(worst_in_plane < (place == 0 ? 0.001 : 0.025));
+	}
+}
+
+unittest {
+	// Against the downwash on the disk in closed form, for an elliptic loading
+	// and for one that is zero at the centre too: K. W. Mangler and H. B. Squire,
+	// "The Induced Velocity Field of a Rotor," ARC R&M-2642, 1953, Eqs. (9)-(15).
+	// Their mean downwash is 1/4; that of the first term here is 2/sqrt(3) times
+	// its load.
+	import std.math : abs, cos, sin, sqrt, tan;
+	auto field = LinearField(3);
+	foreach(chi_deg; [0.0, 30.0, 60.0, 80.0, 89.0, 90.0]) foreach(loading; 0..2) {
+		immutable double chi = chi_deg*PI/180.0, t = tan(0.5*chi);
+		field.reset(sin(chi), cos(chi));
+		field.add(0, 1, sqrt(3.0)/8.0, 0.0);
+		if(loading == 1) field.add(0, 3, -3.0/(8.0*sqrt(7.0)), 0.0);
+		double error = 0, size = 0;
+		foreach(r; [0.2, 0.5, 0.8, 0.95]) foreach(psi; [0.0, 0.7, 1.6, 2.5, 3.1]) {
+			immutable double mu = sqrt(1.0 - r*r);
+			double exact = void;
+			if(loading == 0) {
+				exact = 0.375*mu - 3.0*PI/16.0*r*t*cos(psi);
+			} else {
+				exact = 15.0/16.0*mu*(1.0 - mu*mu) - 15.0*PI/256.0*(5.0 - 9.0*mu*mu)*r*t*cos(psi)
+					+ 45.0*PI/256.0*(r*t)^^3*cos(3.0*psi);
+			}
+			// ((1 - mu)/(1 + mu))^(n/2) tan(chi/2)^n
+			immutable double q = (1.0 - mu)/(1.0 + mu)*t*t;
+			double power = q;
+			for(int n = 2; n < 200; n += 2) {
+				immutable double sign = n % 4 == 2 ? 1.0 : -1.0, n2 = n*n;
+				exact += sign*power*cos(n*psi)*(loading == 0
+					? 0.75*(n + mu)/(n2 - 1.0)
+					: 15.0/8.0*((n + mu)/(n2 - 1.0)*(9.0*mu*mu + n2 - 6.0)/(n2 - 9.0) + 3.0*mu/(n2 - 9.0)));
+				power *= q;
+			}
+			double[3] v;
+			field.velocity!(0, 3)(r*cos(psi), r*sin(psi), 0.0, v);
+			error += (v[2] - exact)^^2;
+			size += exact^^2;
+		}
+		debug(accuracy) { import std.stdio; writefln("LFACC Mangler %d chi %2.0f %.4f", loading, chi_deg, sqrt(error/size)); }
+		// It is 0.2% and 0.6%, in proportion to the smoothing: 0.02% and 0.06%
+		// with a tenth of it.
+		assert(sqrt(error/size) < 0.008);
 	}
 }
 

@@ -23,7 +23,7 @@ The wake moves with the inflow, wing and fuselage states of the previous step, a
 
 Dynamic Inflow Model
 --------------------
-The dynamic inflow model used for this work is an implementation of the model of Huang et al. :cite:p:`huang_converged_2015`, with extensions by Guner et al. :cite:p:`guner_approximate_2021`. It gives the velocity an actuator disk induces anywhere in space by blending several solutions, each used where it is best suited. As part of the Peters dynamic inflow model lineage :cite:p:`peters_finite_1989,peters_correlation_1991,morillo_velocity_2002`, this model solves the incompressible potential flow equations along the free-stream line. By the nature of the potential flow equations being a form of Laplace's equation, the system can be solved in ellipsoidal coordinates for the pressure discontinuity on the disk using a separation of variables solution with the pressure potential being one of either:
+The dynamic inflow model used for this work is an implementation of the model of Huang et al. :cite:p:`huang_converged_2015`, changed in the ways listed under `Differences from the Published Model`_. It gives the velocity an actuator disk induces anywhere in space by blending several solutions, each used where it is best suited. As part of the Peters dynamic inflow model lineage :cite:p:`peters_finite_1989,peters_correlation_1991,morillo_velocity_2002`, this model solves the incompressible potential flow equations along the free-stream line. By the nature of the potential flow equations being a form of Laplace's equation, the system can be solved in ellipsoidal coordinates for the pressure discontinuity on the disk using a separation of variables solution with the pressure potential being one of either:
 
 .. math::
       \Phi^m_n &= \frac{1}{\nu}P^m_n(\nu)Q^m_n(i\eta)\cos(m\psi)
@@ -212,7 +212,7 @@ Equations :eq:`downstream_vel` and :eq:`final_dyn_vel` need the states at earlie
 Steady Loads in Closed Form
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-The series above converge slowly in skewed flow, and the blends are fits. For steady loads neither is needed. The states are split into those that would hold the loads averaged over the last revolution, :math:`\bar\tau^m_n`, steady, and the rest. Equation :eq:`final_dyn_vel` gives the velocity of the rest. The velocity of the steady part follows from the potential itself, since each term with :math:`m + n` odd is also, at a height :math:`h` above the disk,
+The series above converge slowly in skewed flow, and the blends are fits. For steady loads neither is needed, since the linear theory can be solved exactly. Mangler and Squire :cite:p:`mangler_induced_1953` obtained the velocity of a skewed disk by integrating the gradient of the same pressure terms along the streamlines, and gave the downwash on the disk for two axisymmetric loadings. Conway :cite:p:`conway_analytical_2003` gave all three components everywhere, for any harmonic of the load, as an integral along the wake of closed-form expressions. The form used here is the same solution with the integration along the wake done first, which leaves an integral over an angle, over a finite range and with no singularity at 90° of skew. The states are split into those that would hold the loads averaged over the last revolution, :math:`\bar\tau^m_n`, steady, and the rest. Equation :eq:`final_dyn_vel` gives the velocity of the rest. The velocity of the steady part follows from the potential itself, since each term with :math:`m + n` odd is also, at a height :math:`h` above the disk,
 
 .. math::
 	P^m_n(\nu)Q^m_n(i\eta)\cos(m\psi) = c^m_n \int_0^{2\pi} Q_n(w)\cos(ma)\,\mathrm{d}a, \qquad w = x\cos a + y\sin a - ih
@@ -231,7 +231,7 @@ with :math:`Q_n` the Legendre function of the second kind and :math:`c^m_n` a co
 
 	\boldsymbol v^m_n(x, y, z) = 2\,\boldsymbol u^m_n(x_0, y, 0)\big|_{w\ \mathrm{real}} - (-1)^{n+1}\boldsymbol u^m_n(-x, -y, z)
 
-where the first term takes the principal value of :math:`Q_n`. There is no blend, and no singularity in hover. Both integrals are sums over 64 equally spaced angles :math:`a_j`, with the weights that take in exactly the harmonics of the denominator that so many angles have.
+where the first term takes the principal value of :math:`Q_n`. The two were compared numerically with Conway's equations (107) to (109) for elliptic loads of the harmonics 0, 1 and 2 at 30°, 60° and 80° of skew, above and below the disk and outside its radius: they agree within 0.01%, but for a factor of the loads' scale. A unit test compares them with the formulas of Mangler and Squire on the disk, from 0 to 90° and with their strength: they agree within 0.6%, all of it from the smoothing described below. There is no blend, and no singularity in hover. Both integrals are sums over 64 equally spaced angles :math:`a_j`, with the weights that take in exactly the harmonics of the denominator that so many angles have.
 
 The integrand of the first term peaks at :math:`a = 90°` as the skew nears 90°, and no fixed set of angles resolves it there. Its residues can be summed instead. With :math:`Q_n(w)` written as the integral of :math:`P_n(\xi)/2(w - \xi)` over :math:`\xi` from -1 to 1, those of :math:`w = \xi` are imaginary, and that at :math:`e^{ia} = 0` is a polynomial in :math:`\xi` of a degree below :math:`m < n`, which :math:`P_n` integrates to zero. Where the streamline passes the disk by, :math:`x_0^2 + y^2 > 1`, only the zero of the denominator is left:
 
@@ -267,7 +267,7 @@ The equations above give the velocity along the rotor's axis. The two in-plane c
 Streamtube Map
 ^^^^^^^^^^^^^^
 
-In the linear theory the wake of a hovering rotor is a cylinder of the disk's radius, in which the velocity doubles without the wake contracting. In OC Fly the field below a hovering rotor is therefore mapped into the streamtube that the rotor's own tip vortices bound. The radius of the tube :math:`R_t(z)` is the mean radius of the rotor's tip vortices at each depth. Inside the tube the axial velocity is
+In the linear theory the wake of a hovering rotor is a cylinder of the disk's radius, in which the velocity doubles without the wake contracting. In OC Fly the field below a hovering rotor is therefore mapped into the streamtube that the rotor's own tip vortices bound. Huang :cite:p:`huang_potential-flow_2015` introduced such a mapping, shown for a constant load in axial flow, with the radius that continuity gives for the mean of the model's velocity at each depth, :math:`\sqrt{(V_\infty + \bar v_0)/(V_\infty + \bar v_1)}`. Here the radius is that of the tip vortices instead, and continuity sets the velocity inside it. The radius of the tube :math:`R_t(z)` is the mean radius of the rotor's tip vortices at each depth. Inside the tube the axial velocity is
 
 .. math::
 	v_z(r, z) = k(z)\,\bar V\!\left(r_p(z)\frac{r}{R_t(z)}, z\right)
@@ -284,6 +284,19 @@ The map has a weight, one in hover, that falls to zero between 5° and 15° of w
 The map does not contract the wake itself. The tube is only as narrow as the in-plane velocity has made it, which after the first blade passage is too slow against measurements.
 
 The map is off by default in the library and on in OC Fly (``inflow_streamtube``). It can be set from D and Python.
+
+Differences from the Published Model
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The states and their matrices, the blends, the use of the adjoint downstream of the disk and below it, the in-plane velocity and the mass flow follow Huang :cite:p:`huang_potential-flow_2015,huang_converged_2015`, who built on Peters and He :cite:p:`peters_correlation_1991`, Morillo and Peters :cite:p:`morillo_velocity_2002` and Fei :cite:p:`fei_rigorous_2013`. The differences are:
+
+- **Steady loads.** The velocity of the loads averaged over the last revolution comes from the exact solution of the linear theory, and the finite-state model gives only that of the rest (`Steady Loads in Closed Form`_). In the published model the states carry all of the loads.
+- **Start of the adjoint march.** Fei marches the adjoint states back from zero at the present, since the start cancels from equation :eq:`final_dyn_vel` when the series are complete. With the few states used here it does not cancel fully, and the march starts three revolutions ahead (`Adjoint States`_).
+- **States of later times**, which equation :eq:`downstream_vel_adjoint` asks for, are taken from whole revolutions before.
+- **Upward flow through the disk.** The field at a skew above 90° is the mirror image of that at :math:`180° - \chi`.
+- **Wake contraction in hover** follows the rotor's own tip vortices, and the outboard part of the sheet is taken as rolled up into them (`Streamtube Map`_).
+- **Several rotors.** In hover the mean axial velocity of the other rotors is part of :math:`\lambda_f`.
+- **Left out.** Huang also gives a coupling of the inflow with the curvature of the wake in maneuvers, and first-order lags on :math:`V`, :math:`V_T`, the skew and the curvature. Neither is included.
 
 Lift Model
 ----------
