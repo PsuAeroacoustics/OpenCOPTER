@@ -1196,8 +1196,12 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 							span_element_blade_azimuth[rotor_idx, spanwise_element_iteration] = vehicle.ac_state.rotor_states[rotor_idx].blade_states[blade_idx].azimuth*(180.0/math.pi)
 						#spanwise_element_iteration[rotor_idx] = spanwise_element_iteration[rotor_idx] + 1
 
-					interaction = [Interaction() for _ in range(max(num_blades))]
-					perpInteraction = [Interaction() for _ in range(max(num_blades))]
+					# One for each tip vortex of each rotor: vortex blade_idx2 of rotor_idx_2
+					# is number first_vortex[rotor_idx_2] + blade_idx2.
+					first_vortex = [sum(num_blades[:r]) for r in range(num_rotors)]
+					num_vortices = sum(num_blades)
+					interaction = [Interaction() for _ in range(num_vortices)]
+					perpInteraction = [Interaction() for _ in range(num_vortices)]
 					perpInteraction_perBlade = [Interaction() for _ in range(max(num_blades))]
 
 					for blade_idx, blade in enumerate(rotor.blade_states):
@@ -1329,39 +1333,50 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 						K1 = 0.09
 						K2 = 0.11
 
+						# The sections' whole speed through the air, m/s.
+						section_speeds = []
+						for bs in rotor.blade_states:
+							squared = np.zeros(elements)
+							for fill in (fill_u_td, fill_u_pd, fill_u_rd):
+								fill(bs, temp_buffer)
+								squared += np.asarray(temp_buffer)**2
+							section_speeds.append(abs(omegas[rotor_idx])*radii[rotor_idx]*np.sqrt(squared))
+
 						for rotor_idx_2 in range(num_rotors):
-							size2 = len(wake_idx[rotor_idx][rotor_idx_2][blade_idx][blade_idx2])
 							for blade_idx2 in range(numBladesArray[rotor_idx_2]):
+								vortex = interaction[first_vortex[rotor_idx_2] + blade_idx2]
+								# The circulation the vortex leaves its blade with: the blade's peak.
+								released = np.asarray(get_gamma(vehicle.ac_state.rotor_states[rotor_idx_2].blade_states[blade_idx2]))
+								vortex.gamma0 = released[np.argmax(np.abs(released))]
 								for blade_idx in range(numBladesArray[rotor_idx]):
 
-									blade_azimuth = get_blade_azimuth(vehicle.aircraft, vehicle.input_state, rotor_idx_2, blade_idx2)
-								
+									# Of the blade that meets the vortex.
+									blade_azimuth = get_blade_azimuth(vehicle.aircraft, vehicle.input_state, rotor_idx, blade_idx)
+
 									if len(wake_idx[rotor_idx][rotor_idx_2][blade_idx][blade_idx2])>1:
 										print('change the logic')
 									size = len(wake_idx[rotor_idx][rotor_idx_2][blade_idx][blade_idx2][0])
 
 									for i in range (0,size):
 										if wake_idx[rotor_idx][rotor_idx_2][blade_idx][blade_idx2][0][i] > 2:
-											interaction[blade_idx2].blade_idx.extend([blade_idx])
-											interaction[blade_idx2].wake_idx.append(wake_idx[rotor_idx][rotor_idx_2][blade_idx][blade_idx2][0][i])
-											interaction[blade_idx2].directionVec_bv.append(directionVec_bv[rotor_idx][rotor_idx_2][blade_idx][blade_idx2][0][i])
-											interaction[blade_idx2].secIdx.append(bladeSec_idx[rotor_idx][rotor_idx_2][blade_idx][blade_idx2][0][i])
-											interaction[blade_idx2].vortex_directionVec.append(vortex_directionVec[rotor_idx][rotor_idx_2][blade_idx][blade_idx2][0][i])
-											interaction[blade_idx2].blade_directionVec.append(blade_directionVec[rotor_idx][rotor_idx_2][blade_idx][blade_idx2][0][i])
-											interaction[blade_idx2].normalVec.append(normalVec[rotor_idx][rotor_idx_2][blade_idx][blade_idx2][0][i])
-											interaction[blade_idx2].missDist.append(missDist[rotor_idx][rotor_idx_2][blade_idx][blade_idx2][0][i])
-											interaction[blade_idx2].gamma.append(gammaVortex[rotor_idx][rotor_idx_2][blade_idx][blade_idx2][0][i])
-											interaction[blade_idx2].Cd.append(C_d[rotor_idx][rotor_idx_2][blade_idx][blade_idx2][0][i])
-											interaction[blade_idx2].r_c.append(r_c[rotor_idx][rotor_idx_2][blade_idx][blade_idx2][0][i])
-											interaction[blade_idx2].l.append(l[rotor_idx][rotor_idx_2][blade_idx][blade_idx2][0][i])
-											interaction[blade_idx2].rotorIdx.append(rotor_idx_2)
-											interaction[blade_idx2].psi.append(blade_azimuth)
-										else:
-											interaction[blade_idx2].gamma0 = gammaVortex[rotor_idx][rotor_idx_2][blade_idx][blade_idx2][0][i]
+											vortex.blade_idx.extend([blade_idx])
+											vortex.wake_idx.append(wake_idx[rotor_idx][rotor_idx_2][blade_idx][blade_idx2][0][i])
+											vortex.directionVec_bv.append(directionVec_bv[rotor_idx][rotor_idx_2][blade_idx][blade_idx2][0][i])
+											vortex.secIdx.append(bladeSec_idx[rotor_idx][rotor_idx_2][blade_idx][blade_idx2][0][i])
+											vortex.vortex_directionVec.append(vortex_directionVec[rotor_idx][rotor_idx_2][blade_idx][blade_idx2][0][i])
+											vortex.blade_directionVec.append(blade_directionVec[rotor_idx][rotor_idx_2][blade_idx][blade_idx2][0][i])
+											vortex.normalVec.append(normalVec[rotor_idx][rotor_idx_2][blade_idx][blade_idx2][0][i])
+											vortex.missDist.append(missDist[rotor_idx][rotor_idx_2][blade_idx][blade_idx2][0][i])
+											vortex.gamma.append(gammaVortex[rotor_idx][rotor_idx_2][blade_idx][blade_idx2][0][i])
+											vortex.Cd.append(C_d[rotor_idx][rotor_idx_2][blade_idx][blade_idx2][0][i])
+											vortex.r_c.append(r_c[rotor_idx][rotor_idx_2][blade_idx][blade_idx2][0][i])
+											vortex.l.append(l[rotor_idx][rotor_idx_2][blade_idx][blade_idx2][0][i])
+											vortex.rotorIdx.append(rotor_idx_2)
+											vortex.psi.append(blade_azimuth)
 
 							
 							#flat_wake_idx = [w[0] if isinstance(w, list) else w for w in interaction[blade_idx].wake_idx]
-						for blade_idx in range(0,rotor.blade_states.length()):
+						for blade_idx in range(num_vortices):
 							sorted_indices = [int(idx) for idx in np.argsort(interaction[blade_idx].wake_idx)]
 							interaction[blade_idx].wake_idx = [interaction[blade_idx].wake_idx[i] for i in sorted_indices]
 							interaction[blade_idx].blade_idx = [interaction[blade_idx].blade_idx[i] for i in sorted_indices]
@@ -1420,7 +1435,7 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 									perpInteraction[blade_idx].rotorIdx.append(rotorIdx_values)
 									#perpInteraction[tipV_idx].secLength.append(np.sqrt(secLen[i]))
 							
-						for tipV_idx in range(0,rotor.blade_states.length()):
+						for tipV_idx in range(num_vortices):
 							#print('tipV_idx:', tipV_idx)
 							if perpInteraction[tipV_idx].wake_idx:
 								a = perpInteraction[tipV_idx].blade_directionVec
@@ -1439,22 +1454,20 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 								blade_idx_values = np.array(perpInteraction[tipV_idx].blade_idx)
 								rotorIdx_values = np.array(perpInteraction[tipV_idx].rotorIdx)
 								#secLen_values = np.array(perpInteraction[tipV_idx].secLength)
-								theta = np.zeros(16)									
+								theta = np.zeros(len(wake_idx_values))
+								chords = radii[rotor_idx]*np.asarray(get_chord(vehicle.aircraft.rotors[rotor_idx].blades[0]))
 								for i in range(len(wake_idx_values)):
 									blade_idxx = blade_idx_values[i]
 									
 									#perpInteraction_perBlade[blade_idxx].secLength.append(secLen_values[i])
 
-									#Vx = flight_condition["V_inf"] + omegas[rotor_idx]*radii[rotor_idx]* np.sin(np.radians(acoustic_iteration+ psi_values[i] - 1))
-									#Vy = omegas[rotor_idx]*radii[rotor_idx]* np.cos(np.radians(acoustic_iteration + psi_values[i] - 1))
-									Vx = flight_condition["V_inf"] + omegas[rotor_idx]*radii[rotor_idx]* np.sin(psi_values[i])
-									Vy = omegas[rotor_idx]*radii[rotor_idx]* np.cos(psi_values[i])
-									Uref = np.sqrt(Vx**2 + Vy**2)
-									
-								
-									# Assuming constant chord, in the future change this to take chord length at the scetion of interaction
-									theta[i] = Cd_values[i]*real_c[0]/ 2
-									theta0 = 0.029*real_c[0]/ 2
+									# The whole speed of the section that meets the vortex.
+									Uref = section_speeds[blade_idxx][int(secIdx_values[i])]
+
+									# Momentum thickness of the section's wake.
+									chord = chords[int(secIdx_values[i])]
+									theta[i] = Cd_values[i]*chord/2
+									theta0 = 0.029*chord/2
 									L0 = 0.32 * theta0 * np.sqrt(l_values[i] / theta0 + 380)
 									perpInteraction_perBlade[blade_idxx].psi.append(psi_values[i])
 									perpInteraction_perBlade[blade_idxx].ID.append(i+1)
@@ -1474,12 +1487,12 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 									perpInteraction_perBlade[blade_idxx].Uref.append(Uref)
 									perpInteraction_perBlade[blade_idxx].L0.append(L0) 
 									perpInteraction_perBlade[blade_idxx].rotorIdx.append(rotorIdx_values[i]) 
-									perpInteraction_perBlade[blade_idxx].tipV_idx.append(tipV_idx) 
 										
 									if i > 0:
 										L0_1 = 0.32 * theta[0] * np.sqrt(l_values[0] / theta[0] + 380)
 										L0_2 = 0.32 * theta[1] * np.sqrt(l_values[1] / theta[1] + 380)
-										value = K1 * np.sqrt(l_values[0]/real_c[0]) + abs(K2*gamma0)/(Uref*real_c[0])*((l_values[0] * L0_1)/real_c[0]**2 + (l_values[1]*L0_2)/real_c[0]**2)
+										# The core's radius in m: the correlation gives it in chords.
+										value = chord*(K1 * np.sqrt(l_values[0]/chord) + abs(K2*gamma0)/(Uref*chord)*((l_values[0] * L0_1)/chord**2 + (l_values[1]*L0_2)/chord**2))
 										perpInteraction_perBlade[blade_idxx].a0.append(value)
 										if (value < r_c_values[i]):
 											print('value is leass than a0')
@@ -1524,8 +1537,9 @@ def simulate_aircraft(log_file, vehicle: SimulatedVehicle, atmo, elements, write
 
 							if nInteractions > 0:
 								ID = [ID_full[i] for i in filtered_indices]
-								psi = [psi_full[i] for i in filtered_indices]
-								sec_idx = [sec_idx_full[i] for i in filtered_indices]
+								# Whole degrees, and sections counted from 1, as PSU-WOPWOP does.
+								psi = [int(round(math.degrees(psi_full[i])))%360 for i in filtered_indices]
+								sec_idx = [int(sec_idx_full[i]) + 1 for i in filtered_indices]
 								wake_angle = [wake_angle_full[i] for i in filtered_indices]
 								missDist2 = [missDist2_full[i] for i in filtered_indices]
 								vortex_len = [vortex_len_full[i] for i in filtered_indices]

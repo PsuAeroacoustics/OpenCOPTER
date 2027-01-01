@@ -577,7 +577,7 @@ The ```computational_parameters``` object has the following fields. Those not ma
 | ```convergence_rotor```, ```convergence_rev_multiple``` | Optional. The index of the only rotor the ```"wake"``` test looks at, by default all; and the revolutions between tests, default 1 |
 | ```post_conv_revolutions``` | Optional, default 2. The revolutions run and saved after convergence |
 | ```a1``` | Optional, default 6.5&times;10<sup>&minus;5</sup>. Squire's constant of the vortex cores' growth |
-| ```trackBWIevents``` | Optional, default ```false```. Record blade-wake interactions |
+| ```trackBWIevents``` | Optional, default ```false```. Record blade-wake interactions, in `blade_*_bwi.dat` files. Only PSU-WOPWOP's `BRRC_BWI` branch reads them. Interactions nearly perpendicular to the blade are kept, and the first one of each vortex is left out |
 | ```trim_algo``` | Optional. ```"he"``` (the default) or ```"lympany"```. A flight condition's own value is used first |
 | ```span_elements```, ```chord_elements``` | Optional, default 8 and 4. The lattice of the wings. Wings given in the geometry file, rather than by OpenVSP, need the defaults |
 

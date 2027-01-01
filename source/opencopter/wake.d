@@ -751,6 +751,33 @@ size_t near_wake_skip_chunks(double near_wake_angle, double angular_velocity, do
 	return cast(size_t)lround(near_wake_angle/(step*chunk_size));
 }
 
+/// Lengths of the segments from each point of a filament's chunk to the next point,
+/// the last of them to the first of the chunk after it; zero where there is no point.
+private Chunk segment_lengths(C)(auto ref C chunk, auto ref C next) {
+	import std.math : isNaN, sqrt;
+	Chunk length = void;
+	foreach(k; 0..chunk_size) {
+		immutable bool last = k == chunk_size - 1;
+		immutable double dx = (last ? next.x[0] : chunk.x[k + 1]) - chunk.x[k];
+		immutable double dy = (last ? next.y[0] : chunk.y[k + 1]) - chunk.y[k];
+		immutable double dz = (last ? next.z[0] : chunk.z[k + 1]) - chunk.z[k];
+		immutable double squared = dx*dx + dy*dy + dz*dz;
+		length[k] = squared.isNaN ? 0.0 : sqrt(squared);
+	}
+	return length;
+}
+
+/// Records of a filament's first chunks, where no interaction is looked for.
+private void skip_records(R, C)(auto ref R records, auto ref C chunks, size_t skip) {
+	foreach(c_idx; 0..skip) {
+		immutable Chunk length = segment_lengths(chunks[c_idx], chunks[c_idx + 1]);
+		foreach(k; 0..chunk_size) {
+			records[c_idx].miss_dist[k] = double.infinity;
+			records[c_idx].dl[k] = length[k];
+		}
+	}
+}
+
 /++
  +	Record the interactions of chunk blade_chunk_idx of a blade, at (x, y, z),
  +	with every tip vortex, but for the first own_trailer_skip_chunks chunks of
@@ -768,6 +795,9 @@ void track_blade_vortex_interactions(W, AS)(auto ref W wake, immutable Chunk x, 
 			immutable size_t skip = i_rotor_idx == rotor_idx && i_blade_idx == blade_idx ? own_trailer_skip_chunks : 0;
 			void track(C)(auto ref C chunks) {
 				if(skip < chunks.length) {
+					// The segments the near wake stands for are not searched, but
+					// count in the vortex's length to an interaction.
+					if(blade_chunk_idx == 0) skip_records(wake.rotor_wakes[i_rotor_idx].interaction_perRotor[rotor_idx].blade_vortex_interaction[blade_idx].tip_vortex_interaction[i_blade_idx].BWI_inputs, chunks, skip);
 					compute_filament_induced_velocities(chunks, x, y, z, skip, wake.rotor_wakes[i_rotor_idx].interaction_perRotor[rotor_idx].blade_vortex_interaction[blade_idx].tip_vortex_interaction[i_blade_idx].BWI_inputs, x_old, y_old, z_old, blade_chunk_idx, true);
 				}
 			}
@@ -2240,6 +2270,23 @@ unittest {
 		assert(isClose(b[c_idx].gamma_w[k], 0.02) && isClose(b[c_idx].r_c_ave[k], a[c_idx].r_c_ave[k]));
 		foreach(d; 0..3) assert(b[c_idx].r_vortex[k][d] == a[c_idx].r_vortex[k][d] && b[c_idx].pos_v[k][d] == a[c_idx].pos_v[k][d]);
 	}
+}
+
+unittest {
+	// The lengths of a filament's segments, across chunks and up to its end.
+	import std.math : isClose;
+	auto filament = VortexFilament(2*chunk_size);
+	foreach(c_idx, ref chunk; filament.chunks) foreach(k; 0..chunk_size) {
+		immutable double s = c_idx*chunk_size + k;
+		chunk.x[k] = 0.3*s;
+		chunk.y[k] = c_idx == 1 && k > 4 ? double.nan : 0.4*s;
+		chunk.z[k] = 2;
+	}
+	immutable Chunk first = segment_lengths(filament.chunks[0], filament.chunks[1]);
+	immutable Chunk second = segment_lengths(filament.chunks[1], filament.chunks[1]);
+	foreach(k; 0..chunk_size) assert(isClose(first[k], 0.5));
+	foreach(k; 0..4) assert(isClose(second[k], 0.5));
+	assert(second[4] == 0.0 && second[6] == 0.0);
 }
 
 unittest {
