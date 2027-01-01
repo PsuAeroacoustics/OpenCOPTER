@@ -347,7 +347,7 @@ A pitching section meets the air at its three-quarter chord at a different angle
 Forces
 ^^^^^^
 
-The section loads are those of its airfoil at the effective angle of attack :math:`\alpha_{eff}` that the circulation model finds. The lift is normal to the wind at the quarter chord, where the bound vortex is. That wind is turned from :math:`\phi` by the angle :math:`\varepsilon` which the blade's own near wake induces there:
+The section loads are those of its airfoil at the effective angle of attack :math:`\alpha_{eff}` that the circulation model finds. The lift is normal to the wind at the quarter chord, where the bound vortex is. That wind is turned from :math:`\phi` by the angle :math:`\varepsilon` which the blade's own near wake induces there, and by the difference between two means over the chord of the velocity of the other trailed vortices: the one over the bound vorticity of a section at an angle of attack, weighted by :math:`(1 - \xi)/\sqrt{1 - \xi^2}`, and the one in :math:`\phi`, which sets the circulation. For a gust that varies linearly along the chord these are its values at the quarter and the three-quarter chord.
 
 .. math::
 
@@ -491,7 +491,7 @@ The angle :math:`\varepsilon` that turns the lift is the one induced at the quar
 	B_{\nu n} = \frac{1}{2(1 + N)} \sum_{k=1}^N \frac{k\sin(k\phi_n)\sin(k\phi_\nu)}{\sin(\phi_\nu)}
 		- \frac{1}{4M}\sum_{\mu=0}^{M-1}\frac{h_n(\phi_\mu)}{y}\left[\frac{L}{\sqrt{L^2 + A_\nu^2 y^2}} - 1\right]
 
-The velocity a swept bound vortex induces on itself is left out here.
+The velocity a swept bound vortex induces on itself is left out here, and so is the distance :math:`\xi(\phi_\mu) - \xi(\phi_\nu)` of the trailers' starts from the station.
 
 Coupling to the Airfoils
 ^^^^^^^^^^^^^^^^^^^^^^^^

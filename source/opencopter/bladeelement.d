@@ -31,34 +31,44 @@ struct ChordwiseGust {
 	/// The mean over the chord of the upwash weighted by 1 - xi^2, whose rate
 	/// of change gives the noncirculatory lift, in global axes.
 	Vector!(4, Chunk) moment;
+	/// The mean weighted by the loading of a section at an angle of attack, which
+	/// sets the direction of the wind at its lift, in global axes.
+	Vector!(4, Chunk) turning;
 }
 
 /// Chordwise point i of num of a section, xi from -1 at the leading edge to 1
 /// at the trailing edge, and its weights in a ChordwiseGust: Gauss-Chebyshev
 /// quadrature of thin-airfoil theory's (1/pi) integral of w (1 + xi)/sqrt(1 - xi^2)
-/// and (1/pi) integral of w sqrt(1 - xi^2), for flow from the leading edge.
+/// and (1/pi) integral of w sqrt(1 - xi^2), for flow from the leading edge, and of
+/// (1/pi) integral of w (1 - xi)/sqrt(1 - xi^2), the mean over the bound vorticity
+/// of a section at an angle of attack.
 struct ChordPoint {
-	double xi, circulation_weight, moment_weight;
+	double xi, circulation_weight, moment_weight, turning_weight;
 
 	this(size_t i, size_t num) {
 		xi = std.math.cos((2.0*i + 1.0)*PI/(2.0*num));
 		circulation_weight = (1.0 + xi)/num;
 		moment_weight = (1.0 - xi*xi)/num;
+		turning_weight = (1.0 - xi)/num;
 	}
 }
 
 unittest {
 	// Exact for a polynomial upwash: a uniform one counts whole, and one that
-	// rises to 1 along the semichord counts by its value at 3/4 chord.
+	// rises to 1 along the semichord counts by its value at 3/4 chord, or at 1/4
+	// chord where it turns the lift.
 	foreach(num; 2..9) {
-		double uniform = 0, linear = 0, moment = 0;
+		double uniform = 0, linear = 0, moment = 0, turning = 0, turning_linear = 0;
 		foreach(i; 0..num) {
 			immutable p = ChordPoint(i, num);
 			uniform += p.circulation_weight;
 			linear += p.circulation_weight*p.xi;
 			moment += p.moment_weight;
+			turning += p.turning_weight;
+			turning_linear += p.turning_weight*p.xi;
 		}
 		assert(isClose(uniform, 1.0) && isClose(linear, 0.5) && isClose(moment, 0.5));
+		assert(isClose(turning, 1.0) && isClose(turning_linear, -0.5));
 	}
 }
 
@@ -91,14 +101,72 @@ ChordwiseGust chordwise_gust(F, AF)(ref F field, ref const VelocityQuery query, 
 	ChordwiseGust gust;
 	gust.velocity = Vector!(4, Chunk)(0);
 	gust.moment = Vector!(4, Chunk)(0);
+	gust.turning = Vector!(4, Chunk)(0);
 	foreach(i; 0..num) {
 		immutable point = ChordPoint(i, num);
 		auto velocity = Vector!(4, Chunk)(0);
 		foreach(k; 0..3) velocity[k][] = v[i][k][];
 		foreach(k; 0..3) gust.velocity[k][] += point.circulation_weight*velocity[k][];
 		foreach(k; 0..3) gust.moment[k][] += point.moment_weight*velocity[k][];
+		foreach(k; 0..3) gust.turning[k][] += point.turning_weight*velocity[k][];
 	}
 	return gust;
+}
+
+/++
+ +	The angle by which the wind at a section's lift is turned down from that of
+ +	u_p and u_t, whose upwash is the mean that sets the circulation: the force on
+ +	each part of the bound vorticity is normal to the wind it is in, so the
+ +	direction of the lift follows the upwash's mean over the bound vorticity, more
+ +	by upwash. In reversed flow the leading and trailing edges change places, and
+ +	u_p has that mean already.
+ +/
+Chunk gust_turning_angle(const Chunk u_p, const Chunk u_t, const Chunk upwash) @nogc nothrow @safe {
+	static import std.math;
+	Chunk angle = 0;
+	foreach(i; 0..chunk_size) {
+		if(u_t[i] > 0.0) angle[i] = std.math.atan2(u_p[i] - upwash[i], u_t[i]) - std.math.atan2(u_p[i], u_t[i]);
+	}
+	return angle;
+}
+
+unittest {
+	// A flat plate at an angle of attack, half a chord above or beside a vortex:
+	// the force along the wind is that of the wind's upwash on each part of the
+	// bound vorticity, here of 200 vortices along the chord.
+	import std.math : abs, atan;
+	import opencopter.weissingerl : lu_factor, lu_solve;
+	enum size_t N = 200;
+	immutable double alpha = 0.1, strength = 0.05;
+	foreach(place; [[0.1, 0.4], [-0.5, 0.15], [0.6, 0.4], [1.5, 0.15]]) {
+		double upwash(double x) { return strength/(2.0*PI)*(x - place[0])/((x - place[0])^^2 + place[1]^^2); }
+		auto a = new double[][](N, N);
+		auto gamma = new double[N];
+		auto pivot = new size_t[N];
+		foreach(i; 0..N) {
+			immutable double x = (i + 0.75)/N;
+			foreach(j; 0..N) a[i][j] = 1.0/(2.0*PI*(x - (j + 0.25)/N));
+			gamma[i] = alpha + upwash(x);
+		}
+		lu_factor(a, pivot);
+		lu_solve(a, pivot, gamma);
+		double lift = 0, along = 0, at_circulation = 0, at_lift = 0;
+		foreach(j; 0..N) {
+			lift += gamma[j];
+			along += gamma[j]*upwash((j + 0.25)/N);
+		}
+		foreach(i; 0..4) {
+			immutable p = ChordPoint(i, 4);
+			at_circulation += p.circulation_weight*upwash(0.5*(1.0 + p.xi));
+			at_lift += p.turning_weight*upwash(0.5*(1.0 + p.xi));
+		}
+		Chunk u_p = -at_circulation, u_t = 1.0, change = at_lift - at_circulation;
+		immutable double angle = atan(-at_circulation) + gust_turning_angle(u_p, u_t, change)[0];
+		// The loading the vortex itself adds is not in the weights.
+		assert(abs(angle + along/lift) < 0.1*abs(at_lift - at_circulation), "direction of the lift");
+		u_t = -1.0;
+		assert(gust_turning_angle(u_p, u_t, change)[0] == 0.0);
+	}
 }
 
 /// Relative velocity, inflow angle and geometric angle of attack of a section.
@@ -978,6 +1046,9 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 	foreach(ref lift; gust_lift) lift[] = 0;
 	// Pitch of the sections across the quarter-chord line, from the hub plane.
 	auto section_pitch = new Chunk[blade.chunks.length];
+	// Turn of the wind at the sections' lift from that of their circulation.
+	auto gust_turning = new Chunk[blade.chunks.length];
+	foreach(ref turning; gust_turning) turning[] = 0;
 
 	foreach(chunk_idx; 0..blade.chunks.length) {
 		immutable Chunk cos_sweep = cos(blade.chunks[chunk_idx].sweep);
@@ -999,12 +1070,14 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 
 		auto wake_global_vel = Vector!(4, Chunk)(0);
 		auto global_gust_moment = Vector!(4, Chunk)(0);
+		auto global_gust_turning = Vector!(4, Chunk)(0);
 		if(chord_samples > 1) {
 			immutable Chunk chord = blade.chunks[chunk_idx].chord[]*rotor.radius;
 			immutable Chunk pitch = pitch_val + twist[];
 			auto gust = chordwise_gust(field, query, aero_frame, x, y, z, chord, pitch, rotation_sign, chord_samples);
 			wake_global_vel = gust.velocity;
 			global_gust_moment = gust.moment;
+			foreach(k; 0..3) global_gust_turning[k][] = gust.turning[k][] - gust.velocity[k][];
 			if(track_interactions) track_blade_vortex_interactions(wake, x, y, z, ac_state, rotor_idx, blade_idx, chunk_idx, own_trailer_skip);
 		} else {
 			wake_global_vel = field.velocity_at(query, x, y, z, Sources.rotor_trailed);
@@ -1083,6 +1156,9 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 		section_pitch[chunk_idx][] = theta[];
 		immutable SectionKinematics kinematics = section_kinematics(u_p_air, u_t, theta, u_p_flap);
 		immutable Chunk u_p = kinematics.u_p;
+
+		immutable Chunk turning_upwash = (aero_frame.to_local*global_gust_turning).dot(axes.normal)[]/tip_speed;
+		gust_turning[chunk_idx] = gust_turning_angle(u_p, u_t, turning_upwash);
 
 		blade_state.chunks[chunk_idx].u_p[] = u_p[];
 		blade_state.chunks[chunk_idx].u_t[] = u_t[];
@@ -1167,9 +1243,10 @@ void compute_blade_properties(BG, BS, RG, RIS, RS, AS, W)   (auto ref BG blade, 
 		// not that angle: it has the downwash at the three-quarter chord,
 		// where the circulation is set and the trailers act more strongly,
 		// and the pitch rate, which changes the circulation but not the
-		// direction of the wind.
+		// direction of the wind. Likewise the trailed vortices' velocity, which
+		// varies over the chord, is taken by its mean over the bound vorticity.
 		immutable Chunk near_wake_wash = blade_state.circulation_model.quarter_chord_wash[chunk_idx*chunk_size..(chunk_idx + 1)*chunk_size];
-		immutable Chunk aoa_wind = blade_state.chunks[chunk_idx].aoa[] - near_wake_wash[];
+		immutable Chunk aoa_wind = blade_state.chunks[chunk_idx].aoa[] - near_wake_wash[] - gust_turning[chunk_idx][];
 		immutable SectionForces forces = section_forces(u_p, u_t, af_coefficients.C_l, yawed.C_d, blade.chunks[chunk_idx].chord, section_pitch[chunk_idx], aoa_wind);
 		immutable Chunk dC_L = forces.dC_L;
 		immutable Chunk dC_D = forces.dC_D;

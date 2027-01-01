@@ -388,7 +388,8 @@ struct WeissingerL(ArrayContainer AC) {
 				// what it does far downstream, which "first" below integrates
 				// exactly; the kernel left over is the missing far end's,
 				// L/sqrt(L^2 + A^2 (y - eta)^2) - 1. The bound vortex, straight
-				// here, adds nothing: a swept blade's own is left out.
+				// here, adds nothing: a swept blade's own is left out, and so is
+				// the offset of its trailers' starts from the station.
 				double far_end(double eta) {
 					immutable double L = trailer_length(eta);
 					if(L == double.infinity) return 0;
