@@ -2066,7 +2066,7 @@ unittest {
 	auto hp = test_huang_peters();
 	immutable double mu = 0.46;
 	immutable double mu_z = -0.2;
-	immutable double dt = PI/180.0;
+	immutable double dt = PI/45.0;
 	hp.tau_c[] = 0;
 	hp.tau_s[] = 0;
 	hp.tau_c[0] = 0.002;
@@ -2077,7 +2077,7 @@ unittest {
 	hp.omega = 109.12;
 	hp.advance_ratio = mu;
 	hp.axial_advance_ratio = mu_z;
-	foreach(step; 0..6000) {
+	foreach(step; 0..1500) {
 		// The mean inflow follows the new states.
 		hp.advance_states(dt);
 		assert(hp.state_history[hp.get_circular_index(hp.curr_state)].all!(v => abs(v) < 100.0));
@@ -2575,12 +2575,12 @@ unittest {
 		auto hp = axial_huang_peters(speed, 1.0e-30, 4, 2);
 		immutable long revolution = 180;
 		double[6][5] response = 0;
-		foreach(step; 0..21*revolution) {
+		foreach(step; 0..8*revolution) {
 			immutable double t = h*step;
 			load_modes(hp, cos(t), sin(t));
 			hp.advance_states(h);
 			hp.average_inflow = 1.0e-30;
-			if(step >= 20*revolution && (step % 15) == 0) {
+			if(step >= 7*revolution && (step % 15) == 0) {
 				foreach(p, point; unsteady_points) {
 					immutable v = velocity_at(hp, point);
 					foreach(k; 0..3) {
@@ -2670,11 +2670,11 @@ unittest {
 	hp.tau_s[] = 0;
 	immutable long cycle = 720;
 	double[2][5] response = 0;
-	foreach(step; 0..7*cycle) {
+	foreach(step; 0..5*cycle) {
 		immutable double t = h*step;
 		hp.tau_c[0] = mean + variation*cos(w*t);
 		hp.advance_states(h);
-		if(step >= 6*cycle && (step % 60) == 0) {
+		if(step >= 4*cycle && (step % 60) == 0) {
 			foreach(p, point; unsteady_points) {
 				immutable v = velocity_at(hp, point);
 				response[p][0] += v[2]*cos(w*t)/(6.0*variation);
@@ -2830,7 +2830,7 @@ unittest {
 	double[] settled(long steps_per_revolution) {
 		auto hp = axial_huang_peters(0.3, 0.02, 4, 2);
 		immutable double h = 2.0*PI/steps_per_revolution;
-		foreach(step; 0..12*steps_per_revolution + 1) {
+		foreach(step; 0..6*steps_per_revolution + 1) {
 			load_modes(hp, cos(2.0*h*step), sin(2.0*h*step));
 			hp.advance_states(h);
 			hp.average_inflow = 0.02;

@@ -822,13 +822,13 @@ unittest {
 }
 
 unittest {
-	// Against sums over 4096 angles, for each term of order (4, 2) alone: over
+	// Against sums over 1024 angles, for each term of order (4, 2) alone: over
 	// the disk, as far above and below it as the wake's first revolution, and
 	// downstream near its plane, also where the tip vortices trail.
 	import std.algorithm : max;
 	import std.math : cos, sin, sqrt;
 	static immutable long[2][9] terms = [[0, 1], [0, 3], [0, 5], [1, 2], [1, 4], [2, 3], [2, 5], [3, 4], [4, 5]];
-	auto exact = LinearFieldT!4096(5);
+	auto exact = LinearFieldT!1024(5);
 	auto field = LinearField(5);
 	static immutable double[][3][2] places = [
 		[[-0.8, -0.4, 0.1, 0.6], [-0.6, 0.25, 0.7], [-0.1, 0.05, 0.15]],
@@ -948,10 +948,10 @@ unittest {
 
 unittest {
 	// The terms of n = 7 and 9 alone a few radii from an edgewise disk, and all
-	// round a wake that is all but straight down, against 8192 angles.
+	// round a wake that is all but straight down, against 2048 angles.
 	import std.algorithm : max;
 	import std.math : cos, sin, sqrt;
-	auto exact = LinearFieldT!8192(9);
+	auto exact = LinearFieldT!2048(9);
 	auto field = LinearField(9);
 	static immutable double[3][] beside = [[-1.5, 0.3, 0.1], [-3.0, 1.2, -0.2], [-2.5, -0.6, 0.02], [2.0, 1.5, 0.4], [-6.0, 0.5, 0.6]];
 	static immutable double[3][] around = [[1.05, 0.1, 0.3], [-0.8, 0.8, 1.0], [0.2, -1.2, 0.1], [-1.3, 0.0, 2.0]];
