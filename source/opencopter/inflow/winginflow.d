@@ -168,9 +168,13 @@ class WingInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 
         
         foreach(wp_idx, wing_part; wing.wing_parts){
+            // Parts come as left and right halves. One alone, or one whose other
+            // half has another shape, is solved as if that were its mirror image.
+            size_t other = wp_idx^1;
+            if(other >= wing.wing_parts.length || !same_planform(wing.wing_parts[wp_idx], wing.wing_parts[other])) other = wp_idx;
             foreach(chord_idx;0..num_chord_pt){
                 foreach(ch_idx; 0..num_span_chunks){
-                    wing_state.wing_part_states[wp_idx].circulation_model.compute_d_gamma_coefficients(wing_lift_surf, wing_state.wing_part_states[wp_idx], wp_idx, ch_idx, chord_idx);
+                    wing_state.wing_part_states[wp_idx].circulation_model.compute_d_gamma_coefficients(wing_lift_surf, wing_state.wing_part_states[wp_idx], wing_state.wing_part_states[other], wp_idx, ch_idx, chord_idx);
                 }
             }
 
@@ -187,6 +191,11 @@ class WingInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
                 }
             }
         }
+    }
+
+    private static bool same_planform(WP)(auto ref WP a, auto ref WP b) {
+        return isClose(a.wing_span, b.wing_span) && isClose(a.wing_root_chord, b.wing_root_chord) && isClose(a.wing_tip_chord, b.wing_tip_chord)
+            && isClose(a.le_sweep_angle, b.le_sweep_angle, 1.0e-9, 1.0e-9);
     }
 
     override void update_wing_dC_L(WingStateT!AC wing_state){
@@ -325,7 +334,7 @@ version(unittest) private {
 		WingState state;
 	}
 
-	TestWing* solve_test_wing(size_t parts, Location loc, double sweep, double root_speed = test_V) {
+	TestWing* solve_test_wing(size_t parts, Location loc, double sweep, double root_speed = test_V, double left_alpha = test_alpha) {
 		auto w = new TestWing;
 		w.wing = WingGeometry(parts, Vec3(0, 0, 0), 0.6);
 		w.wing.frame = new Frame(Vec3(1, 0, 0), 0, Vec3(0, 0, 0), null, "wing", FrameType.wing);
@@ -349,9 +358,9 @@ version(unittest) private {
 		auto input = new WingInputState;
 		auto inflow = new WingInflow(&w.wing, input, &w.surface);
 		w.state = WingState(parts, test_M, test_N, w.wing, inflow);
-		foreach(ref part_state; w.state.wing_part_states) {
+		foreach(wp, ref part_state; w.state.wing_part_states) {
 			foreach(idx, ref ctrl; part_state.ctrl_chunks) {
-				ctrl.ctrl_pt_aoa[] = test_alpha;
+				ctrl.ctrl_pt_aoa[] = parts > 1 && wp%2 == 0 ? left_alpha : test_alpha;
 				// The inboard quarter of each part may be in a slipstream.
 				ctrl.ctrl_pt_ut[] = idx%(test_M/chunk_size) == 0 ? root_speed : test_V;
 				ctrl.ctrl_pt_up[] = 0;
@@ -418,5 +427,37 @@ unittest {
 		assert(abs(from_right.v_x[k] - from_left.v_x[k]) < 1.0e-12);
 		assert(abs(from_right.v_y[k] + from_left.v_y[k]) < 1.0e-12);
 		assert(abs(from_right.v_z[k] - from_left.v_z[k]) < 1.0e-12);
+	}
+}
+
+unittest {
+	// The halves act on each other, also where they meet different flows: the lift
+	// of each half, over that of the whole wing's area, against an independent 80 x 8
+	// horseshoe lattice. Solved as if mirrored, the half at no angle had no lift.
+	double[2] halves(double left_alpha) {
+		auto w = solve_test_wing(2, Location.left, 0, test_V, left_alpha);
+		double[2] lift = 0;
+		foreach(wp; 0..2) foreach(ch; 0..test_M/chunk_size) foreach(k; 0..chunk_size) {
+			auto filament = &w.surface.wing_part_lift_surf[wp].spanwise_filaments[0];
+			immutable double inner = k > 0 ? filament.chunks[ch].y[k - 1] : ch > 0 ? filament.chunks[ch - 1].y[$ - 1] : 0.0;
+			lift[wp] -= w.state.wing_part_states[wp].chunks[ch].dC_L[k]*w.wing.wing_parts[wp].chunks[ch].chord[k]*abs(filament.chunks[ch].y[k] - inner)/(0.6*0.45);
+		}
+		return lift;
+	}
+	immutable both = halves(test_alpha), one = halves(0.0), opposite = halves(-test_alpha);
+	assert(both[0] == both[1]);
+	assert(abs(one[0]/0.0345 - 1.0) < 0.02 && abs(one[1]/0.1478 - 1.0) < 0.01, text(one));
+	assert(abs(opposite[0]/-0.1133 - 1.0) < 0.01 && abs(opposite[1]/0.1133 - 1.0) < 0.01, text(opposite));
+
+	// The lattice with these strengths lets no flow through either half.
+	auto w = solve_test_wing(2, Location.left, 20, test_V, 0.0);
+	foreach(wp; 0..2) foreach(ci; 0..test_N) foreach(ch; 0..test_M/chunk_size) {
+		auto ctrl = w.wing.wing_parts[wp].ctrl_chunks[ci*(test_M/chunk_size) + ch];
+		auto induced = compute_wing_induced_vel(w.surface, ctrl.ctrl_pt_x, ctrl.ctrl_pt_y, ctrl.ctrl_pt_z);
+		foreach(k; 0..chunk_size) {
+			if(ch == 0 && k == 0) continue; // on the root trailing legs
+			immutable double want = wp == 0 ? 0.0 : test_V*sin(test_alpha);
+			assert(abs(induced.v_z[k] - want) < 0.02*test_V*sin(test_alpha));
+		}
 	}
 }

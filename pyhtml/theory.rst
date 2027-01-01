@@ -626,7 +626,7 @@ A blade takes the velocity of all the filaments of all the rotors and of the oth
 Wings
 -----
 
-A wing is a vortex lattice, with the chordwise stations of Lan :cite:p:`lan_quasi-vortex-lattice_1974`, solved at each step in the flow of the rotors' filaments, the other wings, the fuselage and the freestream. Its trailing legs are straight and end two spans behind it: a wing leaves no wake that moves. It acts on the blades, the rotors' wakes, the other wings and the fuselage, but not on the inflow models' loads or mass flow.
+A wing is a vortex lattice, with the chordwise stations of Lan :cite:p:`lan_quasi-vortex-lattice_1974`, solved at each step in the flow of the rotors' filaments, the other wings, the fuselage and the freestream. The left and right halves are solved together, as the sum of a symmetric and an antisymmetric circulation; for the latter, which has no downwash at the center of the wing, the equations there are that the circulation is zero. Its trailing legs are straight and end two spans behind it: a wing leaves no wake that moves. It acts on the blades, the rotors' wakes, the other wings and the fuselage, but not on the inflow models' loads or mass flow.
 
 Fuselage
 --------
