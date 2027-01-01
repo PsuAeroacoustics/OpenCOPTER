@@ -43,7 +43,7 @@ import std.algorithm;
 import std.array;
 import std.conv : to;
 import std.exception : enforce;
-import std.math : abs, fmod, PI;
+import std.math : abs, fmod, isFinite, PI;
 import std.string : fromStringz;
 import std.traits : isBasicType;
 import std.string : toStringz;
@@ -130,6 +130,7 @@ struct OC_WingLiftSurf           {}
 struct OC_WingPartGeometry       {}
 struct OC_WingState              {}
 struct OC_VtkRotor               {}
+struct OC_VtkRotorSurface        {}
 struct OC_VtkWing                {}
 struct OC_VtkWake                {}
 struct OC_VtkWingWake            {}
@@ -290,6 +291,19 @@ extern(C) void oc_frame_set_rotation(OC_Frame* frame, OC_Vec3 axis, double angle
 extern(C) void oc_frame_translate(OC_Frame* frame, OC_Vec3 translation) {
     auto f = cast(Frame*)frame;
     if (f !is null) f.translate(oc_vec3_to_vec3(translation));
+}
+
+extern(C) void oc_frame_set_local_position(OC_Frame* frame, OC_Vec3 pos) {
+    auto f = cast(Frame*)frame;
+    if (f !is null) {
+        auto d_pos = oc_vec3_to_vec3(pos);
+        f.local_position(d_pos);
+    }
+}
+
+extern(C) void oc_frame_set_local_position_xyz(OC_Frame* frame, double x, double y, double z) {
+    auto f = cast(Frame*)frame;
+    if (f !is null) f.local_position(x, y, z);
 }
 
 extern(C) void oc_frame_update(OC_Frame* frame, const OC_Mat4* parent_global_mat) {
@@ -488,6 +502,19 @@ extern(C) OC_AircraftInputState* oc_aircraft_input_state_create(size_t num_rotor
     return cast(OC_AircraftInputState*)input;
 }
 
+extern(C) OC_AircraftInputState* oc_aircraft_input_state_create_with_chunks(
+    size_t num_rotors, size_t* num_blades, size_t num_wings, size_t* num_chunks
+) {
+    auto input = new AircraftInputState(
+        num_rotors,
+        num_blades[0..num_rotors],
+        num_wings,
+        num_chunks[0..num_rotors]
+    );
+    GC.addRoot(input);
+    return cast(OC_AircraftInputState*)input;
+}
+
 extern(C) void oc_aircraft_input_state_destroy(OC_AircraftInputState* input) {
     if (input !is null) GC.removeRoot(cast(AircraftInputState*)input);
 }
@@ -577,6 +604,15 @@ extern(C) void oc_rotor_state_set_C_Q(OC_RotorState* state, double C_Q) {
     if (s !is null) (*s).C_Q = C_Q;
 }
 
+extern(C) void oc_rotor_state_get_C_Mx(const OC_RotorState* state, double* result_out) {
+    auto s = cast(const(RotorState)*)state;
+    if (s !is null && result_out !is null) *result_out = (*s).C_Mx;
+}
+extern(C) void oc_rotor_state_get_C_My(const OC_RotorState* state, double* result_out) {
+    auto s = cast(const(RotorState)*)state;
+    if (s !is null && result_out !is null) *result_out = (*s).C_My;
+}
+
 extern(C) void oc_aircraft_state_get_rotor_C_T(const OC_AircraftState* state, size_t rotor_idx, double* result_out) {
     auto s = cast(const(AircraftState)*)state;
     if (s !is null && result_out !is null && rotor_idx < (*s).rotor_states.length) *result_out = (*s).rotor_states[rotor_idx].C_T;
@@ -639,10 +675,10 @@ extern(C) void oc_blade_state_fill_dC_Db(const OC_BladeState* bs, double* data, 
     auto b = cast(const(BladeState)*)bs; if (b !is null && data !is null) (*b).get_state_array!"dC_Db"(data[0..len]);
 }
 extern(C) void oc_blade_state_fill_dC_Db_profile(const OC_BladeState* bs, double* data, size_t len) {
-    auto b = cast(const(BladeState)*)bs; if (b !is null && data !is null) (*b).get_state_array!"dynamic_dC_Db_profile"(data[0..len]);
+    auto b = cast(const(BladeState)*)bs; if (b !is null && data !is null) (*b).get_state_array!"dC_Db_profile"(data[0..len]);
 }
 extern(C) void oc_blade_state_fill_dC_Db_induced(const OC_BladeState* bs, double* data, size_t len) {
-    auto b = cast(const(BladeState)*)bs; if (b !is null && data !is null) (*b).get_state_array!"dynamic_dC_Db_induced"(data[0..len]);
+    auto b = cast(const(BladeState)*)bs; if (b !is null && data !is null) (*b).get_state_array!"dC_Db_induced"(data[0..len]);
 }
 extern(C) void oc_blade_state_fill_dynamic_dC_Db_profile(const OC_BladeState* bs, double* data, size_t len) {
     auto b = cast(const(BladeState)*)bs; if (b !is null && data !is null) (*b).get_state_array!"dynamic_dC_Db_profile"(data[0..len]);
@@ -680,6 +716,9 @@ extern(C) void oc_blade_state_fill_dC_Mz(const OC_BladeState* bs, double* data, 
 extern(C) void oc_blade_state_fill_dC_My(const OC_BladeState* bs, double* data, size_t len) {
     auto b = cast(const(BladeState)*)bs; if (b !is null && data !is null) (*b).get_state_array!"dC_My"(data[0..len]);
 }
+extern(C) void oc_blade_state_fill_dC_M(const OC_BladeState* bs, double* data, size_t len) {
+    auto b = cast(const(BladeState)*)bs; if (b !is null && data !is null) (*b).get_state_array!"dC_M"(data[0..len]);
+}
 extern(C) void oc_blade_state_fill_u_p(const OC_BladeState* bs, double* data, size_t len) {
     auto b = cast(const(BladeState)*)bs; if (b !is null && data !is null) (*b).get_state_array!"u_p"(data[0..len]);
 }
@@ -688,6 +727,12 @@ extern(C) void oc_blade_state_fill_dynamic_u_p(const OC_BladeState* bs, double* 
 }
 extern(C) void oc_blade_state_fill_u_t(const OC_BladeState* bs, double* data, size_t len) {
     auto b = cast(const(BladeState)*)bs; if (b !is null && data !is null) (*b).get_state_array!"u_t"(data[0..len]);
+}
+extern(C) void oc_blade_state_fill_u_r(const OC_BladeState* bs, double* data, size_t len) {
+    auto b = cast(const(BladeState)*)bs; if (b !is null && data !is null) (*b).get_state_array!"u_r"(data[0..len]);
+}
+extern(C) void oc_blade_state_fill_dC_R(const OC_BladeState* bs, double* data, size_t len) {
+    auto b = cast(const(BladeState)*)bs; if (b !is null && data !is null) (*b).get_state_array!"dC_R"(data[0..len]);
 }
 extern(C) void oc_blade_state_fill_aoa(const OC_BladeState* bs, double* data, size_t len) {
     auto b = cast(const(BladeState)*)bs; if (b !is null && data !is null) (*b).get_state_array!"aoa"(data[0..len]);
@@ -743,6 +788,12 @@ extern(C) double oc_blade_state_get_C_L(const OC_BladeState* bs) {
 }
 extern(C) double oc_blade_state_get_C_D(const OC_BladeState* bs) {
     auto b = cast(const(BladeState)*)bs; if (b !is null) return (*b).C_D; return 0.0;
+}
+extern(C) double oc_blade_state_get_C_Db(const OC_BladeState* bs) {
+    auto b = cast(const(BladeState)*)bs; if (b !is null) return (*b).C_Db; return 0.0;
+}
+extern(C) double oc_blade_state_get_C_R(const OC_BladeState* bs) {
+    auto b = cast(const(BladeState)*)bs; if (b !is null) return (*b).C_R; return 0.0;
 }
 
 // ========================================================================
@@ -860,9 +911,23 @@ extern(C) const(OC_Mat4*) oc_inflow_get_inverse_global_frame(OC_Inflow* inflow) 
     }
     return null;
 }
+/**
+ * Advance one inflow model by dt. A model may refuse the step, as the
+ * Huang-Peters model does when its states diverge; they are then
+ * not to be used, and oc_simulation_last_error() describes it (empty after a
+ * step that was taken).
+ */
 extern(C) void oc_inflow_update(OC_Inflow* inflow, OC_AircraftState* ac_state, OC_Wake* wake, double dt) {
     auto i = cast(Inflow)inflow; auto s = cast(AircraftState*)ac_state; auto w = cast(Wake*)wake;
-    if (i !is null && s !is null && w !is null) i.update(*s, *w, dt);
+    if (i !is null && s !is null && w !is null) {
+        try {
+            i.update(*s, *w, dt);
+        } catch (Exception ex) {
+            simulation_last_error = ex.msg.idup ~ "\0";
+            return;
+        }
+        simulation_last_error = "\0";
+    }
 }
 
 extern(C) void oc_inflow_at(OC_Inflow* inflow, const double* x, const double* y, const double* z, double* result_out, size_t len) {
@@ -971,6 +1036,54 @@ extern(C) OC_RotorGeometry* oc_aircraft_get_rotor(OC_Aircraft* ac, size_t rotor_
         return cast(OC_RotorGeometry*)&a.rotors[rotor_idx];
     }
     return null;
+}
+
+extern(C) struct OC_NearWakeSettings {
+    int model;
+    double angle;
+    size_t num_trailers;
+    double inboard_core_radius;
+    double tolerance;
+    size_t max_iterations;
+    double shed_core_radius;
+    int reversed_tip_vortex;
+    size_t sheet_filaments;
+    size_t chord_samples;
+    double far_wake_distance;
+}
+
+private OC_NearWakeSettings to_oc_near_wake(const NearWakeSettings s) {
+    return OC_NearWakeSettings(cast(int)s.model, s.angle, s.num_trailers, s.inboard_core_radius, s.tolerance, s.max_iterations, s.shed_core_radius, s.reversed_tip_vortex ? 1 : 0,
+        s.sheet_filaments, s.chord_samples, s.far_wake_distance);
+}
+
+extern(C) OC_NearWakeSettings oc_near_wake_settings_default() {
+    return to_oc_near_wake(NearWakeSettings());
+}
+
+extern(C) OC_NearWakeSettings oc_blade_geometry_get_near_wake(const OC_BladeGeometry* geom) {
+    auto g = cast(const(BladeGeometry)*)geom;
+    return g is null ? oc_near_wake_settings_default() : to_oc_near_wake(g.near_wake);
+}
+
+extern(C) int oc_blade_geometry_set_near_wake(OC_BladeGeometry* geom, const OC_NearWakeSettings* settings) {
+    auto g = cast(BladeGeometry*)geom;
+    if (g is null || settings is null) return -1;
+    immutable converted = NearWakeSettings(cast(BoundCirculationModel)settings.model, settings.angle, settings.num_trailers,
+        settings.inboard_core_radius, settings.tolerance, settings.max_iterations, settings.shed_core_radius,
+        settings.reversed_tip_vortex != 0, settings.sheet_filaments, settings.chord_samples, settings.far_wake_distance);
+    if (!converted.valid()) return -1;
+    g.near_wake = converted;
+    return 0;
+}
+
+extern(C) int oc_blade_geometry_set_root_drag(OC_BladeGeometry* geom, double r_start, double c_d, double chord) {
+    auto g = cast(BladeGeometry*)geom;
+    if (g is null) return -1;
+    immutable settings = RootDrag(r_start, c_d, chord);
+    if (!settings.valid()) return -1;
+    g.root_drag = settings;
+    return 0;
 }
 
 /**
@@ -1128,16 +1241,44 @@ extern(C) void oc_wing_set_vortex_geometry(OC_WingLiftSurf* lift_surf, OC_WingGe
 //  Simulation API
 // ========================================================================
 
-extern(C) void oc_simulation_step(OC_AircraftState* ac_state, OC_Aircraft* aircraft,
+// Thread-local, NUL-terminated; empty after a successful step.
+private string simulation_last_error = "\0";
+
+/**
+ * Advance the simulation one step. Returns 0 on success, -1 for a null
+ * argument, and 1 when the step failed, for instance a near-wake circulation
+ * solve that did not converge; oc_simulation_last_error() then describes it.
+ * When a blade's circulation solve fails, the step has not updated the wake
+ * history or the inflow, and its blade and rotor loads must not be used.
+ * When the fuselage's solve fails (a wake velocity at a panel that is not
+ * finite: the wake has diverged), or an inflow model refuses the step (the
+ * Huang-Peters states have diverged), the wake has already moved and the
+ * run cannot be continued.
+ */
+extern(C) int oc_simulation_step(OC_AircraftState* ac_state, OC_Aircraft* aircraft,
                                     OC_AircraftInputState* ac_input_state, OC_WakeHistory* wake_history,
                                     const OC_Atmosphere* atmo, size_t iteration, double dt,
                                     int track_bwi_events, int converged) {
     auto s = cast(AircraftState*)ac_state; auto a = cast(Aircraft*)aircraft;
     auto i = cast(AircraftInputState*)ac_input_state; auto h = cast(WakeHistory*)wake_history;
-    if (s !is null && a !is null && i !is null && h !is null && atmo !is null) {
-        immutable Atmosphere atmo_val = Atmosphere(atmo.density, atmo.dynamic_viscosity, atmo.speed_of_sound);
-        step(*s, *a, *i, *h, atmo_val, iteration, dt, track_bwi_events != 0, converged != 0);
+    if (s is null || a is null || i is null || h is null || atmo is null) {
+        simulation_last_error = "oc_simulation_step: null argument\0";
+        return -1;
     }
+    immutable Atmosphere atmo_val = Atmosphere(atmo.density, atmo.dynamic_viscosity, atmo.speed_of_sound);
+    try {
+        step(*s, *a, *i, *h, atmo_val, iteration, dt, track_bwi_events != 0, converged != 0);
+    } catch (Exception ex) {
+        simulation_last_error = ex.msg.idup ~ "\0";
+        return 1;
+    }
+    simulation_last_error = "\0";
+    return 0;
+}
+
+/// Description of the last oc_simulation_step failure on this thread; empty if it succeeded.
+extern(C) const(char)* oc_simulation_last_error() {
+    return simulation_last_error.ptr;
 }
 
 extern(C) void oc_basic_aircraft_rotor_dynamics(OC_AircraftInputState* input, double dt) {
@@ -1212,6 +1353,34 @@ extern(C) void oc_write_rotor_vtu(const(char)* filename, size_t iteration, size_
     // VtkRotor is a D class (reference type) - pass directly, no dereference needed
     write_rotor_vtu(fname, iteration, rotor_idx, v, rs, *rg);
 }
+/**
+ * oc_build_vtu_rotor_surface - Set up the surface of a rotor's blades.
+ * contour_x holds num_contour chordwise positions around a section, contour_z one
+ * height for each of them, for each element of each blade, points fastest.
+ * Returns null if an argument is null or num_z doesn't match.
+ */
+extern(C) OC_VtkRotorSurface* oc_build_vtu_rotor_surface(OC_RotorGeometry* rotor, const(double)* contour_x, size_t num_contour,
+                                                          const(double)* contour_z, size_t num_z) {
+    auto r = cast(RotorGeometry*)rotor;
+    if (r is null || contour_x is null || contour_z is null || num_contour < 3 || r.blades.length == 0) return null;
+    if (num_z != num_contour*r.blades.length*r.blades[0].chunks.length*chunk_size) return null;
+    auto surface = build_base_vtu_rotor_surface(*r, contour_x[0..num_contour].dup, contour_z[0..num_z].dup);
+    GC.addRoot(cast(void*)surface);
+    return cast(OC_VtkRotorSurface*)surface;
+}
+
+/** oc_write_rotor_surface_vtu - Write the surface of a rotor's blades, where they are now. */
+extern(C) void oc_write_rotor_surface_vtu(const(char)* filename, size_t iteration, size_t rotor_idx, OC_VtkRotorSurface* surface,
+                                           OC_AircraftState* ac_state, OC_RotorGeometry* rotor_geom) {
+    auto fname = (filename !is null) ? fromStringz(filename).idup : "";
+    auto v = cast(VtkRotorSurface)surface;
+    auto s = cast(AircraftState*)ac_state;
+    auto rg = cast(RotorGeometry*)rotor_geom;
+    if (v is null || s is null || rg is null || rotor_idx >= (*s).rotor_states.length) return;
+    write_rotor_surface_vtu(fname, iteration, rotor_idx, v, (*s).rotor_states[rotor_idx], *rg);
+}
+extern(C) void oc_vtk_rotor_surface_destroy(OC_VtkRotorSurface* vtk) { if (vtk !is null) GC.removeRoot(cast(void*)vtk); }
+
 /**
  * oc_write_rotors_vtu - Write all rotors' VTU files in a batch.
  * Iterates over the provided VtkRotor array and delegates to the
@@ -1363,6 +1532,17 @@ extern(C) double oc_rotor_input_get_angular_accel(OC_RotorInputState* input) {
     return 0.0;
 }
 
+extern(C) void oc_rotor_input_set_flap_hinge_offset(OC_RotorInputState* input, double offset) {
+    auto i = cast(RotorInputState*)input;
+    if (i !is null) i.flap_hinge_offset = offset;
+}
+
+extern(C) double oc_rotor_input_get_flap_hinge_offset(OC_RotorInputState* input) {
+    auto i = cast(RotorInputState*)input;
+    if (i !is null) return i.flap_hinge_offset;
+    return 0.0;
+}
+
 extern(C) void oc_rotor_input_set_azimuth(OC_RotorInputState* input, double azimuth) {
     auto i = cast(RotorInputState*)input;
     if (i !is null) i.azimuth = azimuth;
@@ -1429,6 +1609,166 @@ extern(C) void oc_rotor_input_get_blade_flapping_rate(const OC_RotorInputState* 
 }
 
 // ========================================================================
+//  BladeInputState per-blade scalar setters/getters
+//  These write to blade_inputs[blade_idx].<field>, overriding the
+//  legacy per-blade arrays via the double.infinity sentinel mechanism.
+// ========================================================================
+
+extern(C) void oc_rotor_input_set_blade_input_pitch(OC_RotorInputState* input, size_t blade_idx, double pitch) {
+    auto i = cast(RotorInputState*)input;
+    if (i !is null && i.blade_inputs.length > blade_idx)
+        i.blade_inputs[blade_idx].pitch = pitch;
+}
+
+extern(C) double oc_rotor_input_get_blade_input_pitch(const OC_RotorInputState* input, size_t blade_idx) {
+    auto i = cast(const(RotorInputState)*)input;
+    if (i !is null && (*i).blade_inputs.length > blade_idx)
+        return (*i).blade_inputs[blade_idx].pitch;
+    return double.infinity;
+}
+
+extern(C) void oc_rotor_input_set_blade_input_flapping(OC_RotorInputState* input, size_t blade_idx, double flapping) {
+    auto i = cast(RotorInputState*)input;
+    if (i !is null && i.blade_inputs.length > blade_idx)
+        i.blade_inputs[blade_idx].flapping = flapping;
+}
+
+extern(C) double oc_rotor_input_get_blade_input_flapping(const OC_RotorInputState* input, size_t blade_idx) {
+    auto i = cast(const(RotorInputState)*)input;
+    if (i !is null && (*i).blade_inputs.length > blade_idx)
+        return (*i).blade_inputs[blade_idx].flapping;
+    return double.infinity;
+}
+
+extern(C) void oc_rotor_input_set_blade_input_flapping_rate(OC_RotorInputState* input, size_t blade_idx, double rate) {
+    auto i = cast(RotorInputState*)input;
+    if (i !is null && i.blade_inputs.length > blade_idx)
+        i.blade_inputs[blade_idx].flapping_rate = rate;
+}
+
+extern(C) double oc_rotor_input_get_blade_input_flapping_rate(const OC_RotorInputState* input, size_t blade_idx) {
+    auto i = cast(const(RotorInputState)*)input;
+    if (i !is null && (*i).blade_inputs.length > blade_idx)
+        return (*i).blade_inputs[blade_idx].flapping_rate;
+    return double.infinity;
+}
+
+extern(C) void oc_rotor_input_set_blade_input_pitch_rate(OC_RotorInputState* input, size_t blade_idx, double rate) {
+    auto i = cast(RotorInputState*)input;
+    if (i !is null && i.blade_inputs.length > blade_idx)
+        i.blade_inputs[blade_idx].pitch_rate = rate;
+}
+
+extern(C) double oc_rotor_input_get_blade_input_pitch_rate(const OC_RotorInputState* input, size_t blade_idx) {
+    auto i = cast(const(RotorInputState)*)input;
+    if (i !is null && (*i).blade_inputs.length > blade_idx)
+        return (*i).blade_inputs[blade_idx].pitch_rate;
+    return 0.0;
+}
+
+extern(C) void oc_rotor_input_set_blade_input_r0(OC_RotorInputState* input, size_t blade_idx, double r0) {
+    auto i = cast(RotorInputState*)input;
+    if (i !is null && i.blade_inputs.length > blade_idx)
+        i.blade_inputs[blade_idx].r_0 = r0;
+}
+
+extern(C) double oc_rotor_input_get_blade_input_r0(const OC_RotorInputState* input, size_t blade_idx) {
+    auto i = cast(const(RotorInputState)*)input;
+    if (i !is null && (*i).blade_inputs.length > blade_idx)
+        return (*i).blade_inputs[blade_idx].r_0;
+    return double.infinity;
+}
+
+// ========================================================================
+//  BladeInputState per-station array zero-copy accessors
+//  Returns a mutable pointer to the contiguous double[] backing the
+//  Chunk[num_chunks] storage. Chunk = double[chunk_size] where
+//  chunk_size is a compile-time constant (typically 8).
+//
+//  The pointer is valid for the lifetime of the RotorInputState object.
+//  Writing through the pointer directly modifies the D-internal state.
+//  Returns null if blade_idx is out of bounds or the array is unallocated.
+// ========================================================================
+
+extern(C) double* oc_rotor_input_get_blade_flap_deflection_ref(OC_RotorInputState* input, size_t blade_idx, size_t* out_len) {
+    auto i = cast(RotorInputState*)input;
+    if (i !is null && out_len !is null && i.blade_inputs.length > blade_idx) {
+        immutable n = i.blade_inputs[blade_idx].flap_deflection.length;
+        if (n > 0) {
+            out_len[0] = n * chunk_size;
+            return cast(double*)i.blade_inputs[blade_idx].flap_deflection.ptr;
+        }
+    }
+    if (out_len !is null) out_len[0] = 0;
+    return null;
+}
+
+extern(C) double* oc_rotor_input_get_blade_lag_deflection_ref(OC_RotorInputState* input, size_t blade_idx, size_t* out_len) {
+    auto i = cast(RotorInputState*)input;
+    if (i !is null && out_len !is null && i.blade_inputs.length > blade_idx) {
+        immutable n = i.blade_inputs[blade_idx].lag_deflection.length;
+        if (n > 0) {
+            out_len[0] = n * chunk_size;
+            return cast(double*)i.blade_inputs[blade_idx].lag_deflection.ptr;
+        }
+    }
+    if (out_len !is null) out_len[0] = 0;
+    return null;
+}
+
+extern(C) double* oc_rotor_input_get_blade_twist_deflection_ref(OC_RotorInputState* input, size_t blade_idx, size_t* out_len) {
+    auto i = cast(RotorInputState*)input;
+    if (i !is null && out_len !is null && i.blade_inputs.length > blade_idx) {
+        immutable n = i.blade_inputs[blade_idx].twist_deflection.length;
+        if (n > 0) {
+            out_len[0] = n * chunk_size;
+            return cast(double*)i.blade_inputs[blade_idx].twist_deflection.ptr;
+        }
+    }
+    if (out_len !is null) out_len[0] = 0;
+    return null;
+}
+
+extern(C) double* oc_rotor_input_get_blade_twist_rate_ref(OC_RotorInputState* input, size_t blade_idx, size_t* out_len) {
+    auto i = cast(RotorInputState*)input;
+    if (i !is null && out_len !is null && i.blade_inputs.length > blade_idx) {
+        immutable n = i.blade_inputs[blade_idx].twist_rate.length;
+        if (n > 0) {
+            out_len[0] = n * chunk_size;
+            return cast(double*)i.blade_inputs[blade_idx].twist_rate.ptr;
+        }
+    }
+    if (out_len !is null) out_len[0] = 0;
+    return null;
+}
+
+extern(C) double* oc_rotor_input_get_blade_flap_velocity_ref(OC_RotorInputState* input, size_t blade_idx, size_t* out_len) {
+    auto i = cast(RotorInputState*)input;
+    if (i !is null && out_len !is null && i.blade_inputs.length > blade_idx) {
+        immutable n = i.blade_inputs[blade_idx].flap_velocity.length;
+        if (n > 0) {
+            out_len[0] = n * chunk_size;
+            return cast(double*)i.blade_inputs[blade_idx].flap_velocity.ptr;
+        }
+    }
+    if (out_len !is null) out_len[0] = 0;
+    return null;
+}
+
+extern(C) double* oc_rotor_input_get_blade_lag_velocity_ref(OC_RotorInputState* input, size_t blade_idx, size_t* out_len) {
+    auto i = cast(RotorInputState*)input;
+    if (i !is null && out_len !is null && i.blade_inputs.length > blade_idx) {
+        immutable n = i.blade_inputs[blade_idx].lag_velocity.length;
+        if (n > 0) {
+            out_len[0] = n * chunk_size;
+            return cast(double*)i.blade_inputs[blade_idx].lag_velocity.ptr;
+        }
+    }
+    if (out_len !is null) out_len[0] = 0;
+    return null;
+}
+
+// ========================================================================
 //  AircraftState accessor and setter functions
 // ========================================================================
 
@@ -1440,6 +1780,43 @@ extern(C) void oc_aircraft_state_set_freestream(OC_AircraftState* state, const O
 extern(C) void oc_aircraft_state_get_freestream(const OC_AircraftState* state, OC_Vec4* result_out) {
     auto s = cast(const(AircraftState)*)state;
     if (s !is null && result_out !is null) *result_out = vec4_to_oc_vec4((*s).freestream);
+}
+
+extern(C) int oc_aircraft_state_set_fuselage(OC_AircraftState* state, OC_Frame* frame, const(double)* corners, size_t num_panels) {
+    auto s = cast(AircraftState*)state;
+    if (s is null || frame is null || corners is null) return -1;
+    try {
+        (*s).set_fuselage(cast(Frame*)frame, corners[0..12*num_panels]);
+    } catch (Exception) {
+        return -1;
+    }
+    return 0;
+}
+
+extern(C) int oc_aircraft_state_set_fuselage_update(OC_AircraftState* state, size_t steps) {
+    auto s = cast(AircraftState*)state;
+    if (s is null || s.fuselage is null || steps == 0) return -1;
+    s.set_fuselage_update(steps);
+    return 0;
+}
+
+extern(C) size_t oc_aircraft_state_fuselage_panels(const OC_AircraftState* state) {
+    auto s = cast(AircraftState*)state;
+    return s is null || s.fuselage is null ? 0 : s.fuselage.length;
+}
+
+extern(C) int oc_aircraft_state_get_fuselage_pressures(const OC_AircraftState* state, double* pressures_out) {
+    auto s = cast(AircraftState*)state;
+    if (s is null || s.fuselage is null || pressures_out is null) return -1;
+    pressures_out[0..s.fuselage.length] = s.fuselage_pressures[];
+    return 0;
+}
+
+extern(C) int oc_aircraft_state_get_fuselage_velocities(const OC_AircraftState* state, double* velocities_out) {
+    auto s = cast(AircraftState*)state;
+    if (s is null || s.fuselage is null || velocities_out is null) return -1;
+    velocities_out[0..3*s.fuselage.length] = s.fuselage_velocities[];
+    return 0;
 }
 
 // ========================================================================
@@ -1531,6 +1908,201 @@ extern(C) OC_AirfoilModel* oc_c81_from_file(const(char)* filename) {
     return null;
 }
 
+// --- Error reporting for airfoil constructors ---
+
+// Thread-local (module-level variables are TLS in D), NUL-terminated.
+private string airfoil_last_error = "\0";
+
+private void set_airfoil_error(string msg) {
+    airfoil_last_error = msg ~ "\0";
+}
+
+private void set_airfoil_error(Throwable ex) {
+    // Some throwables (errors from the runtime, mostly) carry no message;
+    // the type at least says what went wrong.
+    import std.conv : to;
+    set_airfoil_error(ex.msg.length > 0 ? ex.msg.idup : typeid(ex).name ~ " at " ~ ex.file ~ ":" ~ ex.line.to!string);
+}
+
+extern(C) const(char)* oc_airfoil_last_error() {
+    return airfoil_last_error.ptr;
+}
+
+// --- NeuralFoil ---
+
+// Mirrors OC_NeuralFoilOptions in opencopter.h; keep the two in step.
+extern(C) struct OC_NeuralFoilOptions {
+    const(char)* model_size;
+    const(char)* data_file;
+    const(char)* scale_file;
+    double n_crit;
+    double xtr_upper;
+    double xtr_lower;
+    int cst_weights_per_side;
+    double reference_reynolds;
+    double table_alpha_min_deg;
+    double table_alpha_max_deg;
+    double table_alpha_step_deg;
+    double table_re_min;
+    double table_re_max;
+    int table_n_re;
+    double table_viterna_cd_max;
+}
+
+extern(C) int oc_neuralfoil_available() {
+    return neuralfoil_available() ? 1 : 0;
+}
+
+extern(C) void oc_neuralfoil_options_default(OC_NeuralFoilOptions* out_options) {
+    if (out_options is null) return;
+    NeuralFoilOptions d;
+    *out_options = OC_NeuralFoilOptions.init;
+    out_options.model_size = null;
+    out_options.data_file = null;
+    out_options.scale_file = null;
+    out_options.n_crit = d.n_crit;
+    out_options.xtr_upper = d.xtr_upper;
+    out_options.xtr_lower = d.xtr_lower;
+    out_options.cst_weights_per_side = d.cst_weights_per_side;
+    out_options.reference_reynolds = d.reference_reynolds;
+    out_options.table_alpha_min_deg = d.table.alpha_min_deg;
+    out_options.table_alpha_max_deg = d.table.alpha_max_deg;
+    out_options.table_alpha_step_deg = d.table.alpha_step_deg;
+    out_options.table_re_min = d.table.re_min;
+    out_options.table_re_max = d.table.re_max;
+    out_options.table_n_re = d.table.n_re;
+    out_options.table_viterna_cd_max = d.table.viterna_cd_max;
+}
+
+private NeuralFoilOptions to_neuralfoil_options(const(OC_NeuralFoilOptions)* c) {
+    NeuralFoilOptions o;
+    if (c is null) return o;
+    if (c.model_size !is null) o.model_size = fromStringz(c.model_size).idup;
+    if (c.data_file !is null) o.data_file = fromStringz(c.data_file).idup;
+    if (c.scale_file !is null) o.scale_file = fromStringz(c.scale_file).idup;
+    o.n_crit = c.n_crit;
+    o.xtr_upper = c.xtr_upper;
+    o.xtr_lower = c.xtr_lower;
+    o.cst_weights_per_side = c.cst_weights_per_side;
+    o.reference_reynolds = c.reference_reynolds;
+    o.table.alpha_min_deg = c.table_alpha_min_deg;
+    o.table.alpha_max_deg = c.table_alpha_max_deg;
+    o.table.alpha_step_deg = c.table_alpha_step_deg;
+    o.table.re_min = c.table_re_min;
+    o.table.re_max = c.table_re_max;
+    o.table.n_re = c.table_n_re;
+    o.table.viterna_cd_max = c.table_viterna_cd_max;
+    return o;
+}
+
+private OC_AirfoilModel* root_airfoil(AirfoilModel af) {
+    GC.addRoot(cast(void*)af);
+    set_airfoil_error("");
+    return cast(OC_AirfoilModel*)af;
+}
+
+extern(C) OC_AirfoilModel* oc_neuralfoil_create(const(double)* x, const(double)* y, size_t n,
+                                                const(OC_NeuralFoilOptions)* options) {
+    if (x is null || y is null) {
+        set_airfoil_error("oc_neuralfoil_create: null coordinate array");
+        return null;
+    }
+    try {
+        return root_airfoil(new NeuralFoil(x[0..n], y[0..n], to_neuralfoil_options(options)));
+    } catch(Throwable ex) {
+        set_airfoil_error(ex);
+        return null;
+    }
+}
+
+extern(C) OC_AirfoilModel* oc_neuralfoil_create_naca4(const(char)* code, const(OC_NeuralFoilOptions)* options) {
+    if (code is null) {
+        set_airfoil_error("oc_neuralfoil_create_naca4: null NACA code");
+        return null;
+    }
+    try {
+        return root_airfoil(NeuralFoil.naca4(fromStringz(code).idup, to_neuralfoil_options(options)));
+    } catch(Throwable ex) {
+        set_airfoil_error(ex);
+        return null;
+    }
+}
+
+extern(C) OC_AirfoilModel* oc_neuralfoil_create_from_selig_file(const(char)* filename, const(OC_NeuralFoilOptions)* options) {
+    if (filename is null) {
+        set_airfoil_error("oc_neuralfoil_create_from_selig_file: null filename");
+        return null;
+    }
+    try {
+        return root_airfoil(NeuralFoil.from_selig_file(fromStringz(filename).idup, to_neuralfoil_options(options)));
+    } catch(Throwable ex) {
+        set_airfoil_error(ex);
+        return null;
+    }
+}
+
+// --- Compressibility corrections ---
+
+// Mirrors OC_CompressibilityOptions in opencopter.h; keep the two in step.
+extern(C) struct OC_CompressibilityOptions {
+    int prandtl_glauert;
+    double reference_mach;
+    double stall_taper_deg;
+    double stall_pos_deg;
+    double stall_neg_deg;
+    double m_dd0;
+    double k_alpha;
+    double k_dd;
+    double m_dd_floor;
+}
+
+extern(C) void oc_compressibility_options_default(OC_CompressibilityOptions* out_options) {
+    if (out_options is null) return;
+    PrandtlGlauertOptions pg;
+    CompressibleDragModel drag;
+    *out_options = OC_CompressibilityOptions(pg.enabled ? 1 : 0, pg.reference_mach, pg.stall_taper_deg,
+        pg.stall_pos_deg, pg.stall_neg_deg, drag.m_dd0, drag.k_alpha, drag.k_dd, drag.m_dd_floor);
+}
+
+extern(C) void oc_compressibility_options_prandtl_glauert_drag_divergence(OC_CompressibilityOptions* out_options) {
+    if (out_options is null) return;
+    oc_compressibility_options_default(out_options);
+    enum drag = CompressibleDragModel.standard;
+    out_options.m_dd0 = drag.m_dd0;
+    out_options.k_alpha = drag.k_alpha;
+    out_options.k_dd = drag.k_dd;
+    out_options.m_dd_floor = drag.m_dd_floor;
+}
+
+extern(C) OC_AirfoilModel* oc_compressible_airfoil_create(OC_AirfoilModel* base, const(OC_CompressibilityOptions)* options) {
+    auto b = cast(AirfoilModel)base;
+    if (b is null) {
+        set_airfoil_error("oc_compressible_airfoil_create: null base model");
+        return null;
+    }
+    OC_CompressibilityOptions o;
+    if (options is null) {
+        oc_compressibility_options_default(&o);
+    } else {
+        o = *options;
+    }
+    try {
+        PrandtlGlauertOptions pg;
+        pg.enabled = o.prandtl_glauert != 0;
+        pg.reference_mach = o.reference_mach;
+        pg.stall_taper_deg = o.stall_taper_deg;
+        pg.stall_pos_deg = o.stall_pos_deg;
+        pg.stall_neg_deg = o.stall_neg_deg;
+        auto drag = CompressibleDragModel(o.m_dd0, o.k_alpha, o.k_dd, o.m_dd_floor);
+        // The wrapper references the base model, so the GC keeps it alive
+        // even if the caller destroys their handle to it.
+        return root_airfoil(new CompressibleAirfoil(b, pg, drag));
+    } catch(Throwable ex) {
+        set_airfoil_error(ex);
+        return null;
+    }
+}
+
 // --- AirfoilModel destroy ---
 
 extern(C) void oc_airfoil_model_destroy(OC_AirfoilModel* af) {
@@ -1563,6 +2135,20 @@ extern(C) double oc_airfoil_lift_curve_slope(OC_AirfoilModel* af) {
 extern(C) double oc_airfoil_zero_lift_aoa(OC_AirfoilModel* af) {
     auto a = cast(AirfoilModel)af;
     if (a !is null) return a.zero_lift_aoa();
+    return 0.0;
+}
+
+// --- AirfoilModel queries with full section conditions ---
+
+extern(C) double oc_airfoil_get_Cl_at(OC_AirfoilModel* af, double alpha, double mach, double reynolds, double tip_relief_dmach) {
+    auto a = cast(AirfoilModel)af;
+    if (a !is null) return a.get_Cl_at(alpha, FlowConditions(mach, reynolds, tip_relief_dmach));
+    return 0.0;
+}
+
+extern(C) double oc_airfoil_get_Cd_at(OC_AirfoilModel* af, double alpha, double mach, double reynolds, double tip_relief_dmach) {
+    auto a = cast(AirfoilModel)af;
+    if (a !is null) return a.get_Cd_at(alpha, FlowConditions(mach, reynolds, tip_relief_dmach));
     return 0.0;
 }
 
@@ -1730,4 +2316,26 @@ extern(C) void oc_blade_airfoil_fill_coefficients(OC_BladeAirfoil* blade_af, siz
             processed += chunk_len;
         }
     }
+}
+
+extern(C) void oc_blade_airfoil_set_tip_relief(OC_BladeAirfoil* blade_af, double dmach, double chords) {
+    auto b = cast(BladeAirfoil)blade_af;
+    if (b !is null) b.tip_relief = TipRelief(dmach, chords);
+}
+
+extern(C) void oc_blade_airfoil_set_yawed_flow(OC_BladeAirfoil* blade_af, int model) {
+    auto b = cast(BladeAirfoil)blade_af;
+    if (b !is null && model >= YawedFlow.min && model <= YawedFlow.max) b.yawed_flow = cast(YawedFlow)model;
+}
+
+extern(C) int oc_blade_airfoil_get_yawed_flow(const OC_BladeAirfoil* blade_af) {
+    auto b = cast(BladeAirfoil)blade_af;
+    return b !is null ? cast(int)b.yawed_flow : 0;
+}
+
+extern(C) void oc_blade_airfoil_get_tip_relief(OC_BladeAirfoil* blade_af, double* dmach_out, double* chords_out) {
+    auto b = cast(BladeAirfoil)blade_af;
+    if (b is null) return;
+    if (dmach_out !is null) *dmach_out = b.tip_relief.dmach;
+    if (chords_out !is null) *chords_out = b.tip_relief.chords;
 }

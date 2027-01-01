@@ -13,8 +13,8 @@
 ## Key Capabilities
 1. **High-Resolution Wake Dynamics**: Lagrangian vortex wake with fine timestep formulation specifically designed for acoustics-grade airload resolution
 2. **Blade Element Theory**: Spanwise discretized blade aerodynamics with airfoil polars (XFoil format)
-3. **Inflow Models**: Huang-Peters (Beddoes-Leishman), and wing inflow models
-4. **Wing Modeling**: Weissinger L lifting surface method for wing aerodynamics
+3. **Inflow Models**: Huang-Peters finite-state dynamic inflow, and wing inflow models
+4. **Wing Modeling**: Vortex lattice for wings; Weissinger-L lifting line for the blades
 5. **VTK Output**: VTK XML Unstructured Grid (.vtu) output for rotors, wings, wakes, and wake fields
 6. **Trim Capability**: Collective/cyclic trim to match target thrust coefficients
 7. **BWIAcoustics**: Broadband and discrete noise predictions
@@ -29,7 +29,7 @@
 OpenCOPTER/
 ├── source/opencopter/        # Core D library source
 │   ├── aircraft/              # Aircraft geometry, input, state
-│   ├── airfoilmodels/         # Airfoil models (AeroDAS, C81, Thin Airfoil)
+│   ├── airfoilmodels/         # Airfoil models (AeroDAS, C81, NeuralFoil, Thin Airfoil, compressibility)
 │   ├── inflow/                # Inflow models (Huang-Peters, WingInflow, etc.)
 │   ├── liftmodels/            # Lift surface methods (Weissinger L)
 │   └── math/                  # Math utilities (BLAS, LAPACK, Sleef SIMD)
@@ -37,7 +37,7 @@ OpenCOPTER/
 ├── examples/                  # Usage examples (C, C++, Python)
 ├── tests/                     # Test suite
 ├── oc_fly/                    # Python frontend for batch simulation
-├── dependencies/              # Git submodules (numd, pyd, vtkd)
+├── dependencies/              # Git submodules (numd, pyd, vtkd, libNeuralFoil)
 └── validation/                # Validation cases and reference data
 ```
 

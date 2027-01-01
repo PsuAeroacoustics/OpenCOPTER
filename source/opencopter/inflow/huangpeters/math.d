@@ -87,7 +87,7 @@ private immutable double Q0_miller_log_accuracy = 29.933606208922594; // log(1.0
 // Q_n^m(i eta) falls off like eta^-(n + 1). Past this eta every entry is far
 // below anything that matters, and evaluating there instead keeps Miller's
 // sweep, which grows like eta^n, from overflowing.
-private immutable double Q_eta_max = 1.0e15;
+package immutable double Q_eta_max = 1.0e15;
 
 /// Smallest eta at which associated_legendre_function takes the m = 0 row of
 /// an N-column table from Miller's sweep rather than the upward one.

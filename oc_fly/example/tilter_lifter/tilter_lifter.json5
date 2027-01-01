@@ -1,0 +1,101 @@
+[
+    {
+        "include": [
+            "tilterAero.json5",
+            "lifterAero.json5",
+        ],
+        "name": "tilter_lifter",
+        "type": "aircraft",
+        "children": [
+            {
+                "type": "connection",
+                "name": "main_wing",
+                "origin": [
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "children": [
+                    {
+                        "type": "connection",
+                        "name": "tilter_0_attach",
+                        // Fore rotor 1
+                        "origin": [
+                            0.0,
+                            -4.0,
+                            2.0
+                        ],
+                        "axis": [
+                            1,
+                            0,
+                            0
+                        ],
+                        "axis_angle": -5,
+                        "children": [
+                            {
+                                "type": "connection",
+                                "name": "tilter_0_tilt_hinge",
+                                axis_angle_function: "static",
+                                // Fore rotor 1
+                                "origin": [
+                                    0,
+                                    0,
+                                    0
+                                ],
+                                "axis": [ 0, 1, 0  ],
+                                
+                                "children": [{ 
+                                    "type": "connection",
+                                    "name": "moment_arm",
+                                    "origin": [0, 0, 0.5],
+                                    "axis": [0, 1, 0],
+                                    "children": [{ "ref": "tilter" }]
+                                }]
+                            }
+                        ]
+                    },
+                    {
+                        "type": "connection",
+                        "name": "lifter_0_attach",
+                        // Rear rotor 1
+                        "origin": [
+                            -4.5,
+                            -4.0,
+                             2.2
+                        ],
+                        "axis": [
+                            1,
+                            0,
+                            0
+                        ],
+                        "axis_angle": -5,
+                        "children": [
+                            {
+                                "type": "connection",
+                                "name": "lifter_0_tilt_hinge",
+                                axis_angle_function: "static",
+                                // Fore rotor 1
+                                "origin": [
+                                    0.0,
+                                    0.0,
+                                    0.0
+                                ],
+                                "axis": [
+                                    0,
+                                    1,
+                                    0
+                                ],
+                                "children": [
+                                    {
+                                        "ref": "lifter"
+                                    }
+                                ]
+                            }
+                        ]
+                    },
+                ]
+            }
+        ],
+        "parameter_file": "tilter_lifter_params.json5"
+    }
+]

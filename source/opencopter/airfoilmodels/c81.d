@@ -11,6 +11,7 @@ import std.math;
 import std.algorithm;
 import std.range;
 import std.conv;
+import std.exception : enforce;
 
 size_t findindx(double[] array, double query) {
     // find index of the greatest element less then query. Queries past the
@@ -40,35 +41,20 @@ final class Coefftable {
 
     this(double[] aoa, double[] mach, double[][] vals)
     {
+        enforce(aoa.length > 0 && mach.length > 0, "a C81 table needs an angle of attack and a Mach number");
+        enforce(vals.length == aoa.length && vals.all!(row => row.length == mach.length), "a C81 table needs a value at every angle of attack and Mach number");
+        // One Mach number, or one angle, holds at all.
+        if(mach.length == 1) {
+            mach = [mach[0], mach[0] + 1];
+            vals = vals.map!(row => [row[0], row[0]]).array;
+        }
+        if(aoa.length == 1) {
+            aoa = [aoa[0], aoa[0] + 1];
+            vals = [vals[0], vals[0]];
+        }
         this.aoa = aoa;
         this.mach = mach;
         this.vals = vals;
-
-        checkdim();
-    }
-
-    void checkdim() {
-        // checks dimentions  of variables
-        if (mach.length < 2) {
-            writeln("Atleast two values required for Mach Number");
-        } if (aoa.length < 2) {
-            writeln("Atleast two values required for Angle of Attack");
-        }
-
-        // auto cols = mach.length;
-        // auto rows = aoa.length;
-
-        // if (cols != vals.length) {
-        //     writeln("Inconsistant no. of mach");
-        //     debug writeln("Number of Mach number:",cols);
-        //     writeln("Number of Coeffiecient values:",vals.length);
-        // }
-
-        // if (rows != vals.length) {
-        //     writeln("Inconsistant no. of aoa");
-        //     writeln("Number of aoa:",rows);
-        //     writeln("Number of Coeffiecient values:",vals[0].length);
-        // }
     }
 
     auto interpolation(double alpha_query, double mach_query) {
@@ -150,7 +136,8 @@ class C81: AirfoilModel {
         this.airfoilname = airfoilname;
         this.CL = new Coefftable(aoa_L, mach_l, Cl);
         this.CD = new Coefftable(aoa_D, mach_d, Cd);
-        this.CM = new Coefftable(aoa_M, mach_m, Cm);
+        // A deck without moments has none.
+        this.CM = aoa_M.length == 0 || mach_m.length == 0 ? new Coefftable([0], [0], [[0]]) : new Coefftable(aoa_M, mach_m, Cm);
 
         import std.numeric : findRoot;
 
@@ -165,6 +152,12 @@ class C81: AirfoilModel {
 
     override double zero_lift_aoa() {
         return zla;
+    }
+
+    // A C81 deck tabulates its coefficients against Mach, transonic lift-slope
+    // collapse included, so a Prandtl-Glauert factor must not be applied on top.
+    override bool embeds_compressibility() {
+        return true;
     }
 
     override Chunk get_Cl(Chunk alpha_query, Chunk mach_query) {
@@ -183,11 +176,35 @@ class C81: AirfoilModel {
         return CD.interpolation(alpha_query, mach_query);
     }
 
-    Chunk get_Cm(Chunk alpha_query, Chunk mach_query) {
+    /++
+     +  Mach number for the drag lookup with transonic tip relief: the deck's
+     +  drag rise is delayed near the tip by looking the drag up at
+     +  M - dmach, the same effective Mach the drag-divergence model sees.
+     +  Lift is looked up at the true Mach. The relief never takes the lookup
+     +  below the deck's first Mach breakpoint, where the table would
+     +  extrapolate.
+     +/
+    private double relieved_mach(double mach, double tip_relief_dmach) {
+        if(!(tip_relief_dmach > 0.0)) return mach;
+        import std.algorithm : max, min;
+        return max(mach - tip_relief_dmach, min(mach, CD.mach[0]));
+    }
+
+    override double get_Cd_at(double alpha_query, FlowConditions conditions) {
+        return get_Cd(alpha_query, relieved_mach(conditions.mach, conditions.tip_relief_dmach));
+    }
+
+    override Chunk get_Cd_at(Chunk alpha_query, ref const ChunkFlowConditions conditions) {
+        Chunk mach;
+        foreach(i; 0..chunk_size) mach[i] = relieved_mach(conditions.mach[i], conditions.tip_relief_dmach[i]);
+        return get_Cd(alpha_query, mach);
+    }
+
+    override Chunk get_Cm(Chunk alpha_query, Chunk mach_query) {
         return CM.interpolation(alpha_query, mach_query);
     }
 
-    double get_Cm(double alpha_query, double mach_query) {
+    override double get_Cm(double alpha_query, double mach_query) {
         return CM.interpolation(alpha_query, mach_query);
     }
 }
@@ -329,4 +346,42 @@ unittest {
 	// Past the last Mach breakpoint the lookup extrapolates from the last
 	// interval, as it does before the first one.
 	assert(findindx([0.0, 0.3, 0.5, 0.7], 0.8) == 2);
+}
+
+unittest {
+	import std.math : isClose, PI;
+	// A deck whose drag rises with Mach: tip relief looks the drag up at the
+	// relieved Mach, leaves lift alone and stops at the first breakpoint.
+	double[] aoa = [-10.0, 10.0];
+	double[] mach = [0.3, 0.7, 0.9];
+	double[][] cl = [[-1.0, -1.0, -1.0], [1.0, 1.0, 1.0]];
+	double[][] cd = [[0.01, 0.02, 0.10], [0.01, 0.02, 0.10]];
+	auto deck = new C81("test", aoa, mach, cl, aoa, mach, cd, aoa, mach, cl);
+
+	immutable alpha = 2.0*PI/180.0;
+	assert(isClose(deck.get_Cd_at(alpha, FlowConditions(0.85, double.nan, 0.0)), 0.08));
+	assert(isClose(deck.get_Cd_at(alpha, FlowConditions(0.85, double.nan, 0.08)), deck.get_Cd(alpha, 0.77)));
+	assert(isClose(deck.get_Cl_at(alpha, FlowConditions(0.85, double.nan, 0.08)), deck.get_Cl(alpha, 0.85)));
+	// Relief stops at the first breakpoint, and never raises the Mach.
+	assert(isClose(deck.get_Cd_at(alpha, FlowConditions(0.32, double.nan, 0.08)), deck.get_Cd(alpha, 0.30)));
+	assert(isClose(deck.get_Cd_at(alpha, FlowConditions(0.20, double.nan, 0.08)), deck.get_Cd(alpha, 0.20)));
+
+	ChunkFlowConditions conditions;
+	conditions.mach[] = 0.85;
+	conditions.tip_relief_dmach[] = 0.08;
+	Chunk alphas = alpha;
+	immutable chunk_cd = deck.get_Cd_at(alphas, conditions);
+	assert(isClose(chunk_cd[0], deck.get_Cd(alpha, 0.77)));
+}
+
+unittest {
+	import std.exception : assertThrown;
+	import std.math : isClose, PI;
+	// One Mach number holds at all, and a deck may leave the moments out.
+	double[] aoa = [-10.0, 10.0];
+	auto deck = new C81("test", aoa, [0.3], [[-1.0], [1.0]], aoa, [0.3, 0.9], [[0.01, 0.03], [0.01, 0.03]], [], [], []);
+	foreach(mach; [0.0, 0.3, 0.8]) assert(isClose(deck.get_Cl(5.0*PI/180.0, mach), 0.5));
+	assert(isClose(deck.get_Cd(0.0, 0.6), 0.02));
+	assert(deck.get_Cm(0.1, 0.5) == 0);
+	assertThrown(new Coefftable(aoa, [0.3, 0.9], [[-1.0], [1.0]]));
 }

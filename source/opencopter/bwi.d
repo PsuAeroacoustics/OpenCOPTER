@@ -298,6 +298,31 @@ void fill_interaction_point_directionVec(string value, BWI)(
     }
 }
 
+/// Drag coefficients over the chord and the sections' own dynamic pressure, from the
+/// drag loading dC_D = c_d u^2 c/(2 pi); zero for a section with no speed.
+double[] section_drag_coefficients(const double[] dC_D, const double[] u_p, const double[] u_t, const double[] chord)
+{
+    auto c_d = new double[dC_D.length];
+    foreach (i, ref value; c_d)
+    {
+        immutable double q = (u_p[i] * u_p[i] + u_t[i] * u_t[i]) * chord[i];
+        value = q > 0.0 ? 2.0 * PI * dC_D[i] / q : 0.0;
+    }
+    return c_d;
+}
+
+unittest
+{
+    // The loading of steady_sectional_model gives its coefficient back.
+    import opencopter.liftmodels : steady_sectional_model;
+
+    immutable Chunk u_p = 0.05, u_t = 0.7, c_d = 0.011, chord = 0.08;
+    immutable Chunk loading = steady_sectional_model(u_p, u_t, c_d, chord);
+    auto back = section_drag_coefficients(loading[], u_p[], u_t[], chord[]);
+    foreach (value; back) assert(isClose(value, 0.011));
+    assert(section_drag_coefficients([0.0], [0.0], [0.0], [0.1]) == [0.0]);
+}
+
 void calculate_BWI_points(W, BS, BG)(auto ref W wake, auto ref BS blade_state, size_t rotor_idx, size_t blade_idx, auto ref BG bladeGeom, double[3] normalVec, size_t iteration)
 {
     // What we need
@@ -308,8 +333,9 @@ void calculate_BWI_points(W, BS, BG)(auto ref W wake, auto ref BS blade_state, s
 
     size_t i_pt = 0;
     InteractionPoints interaction;
-    double[] C_d = get_wake_component!"dC_D"(blade_state);
-    double[] r = get_wake_component!"r"(bladeGeom);
+    // The sections' drag coefficients, which set the wake's momentum thickness.
+    double[] C_d = section_drag_coefficients(get_wake_component!"dC_D"(blade_state), get_wake_component!"u_p"(blade_state),
+        get_wake_component!"u_t"(blade_state), get_wake_component!"chord"(bladeGeom));
     double[] x = get_wake_component!"x"(blade_state);
     double[] y = get_wake_component!"y"(blade_state);
     double[] z = get_wake_component!"z"(blade_state);
@@ -451,17 +477,7 @@ void calculate_BWI_points(W, BS, BG)(auto ref W wake, auto ref BS blade_state, s
                                 y[bladeSec_idx[idx]] - y[0]) + (z[bladeSec_idx[idx]] - z[0]) * (
                                 z[bladeSec_idx[idx]] - z[0]);
                             interaction.l = l;
-                            if (bladeSec_idx[idx] == 0)
-                            {
-                                interaction.C_d = C_d[0] / (r[1] - r[0]);
-                            }
-                            else
-                            {
-                                double dr = r[bladeSec_idx[idx]] - r[bladeSec_idx[idx] - 1];
-                                interaction.C_d = 0.5 * (
-                                    C_d[bladeSec_idx[idx]] + C_d[bladeSec_idx[idx] - 1]) / dr;
-                            }
-                            //interaction.C_d = sumC_d(C_d); 
+                            interaction.C_d = C_d[bladeSec_idx[idx]];
                             interaction.normal = normalVec;
                             i_pt++;
                             wake.rotor_wakes[i_rotor_idx].interaction_perRotor[rotor_idx].blade_vortex_interaction[blade_idx]
@@ -509,17 +525,7 @@ void calculate_BWI_points(W, BS, BG)(auto ref W wake, auto ref BS blade_state, s
                                 y[bladeSec_idx[idx]] - y[0]) + (z[bladeSec_idx[idx]] - z[0]) * (
                                 z[bladeSec_idx[idx]] - z[0]);
                             interaction.l = l;
-                            if (bladeSec_idx[idx] == 0)
-                            {
-                                interaction.C_d = C_d[0] / (r[1] - r[0]);
-                            }
-                            else
-                            {
-                                double dr = r[bladeSec_idx[idx]] - r[bladeSec_idx[idx] - 1];
-                                interaction.C_d = 0.5 * (
-                                    C_d[bladeSec_idx[idx]] + C_d[bladeSec_idx[idx] - 1]) / dr;
-                            }
-                            //interaction.C_d = sumC_d(C_d);  
+                            interaction.C_d = C_d[bladeSec_idx[idx]];
                             interaction.normal = normalVec;
                             i_pt++;
                             wake.rotor_wakes[i_rotor_idx].interaction_perRotor[rotor_idx].blade_vortex_interaction[blade_idx]

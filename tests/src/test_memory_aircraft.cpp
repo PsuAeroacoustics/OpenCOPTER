@@ -102,6 +102,11 @@ TEST(MemoryAircraft, InputStateSettersAndGetters) {
     oc_rotor_input_set_azimuth(rotor_in, 1.57);
     EXPECT_DOUBLE_EQ(oc_rotor_input_get_azimuth(rotor_in), 1.57);
 
+    // A hinge on the shaft unless set.
+    EXPECT_DOUBLE_EQ(oc_rotor_input_get_flap_hinge_offset(rotor_in), 0.0);
+    oc_rotor_input_set_flap_hinge_offset(rotor_in, 0.0357);
+    EXPECT_DOUBLE_EQ(oc_rotor_input_get_flap_hinge_offset(rotor_in), 0.0357);
+
     double r0_data[4] = {0.1, 0.2, 0.3, 0.4};
     oc_rotor_input_set_r_0(rotor_in, r0_data, 4);
     double r0_out[4] = {};

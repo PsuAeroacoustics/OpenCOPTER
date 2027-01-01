@@ -60,7 +60,8 @@ jobs:
         sudo make install
 
     - name: 'Runner diagnostics'
-      # LAPACK has intermittently returned wrong matrix inverses on CI. OpenBLAS
+      # LAPACK has returned wrong matrix inverses on some runners, because of the
+      # OpenBLAS kernels avoided below. OpenBLAS
       # picks its kernels by CPU at load time and runner CPUs vary, so record
       # the CPU and which BLAS/LAPACK the loader resolves to.
       run: |
@@ -69,6 +70,9 @@ jobs:
         update-alternatives --display libblas.so.3-x86_64-linux-gnu | head -2
         update-alternatives --display liblapack.so.3-x86_64-linux-gnu | head -2
         dpkg-query -W -f='${Package} ${Version}\n' 'libopenblas0*' liblapack3 liblapacke
+
+    - name: 'Avoid bad OpenBLAS kernels'
+      run: bash .github/avoid_bad_openblas_kernel.sh
 
     - name: 'Build'
       run: |
@@ -142,6 +146,9 @@ jobs:
         lscpu | grep -E '^(Model name|Vendor ID|CPU\(s\)):'
         echo "SIMD flags: $(grep -o -w -E 'fma|avx2|avx512f|avx512_bf16|amx_tile' /proc/cpuinfo | sort -u | tr '\n' ' ')"
 
+    - name: 'Avoid bad OpenBLAS kernels'
+      run: bash .github/avoid_bad_openblas_kernel.sh
+
     - name: 'Unit tests (ASan)'
       env:
         OPENBLAS_VERBOSE: 2
@@ -199,6 +206,9 @@ jobs:
         lscpu | grep -E '^(Model name|Vendor ID|CPU\(s\)):'
         echo "SIMD flags: $(grep -o -w -E 'fma|avx2|avx512f|avx512_bf16|amx_tile' /proc/cpuinfo | sort -u | tr '\n' ' ')"
 
+    - name: 'Avoid bad OpenBLAS kernels'
+      run: bash .github/avoid_bad_openblas_kernel.sh
+
     - name: 'Unit tests (Valgrind)'
       env:
         # Valgrind's virtual CPU hides AVX-512, so this shows the kernel set
@@ -208,6 +218,8 @@ jobs:
         export CONDA_PREFIX=""
         # Build (and run once natively) to get the test runner binary.
         dub test -c library-novtk --compiler=$DC
+        # The kernels chosen for the real CPU may need AVX-512, which Valgrind lacks.
+        unset OPENBLAS_CORETYPE
         # Parallel GC marking only adds threads for Valgrind to serialise.
         status=0
         valgrind --error-exitcode=99 --num-callers=30 --track-origins=yes \

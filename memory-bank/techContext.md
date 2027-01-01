@@ -25,7 +25,7 @@
 | `liblapacke-dev` | LAPACK C interface |
 | `libsleef-dev` | SLEEF SIMD math library (trig, sqrt, etc.) |
 | `libvtk-9.1` | VTK visualization (optional, `-vtk` configs) |
-| `cmake ≥ 3.10` | CMake build system for cppbindings and vtkd |
+| `cmake ≥ 3.24` | CMake build system for cppbindings, libNeuralFoil and vtkd |
 
 ### Python Dependencies (oc_fly)
 | Package | Purpose |
@@ -33,7 +33,7 @@
 | `numpy` | Array operations, math |
 | `scipy` | Scientific computing |
 | `mpi4py` | MPI parallelization |
-| `pyjson5` | JSON5 parsing (comments in config files) |
+| `json5` | JSON5 parsing (comments in config files) |
 
 ### Validation Project Dependencies
 | Dependency | Purpose |
@@ -84,7 +84,7 @@ dub build -c library-novtk -b release --compiler=ldc2
 - Via `pyd` submodule - generates `.so` with D runtime embedded
 - Python version-specific configurations (3.3 through 3.14)
 - After build: `libopencopter.so` can be imported directly in D code that links to it
-- `oc_fly/` is a separate Python package that wraps the C library via ctypes/ffi
+- `oc_fly/` is a separate Python package that uses the `pyd` bindings
 
 ## Memory Management
 - D garbage collection for high-level types (Aircraft, Wake, etc.)
@@ -100,7 +100,6 @@ source/
 │   ├── cppbindings.cpp      # C++ bindings (compiled via CMake)
 │   ├── wake.d               # Vortex wake system
 │   ├── bladeelement.d       # Blade element analysis
-│   ├── trim.d               # Thrift/collective trim
 │   ├── vtk.d                # VTK output
 │   ├── atmosphere.d         # Atmospheric properties
 │   ├── bwi.d                # Broadband noise

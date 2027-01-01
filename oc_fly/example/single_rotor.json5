@@ -1,0 +1,83 @@
+[
+	{
+		name: "single_rotor",
+		type: "aircraft",
+		children: [
+			{
+				type: "rotor",
+				name: "Rotor_0",
+				radius: 1.5,
+				origin: [-0.5, 1.0, 1.0],
+				//number_of_blades: 5,
+				axis: [0, 0, 1],
+				axis_angle_function: "constant",
+				children: [
+					{
+						type: "connection",
+						name: "blade attach 0",
+						axis: [0, 0, 1],
+						axis_angle: 0,
+						children: [
+							{ref: "blade"}
+						]
+					},
+					{
+						type: "connection",
+						name: "blade attach 1",
+						axis: [0, 0, 1],
+						axis_angle: 90,
+						children: [
+							{ref: "blade"}
+						]
+					},
+					{
+						type: "connection",
+						name: "blade attach 2",
+						axis: [0, 0, 1],
+						axis_angle: 180,
+						children: [
+							{ref: "blade"}
+						]
+					},
+					{
+						type: "connection",
+						name: "blade attach 3",
+						axis: [0, 0, 1],
+						axis_angle: 270,
+						children: [
+							{ref: "blade"}
+						]
+					}
+				]
+			}
+
+		],
+		blades: [
+			{
+				type: "blade",
+				name: "blade",
+				// The blade frame starts at the root cutout, r_c R = 0.2 x 1.5 m:
+				// sections sit at (r - r_c) R along it.
+				origin: [0.3, 0, 0],
+				r_c: 0.2,
+				AR: 12.5,
+				theta_tw: -12.0,
+				// Current practice (see hart_ii.json5): transonic tip relief
+				// and NeuralFoil with compressibility
+				// corrections (the tip Mach number is 0.88).
+				tip_relief: true,
+				airfoils: [
+					{
+						type: "neuralfoil",
+						extent: [0.2, 1.0],
+						naca: "0012",
+						n_crit: 4.0,
+						compressibility: "prandtl_glauert_drag_divergence",
+						thickness: 0.12
+					}
+				]
+			}
+		],
+		parameter_file: "single_rotor_params.json5"
+	}
+]

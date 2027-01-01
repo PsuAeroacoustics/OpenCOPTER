@@ -20,10 +20,11 @@ Required Dependencies
 ---------------------
 
 - The LLVM D Compiler (ldc) (https://github.com/ldc-developers/ldc)
-- SLEEF (https://sleef.org/)
-- OpenBLAS (https://www.openblas.net/)
-- Lapack
-- Lapacke
+- cmake 3.24 or greater and a C++23 compiler, for the C++ bindings and libNeuralFoil
+- SLEEF (https://sleef.org/), except on Apple silicon
+- On Linux, OpenBLAS (https://www.openblas.net/), Lapack and Lapacke. macOS has them in its Accelerate framework
+
+On Linux, the script ``build_linux.sh`` creates an anaconda environment with all of these, and builds the library in it. Run ``./build_linux.sh --help`` for its options.
 
 Linux (Ubuntu)
 ^^^^^^^^^^^^^^
@@ -42,15 +43,11 @@ macOS
 ^^^^^
 Homebrew can be used to install most of these dependencies. The exception is SLEEF, which while there is a brew formula, it doesn't build the static library. This can be built the same way as the linux version. It is expected to be installed in ``/usr/local/lib`` on macOS as well.
 
-Homebrew can also be used to install openblas. On macOS openblas includes lapack and lapacke, so no further dependencies need to be installed. If Homebrew is not an option, openblas can be built from source and installed to ``/usr/local/lib``.
-
 Using Homebrew::
 
 	brew install dub
 	brew install ldc
-	brew install -s openblas
-
-The `-s` option for the openblas install makes Homebrew build the library from source, which is required to avoid openmp runtime errors.
+	brew install cmake
 
 Windows
 ^^^^^^^
@@ -60,26 +57,19 @@ Unfortunately OpenCOPTER does not support Windows natively at this time. Work is
 Optional Dependencies
 ---------------------
 
-- cmake 3.14 or greater
-- libvtk-9.1
+- libvtk
 
-If building the library with vtk support, we currently explicitly link with libvtk-9.1 as this is what is offered in the Ubuntu 22.04 repositories. The libraries are unfortunately installed with an explicit ``-9.1`` suffix and no symlinks, which leaves us linking to a specific version. At the moment, the easiest way to install this version is through the git repository as the pre-built packages on the kitware site are for 9.2 at the time of this writing.
+Building the library with vtk support links libvtk through the ``dependencies/vtkd`` submodule. The anaconda environment provides VTK 9.2.6. Configurations with the ``-novtk`` suffix do not need it.
 
 Example/Validation Project Dependencies
 ----------------------------------------
 
-The example project and boxwell validation project have a few more dependencies that need to be put in place if the user is interested in running them. The example ``example/python/example.py`` expects the following python packages to be installed:
+The example ``examples/python/example.py`` expects the following python packages to be installed:
 
 - matplotlib
 - numpy
 
-The boxwell validation project expects two more dependencies to be installed. The first is our acoustics wopwop coupling library, wopwopd (https://github.com/PsuAeroacoustics/wopwopd.git). This can be placed anywhere but must be registered to the local dub repository. This can be done by navigating to the repository on the command line and running the following command::
-
-	dub add-local ./
-
-The second dependency is our fork of the D language binding for matplotlib, matplotlib-d (https://github.com/Rob-Rau/matplotlib-d). The validation project expects this to be installed in the same directory as the OpenCOPTER directory. This package requires that the python package matplotlib be installed.
-
-No other action needs to be taken with these dependencies as their build process is taken care of when building the validation project.
+The aircraft examples and the validation cases run through OC Fly, which needs numpy, scipy, mpi4py and json5, and our PSU-WOPWOP coupling library wopwopd. That is the submodule ``oc_fly/dependencies/wopwopd``, built like OpenCOPTER with the configuration for the same version of python; ``build_linux.sh`` builds it.
 
 Building
 ========
@@ -96,7 +86,7 @@ Build Types (`-b`)
 -------------------
 
 +------------------------------------+------------------------------------------------+
-| Configuration                      | Description                                    |
+| Build Type                         | Description                                    |
 +====================================+================================================+
 | debug                              | Basic debug mode, no optimizations.            |
 +------------------------------------+------------------------------------------------+
@@ -122,7 +112,7 @@ Configurations (`-c`)
 ---------------------
 
 +-------------------------------+-----------------------------------------------------------------------------+
-| Build Type                    | Description                                                                 |
+| Configuration                 | Description                                                                 |
 +===============================+=============================================================================+
 | library                       | Builds the dynamic library for use with other D code.                       |
 |                               | No python wrappers included                                                 |
@@ -132,11 +122,11 @@ Configurations (`-c`)
 +-------------------------------+-----------------------------------------------------------------------------+
 | library-python<version>       | Builds the dynamic library for use with other D code.                       |
 |                               | Python wrappers are built for the specific version of python.               |
-|                               | <version> can be any of 33, 34, 35, 36, 37, 38, 39, or 310                  |
+|                               | <version> is 33 to 39 or 310 to 314, for python 3.3 to 3.14                 |
 +-------------------------------+-----------------------------------------------------------------------------+
 | library-python<version>-novtk | Builds the dynamic library for use with other D code. VTK support excluded. |
 |                               | Python wrappers are built for the specific version of python.               |
-|                               | <version> can be any of 33, 34, 35, 36, 37, 38, 39, or 310                  |
+|                               | <version> is 33 to 39 or 310 to 314, for python 3.3 to 3.14                 |
 +-------------------------------+-----------------------------------------------------------------------------+
 
 **-novtk**
@@ -150,9 +140,10 @@ All that needs to be done to run the example after libopencopter has been built 
 
 	python3 example.py
 
-or it can be set in your .bashrc. There is probably a more pythonic way to do this that we will implement in the future.
+The examples in ``examples/c`` and ``examples/cpp`` are built with ``make`` in their folders.
 
-The HART-II validation can also be referenced as an example project. It has a number of command line arguments that can be set to control the collective pitch of the rotor, the lateral and longitudinal cyclic, and more. To get a full list of command line options, on the command line run::
+The aircraft examples and validation cases are input files in ``oc_fly/example``. An aircraft whose geometry file names its parameters file runs from the top folder of the repository with::
 
-	./hart_val -h
+	python3 oc_fly/oc_fly --aero -input_geom oc_fly/example/helinovi.json5
 
+The README lists the examples, the inputs of OC Fly, and the validation cases with their results.

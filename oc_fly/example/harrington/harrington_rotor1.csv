@@ -1,0 +1,48 @@
+# Harrington, NACA TN 2318 (1951): rotor 1 in hover at a tip speed of 500 ft/s, total thrust and
+# torque of the stand. The report has no tables; these points were read from its Figs. 4 and 8
+# (300 dpi scan, NTRS 19930083001) and reproduce its stated maximum figures of merit (0.635 coaxial,
+# 0.615 single, from these points 0.638 and 0.612) and its coaxial C_Q at zero thrust (0.0000777).
+# Reading accuracy about 3e-6 in C_Q and 3e-5 in C_T. The single-rotor points are the upper and lower
+# rotors together, as the figure plots them.
+# C_T = T/(rho pi R^2 (Omega R)^2), C_Q = Q/(rho pi R^3 (Omega R)^2) = C_P, both on ONE disk for the coaxial rotor.
+configuration,C_Q,C_T
+coaxial,0.0000770,0.00000
+coaxial,0.0000820,0.00021
+coaxial,0.0000900,0.00065
+coaxial,0.0001040,0.00101
+coaxial,0.0001240,0.00151
+coaxial,0.0001470,0.00203
+coaxial,0.0001770,0.00249
+coaxial,0.0001850,0.00259
+coaxial,0.0002070,0.00303
+coaxial,0.0002270,0.00313
+coaxial,0.0002390,0.00329
+coaxial,0.0002770,0.00376
+coaxial,0.0002720,0.00382
+coaxial,0.0003080,0.00422
+coaxial,0.0003530,0.00461
+coaxial,0.0003900,0.00494
+coaxial,0.0004200,0.00522
+coaxial,0.0004620,0.00558
+single,0.0000380,0.00000
+single,0.0000350,0.00017
+single,0.0000430,0.00032
+single,0.0000390,0.00042
+single,0.0000490,0.00073
+single,0.0000560,0.00074
+single,0.0000610,0.00096
+single,0.0000680,0.00104
+single,0.0000710,0.00124
+single,0.0000800,0.00143
+single,0.0000910,0.00152
+single,0.0001040,0.00179
+single,0.0001060,0.00187
+single,0.0001160,0.00207
+single,0.0001290,0.00221
+single,0.0001380,0.00234
+single,0.0001580,0.00264
+single,0.0001750,0.00282
+single,0.0001930,0.00291
+single,0.0001930,0.00312
+single,0.0002360,0.00347
+single,0.0002550,0.00354

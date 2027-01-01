@@ -5,6 +5,7 @@
  * methods. The C types (OC_*) are entirely contained here.
  */
 
+#include <limits>
 #include "opencopter.hpp"
 #include "opencopter.h"
 
@@ -58,6 +59,7 @@ CAST(OC_WingState)
 CAST(OC_WingLiftSurf)
 CAST(OC_WingPartGeometry)
 CAST(OC_VtkRotor)
+CAST(OC_VtkRotorSurface)
 CAST(OC_VtkWing)
 CAST(OC_VtkWake)
 CAST(OC_VtkWingWake)
@@ -106,6 +108,7 @@ CAST(OC_VtkWingWake)
     static inline OC_WingLiftSurf* wls(const WingLiftSurf& x){ return cast_OC_WingLiftSurf(detail::ptr_accessor::get(const_cast<WingLiftSurf&>(x))); }
     static inline OC_VtkRotor* vr(VtkRotor& x){ return cast_OC_VtkRotor(detail::ptr_accessor::get(x)); }
     static inline OC_VtkRotor* vr(const VtkRotor& x){ return cast_OC_VtkRotor(detail::ptr_accessor::get(const_cast<VtkRotor&>(x))); }
+    static inline OC_VtkRotorSurface* vrs(const VtkRotorSurface& x){ return cast_OC_VtkRotorSurface(detail::ptr_accessor::get(const_cast<VtkRotorSurface&>(x))); }
     static inline OC_VtkWing* vw(VtkWing& x){ return cast_OC_VtkWing(detail::ptr_accessor::get(x)); }
     static inline OC_VtkWing* vw(const VtkWing& x){ return cast_OC_VtkWing(detail::ptr_accessor::get(const_cast<VtkWing&>(x))); }
     static inline OC_VtkWake* vkw(VtkWake& x){ return cast_OC_VtkWake(detail::ptr_accessor::get(x)); }
@@ -139,9 +142,10 @@ void simulation_step(const AircraftState& ac_state, const Aircraft& aircraft,
                      bool track_bwi_events, bool converged) {
     OC_Atmosphere oca{atmo.density, atmo.dynamic_viscosity,
                       atmo.kinematic_viscosity, atmo.speed_of_sound};
-    oc_simulation_step(ast(ac_state), ap(aircraft), ais(ac_input_state), wh(wake_history),
-                       &oca, iteration, dt,
-                       track_bwi_events ? 1 : 0, converged ? 1 : 0);
+    const int rc = oc_simulation_step(ast(ac_state), ap(aircraft), ais(ac_input_state), wh(wake_history),
+                                      &oca, iteration, dt,
+                                      track_bwi_events ? 1 : 0, converged ? 1 : 0);
+    if (rc != 0) throw std::runtime_error(oc_simulation_last_error());
 }
 
 void basic_aircraft_rotor_dynamics(AircraftInputState& input, double dt) {
@@ -197,6 +201,8 @@ Frame& Frame::operator=(Frame&& other) noexcept {
 void Frame::set_rotation(Vec3 axis, double angle) { OC_CHECK(ptr_, "Frame::set_rotation called on null object"); oc_frame_set_rotation(fp(*this), to_oc(axis), angle); }
 void Frame::rotate(Vec3 axis, double angle) { OC_CHECK(ptr_, "Frame::rotate called on null object"); oc_frame_rotate(fp(*this), to_oc(axis), angle); }
 void Frame::translate(Vec3 translation) { OC_CHECK(ptr_, "Frame::translate called on null object"); oc_frame_translate(fp(*this), to_oc(translation)); }
+void Frame::set_local_position(Vec3 pos) { OC_CHECK(ptr_, "Frame::set_local_position called on null object"); oc_frame_set_local_position(fp(*this), to_oc(pos)); }
+void Frame::set_local_position(double x, double y, double z) { OC_CHECK(ptr_, "Frame::set_local_position called on null object"); oc_frame_set_local_position_xyz(fp(*this), x, y, z); }
 
 void Frame::update(const Mat4& parent_global_mat) {
     OC_CHECK(ptr_, "Frame::update called on null object");
@@ -393,6 +399,32 @@ void BladeGeometry::set_blade_length(double l) { OC_CHECK(ptr_, "BladeGeometry::
 
 void BladeGeometry::set_azimuth_offset(double o) { OC_CHECK(ptr_, "BladeGeometry::set_azimuth_offset called on null object"); oc_blade_geometry_set_azimuth_offset(bgp(*this), o); }
 double BladeGeometry::azimuth_offset() const { return ptr_ ? oc_blade_geometry_get_azimuth_offset(bgp(*this)) : 0.0; }
+void BladeGeometry::set_near_wake(const NearWakeSettings& s) {
+    OC_CHECK(ptr_, "BladeGeometry::set_near_wake called on null object");
+    OC_NearWakeSettings c{static_cast<int>(s.model), s.angle, s.num_trailers, s.inboard_core_radius, s.tolerance, s.max_iterations, s.shed_core_radius, s.reversed_tip_vortex ? 1 : 0,
+                          s.sheet_filaments, s.chord_samples, s.far_wake_distance};
+    if (oc_blade_geometry_set_near_wake(bgp(*this), &c) != 0) throw std::invalid_argument("BladeGeometry::set_near_wake: invalid settings");
+}
+void BladeGeometry::set_root_drag(double r_start, double c_d, double chord) {
+    OC_CHECK(ptr_, "BladeGeometry::set_root_drag called on null object");
+    if (oc_blade_geometry_set_root_drag(bgp(*this), r_start, c_d, chord) != 0) throw std::invalid_argument("BladeGeometry::set_root_drag: invalid settings");
+}
+NearWakeSettings BladeGeometry::near_wake() const {
+    OC_NearWakeSettings c = ptr_ ? oc_blade_geometry_get_near_wake(bgp(*this)) : oc_near_wake_settings_default();
+    NearWakeSettings s;
+    s.model = static_cast<NearWakeSettings::Model>(c.model);
+    s.angle = c.angle;
+    s.num_trailers = c.num_trailers;
+    s.inboard_core_radius = c.inboard_core_radius;
+    s.tolerance = c.tolerance;
+    s.max_iterations = c.max_iterations;
+    s.shed_core_radius = c.shed_core_radius;
+    s.reversed_tip_vortex = c.reversed_tip_vortex != 0;
+    s.sheet_filaments = c.sheet_filaments;
+    s.chord_samples = c.chord_samples;
+    s.far_wake_distance = c.far_wake_distance;
+    return s;
+}
 
 // ========================================================================
 //  WingGeometry
@@ -478,6 +510,97 @@ double AirfoilModel::get_Cd(double a, double m) const { return ptr_ ? oc_airfoil
 double AirfoilModel::lift_curve_slope() const { return ptr_ ? oc_airfoil_lift_curve_slope(amp(*this)) : 0.0; }
 double AirfoilModel::zero_lift_aoa() const { return ptr_ ? oc_airfoil_zero_lift_aoa(amp(*this)) : 0.0; }
 
+double AirfoilModel::get_Cl_at(double a, double m, double re, double dm) const {
+    return ptr_ ? oc_airfoil_get_Cl_at(amp(*this), a, m, re, dm) : 0.0;
+}
+double AirfoilModel::get_Cd_at(double a, double m, double re, double dm) const {
+    return ptr_ ? oc_airfoil_get_Cd_at(amp(*this), a, m, re, dm) : 0.0;
+}
+
+namespace {
+// The C structs borrow the strings' storage; `options` must outlive the call.
+OC_NeuralFoilOptions to_oc(const NeuralFoilOptions& o) {
+    OC_NeuralFoilOptions c;
+    oc_neuralfoil_options_default(&c);
+    c.model_size = o.model_size.empty() ? nullptr : o.model_size.c_str();
+    c.data_file = o.data_file.empty() ? nullptr : o.data_file.c_str();
+    c.scale_file = o.scale_file.empty() ? nullptr : o.scale_file.c_str();
+    c.n_crit = o.n_crit;
+    c.xtr_upper = o.xtr_upper;
+    c.xtr_lower = o.xtr_lower;
+    c.cst_weights_per_side = o.cst_weights_per_side;
+    c.reference_reynolds = o.reference_reynolds;
+    c.table_alpha_min_deg = o.table_alpha_min_deg;
+    c.table_alpha_max_deg = o.table_alpha_max_deg;
+    c.table_alpha_step_deg = o.table_alpha_step_deg;
+    c.table_re_min = o.table_re_min;
+    c.table_re_max = o.table_re_max;
+    c.table_n_re = o.table_n_re;
+    c.table_viterna_cd_max = o.table_viterna_cd_max;
+    return c;
+}
+}  // namespace
+
+bool AirfoilModel::neuralfoil_available() { return oc_neuralfoil_available() != 0; }
+
+AirfoilModel AirfoilModel::neuralfoil(const std::vector<double>& x, const std::vector<double>& y,
+                                      const NeuralFoilOptions& options) {
+    if (x.size() != y.size())
+        throw std::runtime_error("OpenCOPTER: AirfoilModel::neuralfoil: x and y differ in length");
+    const OC_NeuralFoilOptions c = to_oc(options);
+    OC_AirfoilModel* raw = oc_neuralfoil_create(x.data(), y.data(), x.size(), &c);
+    if (!raw) throw std::runtime_error(std::string("OpenCOPTER: AirfoilModel::neuralfoil: ") + oc_airfoil_last_error());
+    return AirfoilModel(raw);
+}
+
+AirfoilModel AirfoilModel::neuralfoil_naca4(std::string_view code, const NeuralFoilOptions& options) {
+    const OC_NeuralFoilOptions c = to_oc(options);
+    OC_AirfoilModel* raw = oc_neuralfoil_create_naca4(std::string(code).c_str(), &c);
+    if (!raw) throw std::runtime_error(std::string("OpenCOPTER: AirfoilModel::neuralfoil_naca4: ") + oc_airfoil_last_error());
+    return AirfoilModel(raw);
+}
+
+AirfoilModel AirfoilModel::neuralfoil_from_selig_file(std::string_view filename, const NeuralFoilOptions& options) {
+    const OC_NeuralFoilOptions c = to_oc(options);
+    OC_AirfoilModel* raw = oc_neuralfoil_create_from_selig_file(std::string(filename).c_str(), &c);
+    if (!raw) throw std::runtime_error(std::string("OpenCOPTER: AirfoilModel::neuralfoil_from_selig_file: ") + oc_airfoil_last_error());
+    return AirfoilModel(raw);
+}
+
+CompressibilityOptions CompressibilityOptions::prandtl_glauert_drag_divergence() {
+    // The calibrated constants live in the library (CompressibleDragModel.standard).
+    OC_CompressibilityOptions c;
+    oc_compressibility_options_prandtl_glauert_drag_divergence(&c);
+    CompressibilityOptions o;
+    o.prandtl_glauert = c.prandtl_glauert != 0;
+    o.reference_mach = c.reference_mach;
+    o.stall_taper_deg = c.stall_taper_deg;
+    o.stall_pos_deg = c.stall_pos_deg;
+    o.stall_neg_deg = c.stall_neg_deg;
+    o.m_dd0 = c.m_dd0;
+    o.k_alpha = c.k_alpha;
+    o.k_dd = c.k_dd;
+    o.m_dd_floor = c.m_dd_floor;
+    return o;
+}
+
+AirfoilModel AirfoilModel::compressible(const AirfoilModel& base, const CompressibilityOptions& o) {
+    OC_CHECK(base.ptr_, "AirfoilModel::compressible: base model is null");
+    OC_CompressibilityOptions c;
+    c.prandtl_glauert = o.prandtl_glauert ? 1 : 0;
+    c.reference_mach = o.reference_mach;
+    c.stall_taper_deg = o.stall_taper_deg;
+    c.stall_pos_deg = o.stall_pos_deg;
+    c.stall_neg_deg = o.stall_neg_deg;
+    c.m_dd0 = o.m_dd0;
+    c.k_alpha = o.k_alpha;
+    c.k_dd = o.k_dd;
+    c.m_dd_floor = o.m_dd_floor;
+    OC_AirfoilModel* raw = oc_compressible_airfoil_create(amp(base), &c);
+    if (!raw) throw std::runtime_error(std::string("OpenCOPTER: AirfoilModel::compressible: ") + oc_airfoil_last_error());
+    return AirfoilModel(raw);
+}
+
 // ========================================================================
 //  BladeAirfoil
 // ========================================================================
@@ -496,6 +619,8 @@ BladeAirfoil& BladeAirfoil::operator=(BladeAirfoil&& o) noexcept {
 
 BladeAirfoil BladeAirfoil::create(const std::vector<AirfoilModel>& models, const std::vector<size_t>& extents) {
     size_t n = models.size();
+    if (extents.size() != 2*n)
+        throw std::runtime_error("OpenCOPTER: BladeAirfoil::create: extents must hold the first and the last element of each airfoil");
     std::vector<OC_AirfoilModel*> raw(n);
     for (size_t i = 0; i < n; ++i) raw[i] = amp(models[i]);
     OC_BladeAirfoil* result = oc_blade_airfoil_create(raw.data(), extents.data(), n);
@@ -507,6 +632,26 @@ double BladeAirfoil::get_Cl(size_t ci, double a, double m) const { return ptr_ ?
 double BladeAirfoil::get_Cd(size_t ci, double a, double m) const { return ptr_ ? oc_blade_airfoil_get_Cd(bap(*this), ci, a, m) : 0.0; }
 double BladeAirfoil::lift_curve_slope(size_t ci) const { return ptr_ ? oc_blade_airfoil_lift_curve_slope(bap(*this), ci) : 0.0; }
 double BladeAirfoil::zero_lift_aoa(size_t ci) const { return ptr_ ? oc_blade_airfoil_zero_lift_aoa(bap(*this), ci) : 0.0; }
+
+void BladeAirfoil::set_tip_relief(double dmach, double chords) {
+    OC_CHECK(ptr_, "BladeAirfoil::set_tip_relief called on null object");
+    oc_blade_airfoil_set_tip_relief(bap(*this), dmach, chords);
+}
+
+void BladeAirfoil::set_yawed_flow(YawedFlow model) {
+    OC_CHECK(ptr_, "BladeAirfoil::set_yawed_flow called on null object");
+    oc_blade_airfoil_set_yawed_flow(bap(*this), static_cast<int>(model));
+}
+
+BladeAirfoil::YawedFlow BladeAirfoil::yawed_flow() const {
+    return static_cast<YawedFlow>(ptr_ ? oc_blade_airfoil_get_yawed_flow(bap(*this)) : 0);
+}
+
+std::pair<double, double> BladeAirfoil::tip_relief() const {
+    double dmach = 0.0, chords = 0.0;
+    if (ptr_) oc_blade_airfoil_get_tip_relief(bap(*this), &dmach, &chords);
+    return {dmach, chords};
+}
 
 std::vector<double> BladeAirfoil::fill_lift_curve_slope(size_t ci) const {
     std::vector<double> r(8);
@@ -650,6 +795,8 @@ void RotorInputState::set_angular_velocity(double o) { OC_CHECK(ptr_, "RotorInpu
 double RotorInputState::angular_velocity() const { return ptr_ ? oc_rotor_input_get_angular_velocity(ris(*this)) : 0.0; }
 void RotorInputState::set_angular_accel(double a) { OC_CHECK(ptr_, "RotorInputState::set_angular_accel called on null object"); oc_rotor_input_set_angular_accel(ris(*this), a); }
 double RotorInputState::angular_accel() const { return ptr_ ? oc_rotor_input_get_angular_accel(ris(*this)) : 0.0; }
+void RotorInputState::set_flap_hinge_offset(double e) { OC_CHECK(ptr_, "RotorInputState::set_flap_hinge_offset called on null object"); oc_rotor_input_set_flap_hinge_offset(ris(*this), e); }
+double RotorInputState::flap_hinge_offset() const { return ptr_ ? oc_rotor_input_get_flap_hinge_offset(ris(*this)) : 0.0; }
 void RotorInputState::set_azimuth(double a) { OC_CHECK(ptr_, "RotorInputState::set_azimuth called on null object"); oc_rotor_input_set_azimuth(ris(*this), a); }
 double RotorInputState::azimuth() const { return ptr_ ? oc_rotor_input_get_azimuth(ris(*this)) : 0.0; }
 
@@ -661,6 +808,56 @@ std::vector<double> RotorInputState::get_blade_flapping(size_t len) const { std:
 
 void RotorInputState::set_blade_flapping_rate(const std::vector<double>& d) { OC_CHECK(ptr_, "RotorInputState::set_blade_flapping_rate called on null object"); oc_rotor_input_set_blade_flapping_rate(ris(*this), const_cast<double*>(d.data()), d.size()); }
 std::vector<double> RotorInputState::get_blade_flapping_rate(size_t len) const { std::vector<double> r(len); if(ptr_) oc_rotor_input_get_blade_flapping_rate(ris(*this), r.data(), len); return r; }
+
+// --- BladeInputState per-blade scalars ---
+void RotorInputState::set_blade_input_pitch(size_t i, double v) { OC_CHECK(ptr_, "RotorInputState::set_blade_input_pitch called on null object"); oc_rotor_input_set_blade_input_pitch(ris(*this), i, v); }
+double RotorInputState::get_blade_input_pitch(size_t i) const { return ptr_ ? oc_rotor_input_get_blade_input_pitch(ris(*this), i) : std::numeric_limits<double>::infinity(); }
+void RotorInputState::set_blade_input_flapping(size_t i, double v) { OC_CHECK(ptr_, "RotorInputState::set_blade_input_flapping called on null object"); oc_rotor_input_set_blade_input_flapping(ris(*this), i, v); }
+double RotorInputState::get_blade_input_flapping(size_t i) const { return ptr_ ? oc_rotor_input_get_blade_input_flapping(ris(*this), i) : std::numeric_limits<double>::infinity(); }
+void RotorInputState::set_blade_input_flapping_rate(size_t i, double v) { OC_CHECK(ptr_, "RotorInputState::set_blade_input_flapping_rate called on null object"); oc_rotor_input_set_blade_input_flapping_rate(ris(*this), i, v); }
+double RotorInputState::get_blade_input_flapping_rate(size_t i) const { return ptr_ ? oc_rotor_input_get_blade_input_flapping_rate(ris(*this), i) : std::numeric_limits<double>::infinity(); }
+void RotorInputState::set_blade_input_pitch_rate(size_t i, double v) { OC_CHECK(ptr_, "RotorInputState::set_blade_input_pitch_rate called on null object"); oc_rotor_input_set_blade_input_pitch_rate(ris(*this), i, v); }
+double RotorInputState::get_blade_input_pitch_rate(size_t i) const { return ptr_ ? oc_rotor_input_get_blade_input_pitch_rate(ris(*this), i) : 0.0; }
+void RotorInputState::set_blade_input_r0(size_t i, double v) { OC_CHECK(ptr_, "RotorInputState::set_blade_input_r0 called on null object"); oc_rotor_input_set_blade_input_r0(ris(*this), i, v); }
+double RotorInputState::get_blade_input_r0(size_t i) const { return ptr_ ? oc_rotor_input_get_blade_input_r0(ris(*this), i) : std::numeric_limits<double>::infinity(); }
+
+// --- BladeInputState per-station arrays (zero-copy spans) ---
+std::span<double> RotorInputState::blade_flap_deflection(size_t i) {
+    OC_CHECK(ptr_, "RotorInputState::blade_flap_deflection called on null object");
+    size_t len = 0;
+    double* p = oc_rotor_input_get_blade_flap_deflection_ref(ris(*this), i, &len);
+    return p ? std::span<double>(p, len) : std::span<double>{};
+}
+std::span<double> RotorInputState::blade_lag_deflection(size_t i) {
+    OC_CHECK(ptr_, "RotorInputState::blade_lag_deflection called on null object");
+    size_t len = 0;
+    double* p = oc_rotor_input_get_blade_lag_deflection_ref(ris(*this), i, &len);
+    return p ? std::span<double>(p, len) : std::span<double>{};
+}
+std::span<double> RotorInputState::blade_twist_deflection(size_t i) {
+    OC_CHECK(ptr_, "RotorInputState::blade_twist_deflection called on null object");
+    size_t len = 0;
+    double* p = oc_rotor_input_get_blade_twist_deflection_ref(ris(*this), i, &len);
+    return p ? std::span<double>(p, len) : std::span<double>{};
+}
+std::span<double> RotorInputState::blade_twist_rate(size_t i) {
+    OC_CHECK(ptr_, "RotorInputState::blade_twist_rate called on null object");
+    size_t len = 0;
+    double* p = oc_rotor_input_get_blade_twist_rate_ref(ris(*this), i, &len);
+    return p ? std::span<double>(p, len) : std::span<double>{};
+}
+std::span<double> RotorInputState::blade_flap_velocity(size_t i) {
+    OC_CHECK(ptr_, "RotorInputState::blade_flap_velocity called on null object");
+    size_t len = 0;
+    double* p = oc_rotor_input_get_blade_flap_velocity_ref(ris(*this), i, &len);
+    return p ? std::span<double>(p, len) : std::span<double>{};
+}
+std::span<double> RotorInputState::blade_lag_velocity(size_t i) {
+    OC_CHECK(ptr_, "RotorInputState::blade_lag_velocity called on null object");
+    size_t len = 0;
+    double* p = oc_rotor_input_get_blade_lag_velocity_ref(ris(*this), i, &len);
+    return p ? std::span<double>(p, len) : std::span<double>{};
+}
 
 // ========================================================================
 //  AircraftInputState
@@ -675,6 +872,12 @@ AircraftInputState::AircraftInputState(size_t nr, const std::vector<size_t>& nb,
     std::vector<size_t> m(nb);
     ptr_ = oc_aircraft_input_state_create(nr, m.data(), nw);
     OC_CHECK(ptr_, "AircraftInputState constructor: oc_aircraft_input_state_create returned null");
+}
+AircraftInputState::AircraftInputState(size_t nr, const std::vector<size_t>& nb, size_t nw, const std::vector<size_t>& nc) {
+    std::vector<size_t> m_nb(nb);
+    std::vector<size_t> m_nc(nc);
+    ptr_ = oc_aircraft_input_state_create_with_chunks(nr, m_nb.data(), nw, m_nc.data());
+    OC_CHECK(ptr_, "AircraftInputState constructor: oc_aircraft_input_state_create_with_chunks returned null");
 }
 AircraftInputState::~AircraftInputState() { if(ptr_) oc_aircraft_input_state_destroy(ais(*this)); }
 AircraftInputState::AircraftInputState(AircraftInputState&& o) noexcept : ptr_(o.ptr_) { o.ptr_ = nullptr; }
@@ -708,6 +911,8 @@ double RotorState::get_C_T() const { double o=0; if(ptr_) oc_rotor_state_get_C_T
 void RotorState::set_C_T(double c) { OC_CHECK(ptr_, "RotorState::set_C_T called on null object"); oc_rotor_state_set_C_T(rst(*this),c); }
 double RotorState::get_C_Q() const { double o=0; if(ptr_) oc_rotor_state_get_C_Q(rst(*this),&o); return o; }
 void RotorState::set_C_Q(double c) { OC_CHECK(ptr_, "RotorState::set_C_Q called on null object"); oc_rotor_state_set_C_Q(rst(*this),c); }
+double RotorState::get_C_Mx() const { double o=0; if(ptr_) oc_rotor_state_get_C_Mx(rst(*this),&o); return o; }
+double RotorState::get_C_My() const { double o=0; if(ptr_) oc_rotor_state_get_C_My(rst(*this),&o); return o; }
 
 std::vector<BladeState> RotorState::get_blade_states() const {
     std::vector<BladeState> result;
@@ -730,14 +935,16 @@ double BladeState::C_T() const { return ptr_ ? oc_blade_state_get_C_T(bst(*this)
 double BladeState::C_Q() const { return ptr_ ? oc_blade_state_get_C_Q(bst(*this)) : 0; }
 double BladeState::C_L() const { return ptr_ ? oc_blade_state_get_C_L(bst(*this)) : 0; }
 double BladeState::C_D() const { return ptr_ ? oc_blade_state_get_C_D(bst(*this)) : 0; }
+double BladeState::C_Db() const { return ptr_ ? oc_blade_state_get_C_Db(bst(*this)) : 0; }
+double BladeState::C_R() const { return ptr_ ? oc_blade_state_get_C_R(bst(*this)) : 0; }
 
 #define BS_VEC(name) std::vector<double> BladeState::name(size_t len) const { \
     std::vector<double> d(len); if(ptr_) oc_blade_state_fill_##name(bst(*this),d.data(),len); return d; }
 BS_VEC(dC_T); BS_VEC(dC_Db); BS_VEC(dC_Db_profile); BS_VEC(dC_Db_induced);
 BS_VEC(dynamic_dC_Db_profile); BS_VEC(dynamic_dC_Db_induced); BS_VEC(dC_N);
 BS_VEC(dC_c); BS_VEC(dC_D); BS_VEC(dC_T_dot); BS_VEC(dC_Q); BS_VEC(dC_L);
-BS_VEC(dC_l); BS_VEC(dC_Mz); BS_VEC(dC_My); BS_VEC(u_p); BS_VEC(dynamic_u_p);
-BS_VEC(u_t); BS_VEC(aoa); BS_VEC(aoa_eff); BS_VEC(gamma); BS_VEC(r_c);
+BS_VEC(dC_l); BS_VEC(dC_Mz); BS_VEC(dC_My); BS_VEC(dC_M); BS_VEC(u_p); BS_VEC(dynamic_u_p);
+BS_VEC(u_t); BS_VEC(u_r); BS_VEC(dC_R); BS_VEC(aoa); BS_VEC(aoa_eff); BS_VEC(gamma); BS_VEC(r_c);
 BS_VEC(x); BS_VEC(y); BS_VEC(z);
 #undef BS_VEC
 
@@ -750,7 +957,7 @@ BS_VECF(dC_Df); BS_VECF(dC_Nf); BS_VECF(dC_cf); BS_VECF(dC_Tf); BS_VECF(dC_Qf);
     OC_CHECK(ptr_, "BladeState::fill_" #name " called on null object"); \
     oc_blade_state_fill_##name(bst(*this),data,len); }
 BS_FILL(dC_T); BS_FILL(dC_Db); BS_FILL(dC_N); BS_FILL(dC_D); BS_FILL(dC_L);
-BS_FILL(dC_Q); BS_FILL(u_p); BS_FILL(u_t); BS_FILL(aoa); BS_FILL(gamma);
+BS_FILL(dC_Q); BS_FILL(u_p); BS_FILL(u_t); BS_FILL(u_r); BS_FILL(dC_R); BS_FILL(aoa); BS_FILL(gamma);
 BS_FILL(x); BS_FILL(y); BS_FILL(z); BS_FILL(r_c);
 #undef BS_FILL
 
@@ -766,14 +973,22 @@ AircraftState::AircraftState(void* p) : ptr_(p) {
 
 AircraftState::AircraftState(size_t nr, const std::vector<size_t>& nb, size_t ne, size_t nw,
     const std::vector<size_t>& nwp, size_t sns, size_t cns,
-    const Aircraft& aircraft, std::vector<Inflow*> ri, std::vector<Inflow*> wi, Direction dir) {
+    const Aircraft& aircraft, std::vector<Inflow*> ri, std::vector<Inflow*> wi, Direction dir)
+    : AircraftState(nr, nb, ne, nw, nwp, sns, cns, aircraft, std::move(ri), std::move(wi), std::vector<Direction>(nr, dir)) {}
+
+AircraftState::AircraftState(size_t nr, const std::vector<size_t>& nb, size_t ne, size_t nw,
+    const std::vector<size_t>& nwp, size_t sns, size_t cns,
+    const Aircraft& aircraft, std::vector<Inflow*> ri, std::vector<Inflow*> wi, const std::vector<Direction>& dirs) {
+    if (dirs.size() != nr)
+        throw std::runtime_error("OpenCOPTER: AircraftState: directions must hold one per rotor");
     std::vector<OC_Inflow*> rri(ri.size());
     for (size_t i = 0; i < ri.size(); ++i) rri[i] = ri[i] ? inl(*ri[i]) : nullptr;
     std::vector<OC_Inflow*> wri(wi.size());
     for (size_t i = 0; i < wi.size(); ++i) wri[i] = wi[i] ? inl(*wi[i]) : nullptr;
     std::vector<size_t> mnb(nb), mw(nwp);
-    // The C API reads direction[0..nr], so give it one entry per rotor.
-    std::vector<double> dv(nr, static_cast<double>(static_cast<int>(dir)));
+    // The C API takes the sign of each rotor's rotation.
+    std::vector<double> dv(nr);
+    for (size_t i = 0; i < nr; ++i) dv[i] = dirs[i] == Direction::Clockwise ? -1.0 : 1.0;
     ptr_ = oc_aircraft_state_create(nr, mnb.data(), ne, nw, mw.data(), sns, cns,
         ap(aircraft), rri.data(), wri.data(), dv.data());
     OC_CHECK(ptr_, "AircraftState constructor: oc_aircraft_state_create returned null");
@@ -785,6 +1000,26 @@ AircraftState& AircraftState::operator=(AircraftState&& o) noexcept {
     if(this!=&o){if(ptr_)oc_aircraft_state_destroy(ast(*this));ptr_=o.ptr_;o.ptr_=nullptr;} return *this;
 }
 
+void AircraftState::set_fuselage(const Frame& frame, const std::vector<double>& corners) {
+    OC_CHECK(ptr_, "AircraftState::set_fuselage called on null object");
+    if (corners.size()%12 != 0 || oc_aircraft_state_set_fuselage(ast(*this), fp(frame), corners.data(), corners.size()/12) != 0) throw std::invalid_argument("AircraftState::set_fuselage: the panels are not a closed surface facing outward");
+}
+void AircraftState::set_fuselage_update(size_t steps) {
+    OC_CHECK(ptr_, "AircraftState::set_fuselage_update called on null object");
+    if (oc_aircraft_state_set_fuselage_update(ast(*this), steps) != 0) throw std::invalid_argument("AircraftState::set_fuselage_update: no fuselage, or no steps");
+}
+std::vector<double> AircraftState::fuselage_pressures() const {
+    OC_CHECK(ptr_, "AircraftState::fuselage_pressures called on null object");
+    std::vector<double> p(oc_aircraft_state_fuselage_panels(ast(*this)));
+    if (oc_aircraft_state_get_fuselage_pressures(ast(*this), p.data()) != 0) throw std::invalid_argument("AircraftState::fuselage_pressures: no fuselage");
+    return p;
+}
+std::vector<double> AircraftState::fuselage_velocities() const {
+    OC_CHECK(ptr_, "AircraftState::fuselage_velocities called on null object");
+    std::vector<double> u(3*oc_aircraft_state_fuselage_panels(ast(*this)));
+    if (oc_aircraft_state_get_fuselage_velocities(ast(*this), u.data()) != 0) throw std::invalid_argument("AircraftState::fuselage_velocities: no fuselage");
+    return u;
+}
 void AircraftState::set_freestream(const Vec4& f) { OC_CHECK(ptr_, "AircraftState::set_freestream called on null object"); OC_Vec4 v=to_oc(f); oc_aircraft_state_set_freestream(ast(*this),&v); }
 Vec4 AircraftState::get_freestream() const { OC_Vec4 o{}; if(ptr_) oc_aircraft_state_get_freestream(ast(*this),&o); return from_oc(o); }
 
@@ -991,6 +1226,23 @@ VtkWingWake VtkWingWake::build(const WingGeometry& w, const WingLiftSurf& l) {
     return VtkWingWake(raw);
 }
 
+VtkRotorSurface::VtkRotorSurface(void* p) : ptr_(p), owned_(true) {
+#ifndef NDEBUG
+    if (!p) std::cerr << "WARNING: VtkRotorSurface constructed with null pointer\n";
+#endif
+}
+VtkRotorSurface::~VtkRotorSurface() { if(owned_ && ptr_) { oc_vtk_rotor_surface_destroy(vrs(*this)); ptr_ = nullptr; } }
+VtkRotorSurface::VtkRotorSurface(VtkRotorSurface&& o) noexcept : ptr_(o.ptr_), owned_(o.owned_) { o.ptr_=nullptr; o.owned_=false; }
+VtkRotorSurface& VtkRotorSurface::operator=(VtkRotorSurface&& o) noexcept {
+    if(this!=&o){if(owned_&&ptr_)oc_vtk_rotor_surface_destroy(vrs(*this));ptr_=o.ptr_;owned_=o.owned_;o.ptr_=nullptr;o.owned_=false;} return *this;
+}
+VtkRotorSurface VtkRotorSurface::build(const RotorGeometry& r, const std::vector<double>& contour_x,
+                                        const std::vector<double>& contour_z) {
+    OC_VtkRotorSurface* raw = oc_build_vtu_rotor_surface(rgp(r), contour_x.data(), contour_x.size(), contour_z.data(), contour_z.size());
+    OC_CHECK(raw, "VtkRotorSurface::build: contour_z needs one height per contour point per element of each blade");
+    return VtkRotorSurface(raw);
+}
+
 // ========================================================================
 //  VTK Write Functions
 // ========================================================================
@@ -998,6 +1250,11 @@ VtkWingWake VtkWingWake::build(const WingGeometry& w, const WingLiftSurf& l) {
 void write_rotor_vtu(std::string_view filename, size_t step, size_t iteration,
     const VtkRotor& vtk, const AircraftState& ac_state, const RotorGeometry& geom) {
     oc_write_rotor_vtu(std::string(filename).c_str(), step, iteration, vr(vtk), ast(ac_state), rgp(geom));
+}
+
+void write_rotor_surface_vtu(std::string_view filename, size_t step, size_t rotor_idx,
+    const VtkRotorSurface& vtk, const AircraftState& ac_state, const RotorGeometry& geom) {
+    oc_write_rotor_surface_vtu(std::string(filename).c_str(), step, rotor_idx, vrs(vtk), ast(ac_state), rgp(geom));
 }
 
 void write_rotors_vtu(std::string_view filename, size_t step,

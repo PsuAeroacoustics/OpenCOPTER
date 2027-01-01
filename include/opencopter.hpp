@@ -33,7 +33,9 @@
 #include <string_view>
 #include <vector>
 #include <array>
+#include <cmath>
 #include <span>
+#include <utility>
 
 namespace opencopter {
 
@@ -43,6 +45,61 @@ namespace opencopter {
 
 struct Vec3 { double x, y, z; };
 struct Vec4 { double x, y, z, w; };
+
+/** @brief libNeuralFoil options. Defaults match the D library's.
+ *  Empty strings select the default weight files. */
+struct NeuralFoilOptions {
+    std::string model_size = "xlarge";   ///< xxsmall .. xxxlarge
+    std::string data_file;               ///< empty = <resource dir>/nn-<model_size>.npz
+    std::string scale_file;              ///< empty = <resource dir>/scaled_input_distribution.npz
+    double n_crit = 9.0;
+    double xtr_upper = 1.0;
+    double xtr_lower = 1.0;
+    int cst_weights_per_side = 8;
+    double reference_reynolds = 1.0e6;   ///< for queries without Re, and for the slope / zero-lift angle
+    double table_alpha_min_deg = -20.0;
+    double table_alpha_max_deg = 100.0;
+    double table_alpha_step_deg = 0.10;
+    double table_re_min = 1.0e4;
+    double table_re_max = 2.0e7;
+    int table_n_re = 48;
+    double table_viterna_cd_max = 2.01;
+};
+
+/** @brief Bound-circulation and trailed-wake model of a blade (see OC_NearWakeSettings). */
+struct NearWakeSettings {
+    enum class Model : int { near_wake = 1 };  // OC_BOUND_CIRCULATION_*
+    Model model = Model::near_wake;
+    double angle = 40.0*3.14159265358979323846/180.0;   ///< near-wake length, rad of rotation
+    size_t num_trailers = 0;          ///< tip + inboard trailers; 0 = default, 2
+    double inboard_core_radius = 1.5; ///< inboard trailer core, average chords
+    double tolerance = 1.0e-8;
+    size_t max_iterations = 50;
+    double shed_core_radius = 0.0;    ///< shed vortex core, average chords; 0 = default, 0.25
+    bool reversed_tip_vortex = false; ///< trail a second, opposite tip vortex where the tip is loaded the other way from the circulation peak
+    size_t sheet_filaments = 0;       ///< filaments of the outboard sheet as it rolls up; 0 = default, 4; 1 = a single tip vortex
+    size_t chord_samples = 0;         ///< points across the chord for the trailed vortices' velocity, at most 8; 0 = default, 4; 1 = quarter chord alone
+    double far_wake_distance = 0.0;   ///< distance past which the trailed vortices act lumped, average chords; 0 = default, 6
+};
+
+/** @brief Compressibility-correction options.
+ *  The defaults apply Prandtl-Glauert from Mach 0 and no drag divergence. */
+struct CompressibilityOptions {
+    bool prandtl_glauert = true;
+    double reference_mach = 0.0;
+    double stall_taper_deg = 5.0;
+    double stall_pos_deg = NAN;          ///< NaN = detect from the wrapped model
+    double stall_neg_deg = NAN;
+    double m_dd0 = 0.0;                  ///< 0 disables the drag-divergence model
+    double k_alpha = 0.0;
+    double k_dd = 0.0;
+    double m_dd_floor = 0.3;
+
+    /** Prandtl-Glauert plus drag divergence calibrated against rotor
+     *  profile-power data (m_dd0 0.76, k_alpha 1.35, k_dd 30). Pair with
+     *  BladeAirfoil::set_tip_relief(0.08, 1.0). */
+    static CompressibilityOptions prandtl_glauert_drag_divergence();
+};
 struct Mat3 { double data[9]; };
 struct Mat4 { double data[16]; };
 
@@ -102,6 +159,7 @@ class WingInputState;
 class WingState;
 class WingLiftSurf;
 class VtkRotor;
+class VtkRotorSurface;
 class VtkWing;
 class VtkWake;
 class VtkWingWake;
@@ -149,6 +207,8 @@ public:
     void set_rotation(Vec3 axis, double angle);
     void rotate(Vec3 axis, double angle);
     void translate(Vec3 translation);
+    void set_local_position(Vec3 position);
+    void set_local_position(double x, double y, double z);
     void update(const Mat4& parent_global_mat);
 
     void set_children(std::span<const Frame*> children);
@@ -229,6 +289,20 @@ public:
     static AirfoilModel aero_das_from_xfoil_polar(std::string_view filename, double tbyc);
     static AirfoilModel c81_from_file(std::string_view filename);
 
+    /** @brief True when the library was built with libNeuralFoil. */
+    static bool neuralfoil_available();
+    /** @brief NeuralFoil model from coordinates in Selig order (TE, upper, LE, lower, TE).
+     *  @throws std::runtime_error with the library's reason on failure. */
+    static AirfoilModel neuralfoil(const std::vector<double>& x, const std::vector<double>& y,
+                                   const NeuralFoilOptions& options = {});
+    /** @brief NeuralFoil model of a NACA 4-digit section ("0012", "NACA 2412"). */
+    static AirfoilModel neuralfoil_naca4(std::string_view code, const NeuralFoilOptions& options = {});
+    /** @brief NeuralFoil model from a Selig-format coordinate file. */
+    static AirfoilModel neuralfoil_from_selig_file(std::string_view filename, const NeuralFoilOptions& options = {});
+    /** @brief Wrap a model with compressibility corrections.
+     *  @note The new model keeps `base` alive; `base` may be destroyed first. */
+    static AirfoilModel compressible(const AirfoilModel& base, const CompressibilityOptions& options = {});
+
     ~AirfoilModel();
 
     AirfoilModel(const AirfoilModel&) = delete;
@@ -240,6 +314,11 @@ public:
     double get_Cd(double alpha, double mach) const;
     double lift_curve_slope() const;
     double zero_lift_aoa() const;
+
+    /** @brief Coefficients under full section conditions. A NaN Reynolds
+     *  number selects the model's reference value. */
+    double get_Cl_at(double alpha, double mach, double reynolds, double tip_relief_dmach = 0.0) const;
+    double get_Cd_at(double alpha, double mach, double reynolds, double tip_relief_dmach = 0.0) const;
 
     operator bool() const { return ptr_ != nullptr; }
 };
@@ -261,10 +340,12 @@ public:
     BladeAirfoil() = default;
 
     /** @brief Construct a BladeAirfoil by combining multiple AirfoilModels across blade chunks.
-     * @param models  Vector of airfoil models (one per chunk).
-     * @param extents Chunk extents — must have size `models.size() + 1`.
-     *        extents[0] is 0, extents[last] is 1.0, monotonically increasing.
-     * @throws std::runtime_error if the C API returns null.
+     * @param models  Vector of airfoil models, from the root out.
+     * @param extents The first and the last blade element of each model, both
+     *        included: `2*models.size()` entries. The first is 0, each model
+     *        starts at the element after the one before it ends at, and the
+     *        elements make whole chunks.
+     * @throws std::runtime_error if extents has another size or the C API returns null.
      * @note Lifetime: BladeAirfoil owns all data. Move-only.
      *       The C API copies the polar data internally, so AirfoilModel
      *       objects can be destroyed after this call. */
@@ -291,6 +372,21 @@ public:
                            const std::vector<double>& machs,
                            std::vector<double>& Cl_out,
                            std::vector<double>& Cd_out) const;
+
+    /** @brief Transonic tip relief: an effective-Mach decrement for drag,
+     *  ramping from 0, `chords` local chords inboard of the tip, to `dmach` at
+     *  the tip. It delays the drag rise of the drag-divergence correction and of
+     *  a C81 deck (drag looked up at the relieved Mach); lift is unaffected.
+     *  dmach = 0 (the default) disables it. */
+    void set_tip_relief(double dmach, double chords = 1.0);
+    /** @brief Current (dmach, chords). */
+    std::pair<double, double> tip_relief() const;
+    /** @brief Yawed flow, how the flow along the span acts on the sections:
+     *  off (the default), or friction, skin friction with the zero-lift drag
+     *  as its coefficient along the whole in-plane velocity. */
+    enum class YawedFlow { off = 0, friction = 1 };
+    void set_yawed_flow(YawedFlow model);
+    YawedFlow yawed_flow() const;
 
     operator bool() const { return ptr_ != nullptr; }
 };
@@ -354,6 +450,15 @@ public:
     void set_azimuth_offset(double offset);
     double azimuth_offset() const;
 
+    /// Bound-circulation and trailed-wake model; throws std::invalid_argument for invalid settings.
+    void set_near_wake(const NearWakeSettings& settings);
+    NearWakeSettings near_wake() const;
+    /** @brief Drag of the non-lifting root end, from r_start (over R) out to
+     *  the first section, coefficient c_d on the normal velocity and on chord
+     *  (over R; 0 for the first section's). c_d = 0 disables it. Throws
+     *  std::invalid_argument for invalid settings. */
+    void set_root_drag(double r_start, double c_d, double chord = 0.0);
+
     operator bool() const { return ptr_ != nullptr; }
 };
 
@@ -368,6 +473,7 @@ private:
     friend class HuangPetersInflow;
     friend class NullInflow;
     friend class VtkRotor;
+    friend class VtkRotorSurface;
 
     void* ptr_ = nullptr;
 
@@ -591,6 +697,10 @@ public:
     void set_azimuth(double azimuth);
     double azimuth() const;
 
+    /// Flap-hinge distance from the shaft, over the rotor radius (default 0).
+    void set_flap_hinge_offset(double offset);
+    double flap_hinge_offset() const;
+
     void set_r_0(const std::vector<double>& r_0);
     std::vector<double> get_r_0(size_t len) const;
 
@@ -599,6 +709,32 @@ public:
 
     void set_blade_flapping_rate(const std::vector<double>& rate);
     std::vector<double> get_blade_flapping_rate(size_t len) const;
+
+    // --- BladeInputState per-blade scalars ---
+    // Unset values, and every value of a null object, read as infinity, as in the C API.
+    void set_blade_input_pitch(size_t blade_idx, double pitch);
+    double get_blade_input_pitch(size_t blade_idx) const;
+    void set_blade_input_flapping(size_t blade_idx, double flapping);
+    double get_blade_input_flapping(size_t blade_idx) const;
+    void set_blade_input_flapping_rate(size_t blade_idx, double rate);
+    double get_blade_input_flapping_rate(size_t blade_idx) const;
+    /// Feathering rate, rad/s, nose up positive; 0, not infinity, when unset.
+    void set_blade_input_pitch_rate(size_t blade_idx, double rate);
+    double get_blade_input_pitch_rate(size_t blade_idx) const;
+    void set_blade_input_r0(size_t blade_idx, double r0);
+    double get_blade_input_r0(size_t blade_idx) const;
+
+    // --- BladeInputState per-station arrays (zero-copy, writable spans) ---
+    // Returns a writable std::span<double> backed directly by D-internal
+    // Chunk[] storage. Valid for the lifetime of this RotorInputState.
+    // Writing through the span directly modifies the D-internal state.
+    // Returns an empty span if blade_idx is out of bounds.
+    std::span<double> blade_flap_deflection(size_t blade_idx);
+    std::span<double> blade_lag_deflection(size_t blade_idx);
+    std::span<double> blade_twist_deflection(size_t blade_idx);
+    std::span<double> blade_twist_rate(size_t blade_idx);  ///< rad/s
+    std::span<double> blade_flap_velocity(size_t blade_idx);
+    std::span<double> blade_lag_velocity(size_t blade_idx);
 
     operator bool() const { return ptr_ != nullptr; }
 };
@@ -621,6 +757,11 @@ public:
     AircraftInputState(size_t num_rotors,
                       const std::vector<size_t>& num_blades,
                       size_t num_wings);
+
+    AircraftInputState(size_t num_rotors,
+                      const std::vector<size_t>& num_blades,
+                      size_t num_wings,
+                      const std::vector<size_t>& num_chunks);
 
     ~AircraftInputState();
 
@@ -662,6 +803,9 @@ public:
     double get_C_Q() const;
     void set_C_Q(double C_Q);
 
+    double get_C_Mx() const;
+    double get_C_My() const;
+
     /** Get all blade states. Returns non-owning BladeState wrappers. */
     std::vector<BladeState> get_blade_states() const;
 
@@ -692,6 +836,9 @@ public:
     double C_Q() const;
     double C_L() const;
     double C_D() const;
+    /** @brief In-plane forces, against the rotation and spanwise outward; root end included. */
+    double C_Db() const;
+    double C_R() const;
 
     std::vector<double> dC_T(size_t len) const;
     std::vector<double> dC_Db(size_t len) const;
@@ -708,9 +855,14 @@ public:
     std::vector<double> dC_l(size_t len) const;
     std::vector<double> dC_Mz(size_t len) const;
     std::vector<double> dC_My(size_t len) const;
+    std::vector<double> dC_M(size_t len) const;
     std::vector<double> u_p(size_t len) const;
     std::vector<double> dynamic_u_p(size_t len) const;
     std::vector<double> u_t(size_t len) const;
+    /** @brief Spanwise air velocity, outward, over the tip speed. */
+    std::vector<double> u_r(size_t len) const;
+    /** @brief Spanwise in-plane force, outward, normalised as dC_T (zero without yawed flow). */
+    std::vector<double> dC_R(size_t len) const;
     std::vector<double> aoa(size_t len) const;
     std::vector<double> aoa_eff(size_t len) const;
     std::vector<double> gamma(size_t len) const;
@@ -733,6 +885,8 @@ public:
     void fill_dC_Q(double* data, size_t len) const;
     void fill_u_p(double* data, size_t len) const;
     void fill_u_t(double* data, size_t len) const;
+    void fill_u_r(double* data, size_t len) const;
+    void fill_dC_R(double* data, size_t len) const;
     void fill_aoa(double* data, size_t len) const;
     void fill_gamma(double* data, size_t len) const;
     void fill_x(double* data, size_t len) const;
@@ -770,6 +924,19 @@ public:
                   std::vector<Inflow*> wing_inflows,
                   Direction direction);
 
+    /** @brief The same, with a direction of rotation for each rotor. */
+    AircraftState(size_t num_rotors,
+                  const std::vector<size_t>& num_blades,
+                  size_t num_elements,
+                  size_t num_wings,
+                  const std::vector<size_t>& num_wing_parts,
+                  size_t num_span_nodes,
+                  size_t num_chord_nodes,
+                  const Aircraft& aircraft,
+                  std::vector<Inflow*> rotor_inflows,
+                  std::vector<Inflow*> wing_inflows,
+                  const std::vector<Direction>& directions);
+
     ~AircraftState();
 
     AircraftState(const AircraftState&) = delete;
@@ -779,6 +946,16 @@ public:
 
     void set_freestream(const Vec4& freestream);
     Vec4 get_freestream() const;
+
+    /** A fuselage of source panels; see oc_aircraft_state_set_fuselage. The
+     *  frame must outlive the state. These throw std::invalid_argument for
+     *  invalid values or when there is no fuselage. */
+    void set_fuselage(const Frame& frame, const std::vector<double>& corners);
+    void set_fuselage_update(size_t steps);
+    /** Pressure less that far upstream, over density, for each panel, m^2/s^2. */
+    std::vector<double> fuselage_pressures() const;
+    /** Velocity of the air at each panel, x, y and z in the fuselage's frame, m/s. */
+    std::vector<double> fuselage_velocities() const;
 
     double rotor_C_T(size_t rotor_idx);
     double rotor_C_Q(size_t rotor_idx);
@@ -1016,6 +1193,34 @@ public:
     operator bool() const { return ptr_ != nullptr; }
 };
 
+class VtkRotorSurface {
+private:
+    friend struct detail::ptr_accessor;
+
+    void* ptr_ = nullptr;
+    bool owned_ = true;
+
+    explicit VtkRotorSurface(void*);
+
+public:
+    VtkRotorSurface() = default;
+
+    /** @brief Set up the surface of a rotor's blades. See oc_build_vtu_rotor_surface for the contour. */
+    static VtkRotorSurface build(const RotorGeometry& rotor, const std::vector<double>& contour_x,
+                                 const std::vector<double>& contour_z);
+
+    /** @brief Non-owning copy. The copy shares the D-side object but does not destroy it. */
+    VtkRotorSurface(const VtkRotorSurface& o) : ptr_(o.ptr_), owned_(false) {}
+    VtkRotorSurface& operator=(const VtkRotorSurface&) = delete;
+
+    ~VtkRotorSurface();
+
+    VtkRotorSurface(VtkRotorSurface&& o) noexcept;
+    VtkRotorSurface& operator=(VtkRotorSurface&& o) noexcept;
+
+    operator bool() const { return ptr_ != nullptr; }
+};
+
 class VtkWing {
 private:
     friend struct detail::ptr_accessor;
@@ -1093,6 +1298,11 @@ void write_rotor_vtu(std::string_view filename, size_t step, size_t iteration,
                      const VtkRotor& vtk, const AircraftState& ac_state,
                      const RotorGeometry& geom);
 
+/** @brief Write the surface of a rotor's blades, where they are now. */
+void write_rotor_surface_vtu(std::string_view filename, size_t step, size_t rotor_idx,
+                             const VtkRotorSurface& vtk, const AircraftState& ac_state,
+                             const RotorGeometry& geom);
+
 void write_rotors_vtu(std::string_view filename, size_t step,
                       const std::vector<VtkRotor>& vtks,
                       const AircraftState& ac_state, const Aircraft& aircraft);
@@ -1126,6 +1336,8 @@ Mat3 mat3_identity();
 Mat4 mat4_identity();
 std::vector<double> generate_radius_points(size_t n_sections, double root_cutout);
 
+/// Advance one step. Throws std::runtime_error when the step fails; see
+/// oc_simulation_step for what a failed step has and has not updated.
 void simulation_step(const AircraftState& ac_state, const Aircraft& aircraft,
                      const AircraftInputState& ac_input_state,
                      const WakeHistory& wake_history,
@@ -1171,6 +1383,7 @@ namespace detail {
         static void* get(WingState& x) { return x.ptr_; }
         static void* get(WingLiftSurf& x) { return x.ptr_; }
         static void* get(VtkRotor& x) { return x.ptr_; }
+        static void* get(VtkRotorSurface& x) { return x.ptr_; }
         static void* get(VtkWing& x) { return x.ptr_; }
         static void* get(VtkWake& x) { return x.ptr_; }
         static void* get(VtkWingWake& x) { return x.ptr_; }

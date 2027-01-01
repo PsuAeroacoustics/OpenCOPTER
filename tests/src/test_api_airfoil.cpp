@@ -24,19 +24,19 @@ TEST(Airfoil, ThinAirfoilCreateDestroy) {
 
 /* ================================================================== */
 /*  TEST: ThinAirfoil get_Cl                                          */
-/*  D source: get_Cl(alpha) = 2*PI * alpha + C_l_alpha_0              */
-/*  Constructor parameter C_l_alpha_0 is an additive offset, not slope*/
+/*  get_Cl(alpha) = 2*PI*(alpha - C_l_alpha_0), C_l_alpha_0 the angle */
+/*  of zero lift, and the same about the reversed chord past 90 deg   */
 /* ================================================================== */
 TEST(Airfoil, ThinAirfoilGetCl) {
     // Pass C_l_alpha_0 = 0 so Cl = 2*PI * alpha exactly
     OC_AirfoilModel* af = oc_thin_airfoil_create(0.0);
     ASSERT_NE(af, nullptr);
 
-    double alpha = 5.0;
-    double cl = oc_airfoil_get_Cl(af, alpha, 0.0);
-    // Thin airfoil theory: Cl = 2*pi * (alpha - C_l_alpha_0) + C_l_alpha_0
-    // With C_l_alpha_0=0: Cl = 2*pi * alpha
-    EXPECT_NEAR(cl, 2.0 * PI * alpha, 1e-6);
+    double alpha = 0.1;
+    EXPECT_NEAR(oc_airfoil_get_Cl(af, alpha, 0.0), 2.0 * PI * alpha, 1e-12);
+    // Reversed, and a whole turn on
+    EXPECT_NEAR(oc_airfoil_get_Cl(af, PI + alpha, 0.0), 2.0 * PI * alpha, 1e-12);
+    EXPECT_NEAR(oc_airfoil_get_Cl(af, 2.0 * PI + alpha, 0.0), 2.0 * PI * alpha, 1e-12);
 
     oc_airfoil_model_destroy(af);
 }

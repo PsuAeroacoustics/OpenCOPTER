@@ -7,7 +7,8 @@
 
 		convergence_criteria: 5.0e-5,
 		post_conv_revolutions: 6,
-		wake_trail_distance: [15, 4],
+		// In radii of each rotor, whose own revolutions set the time it takes.
+		wake_trail_distance: [4, 4],
 		// convergence_criteria: 1.0e-1,
 		// post_conv_revolutions: 1,
 		// wake_trail_distance: [1, 1],
@@ -220,7 +221,7 @@
 			psi_3: 300,
 			theta_3: 0.0,
 			V_inf: 32.9,
-			observer_file: "helinovi_observers.json5",
+			observer_file: "../helinovi_observers.json5",
 			acoustics_file: "acoustics_total_noise.json",
 			// Indicates that this frame is used to trim the rotor.
 			// Will use the provided axis as the trim axis.
@@ -278,7 +279,7 @@
 			psi_3: 300,
 			theta_3: 0.0,
 			V_inf: 60,
-			observer_file: "helinovi_observers.json5",
+			observer_file: "../helinovi_observers.json5",
 			//observer_file: "test_observer.json5",
 			acoustics_file: "acoustics_total_noise.json",
 			// Indicates that this frame is used to trim the rotor.
@@ -337,7 +338,7 @@
 			psi_3: 300,
 			theta_3: 0.0,
 			V_inf: 60,
-			observer_file: "helinovi_observers.json5",
+			observer_file: "../helinovi_observers.json5",
 			//observer_file: "test_observer.json5",
 			acoustics_file: "acoustics_total_noise.json",
 			// Indicates that this frame is used to trim the rotor.
@@ -394,7 +395,7 @@
 			psi_3: 300,
 			theta_3: 0.0,
 			V_inf: 60,
-			observer_file: "helinovi_observers.json5",
+			observer_file: "../helinovi_observers.json5",
 			//observer_file: "test_observer.json5",
 			acoustics_file: "acoustics_total_noise.json",
 			// Indicates that this frame is used to trim the rotor.

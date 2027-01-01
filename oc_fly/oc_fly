@@ -21,22 +21,9 @@ import argparse
 from os import path, makedirs
 from mpi4py import MPI
 
+import multiprocessing
 from multiprocessing import Process, JoinableQueue, Queue
-
-def calculate_sound_power_level(oaspl_db,area):
-
-	spatial_avg_pressure = 0
-	for i in range(23):
-		for j in range(17):
-			ms_pressure_temp = math.exp(oaspl_db[i][j]*0.1)
-			spatial_avg_pressure = spatial_avg_pressure + ms_pressure_temp
-			
-	spatial_avg_pressure = spatial_avg_pressure/(np.size(oaspl_db))
-	print("total number of grid points is", np.size(oaspl_db))
-
-	sound_power_level = 10*np.log10(spatial_avg_pressure) + 10*np.log10(area)
-
-	return sound_power_level
+import queue as queue_module
 
 FlightCase = namedtuple("FlightCase", "aircraft condition wake_lengths total_wake computational_parameters results observer acoustics motion_vec_dict trim_vec_dict component_dict name bwi_params")
 
@@ -86,53 +73,11 @@ def build_flight_case(aircraft, flight_condition, computational_parameters, resu
 					for rotor in matched_rotors:
 						for blade in rotor.blades:
 							r = get_r(blade)
-							airfoils = []
-							extents = []
-							af_thickness = []
-							af_r = []
-
-							elements = len(r)
-							
-							r_c = r[0]
-							non_dim_length = 1.0 - r_c
-
-							for airfoil_desc in airfoil_def["airfoils"]:
-								
-								type = airfoil_desc['type']
-								extent = [0, 0]
-								af_extent = airfoil_desc['extent']
-								airfoil = None
-								if type == 'aerodas':
-									airfoil = create_aerodas_from_xfoil_polar(path.join(geom_directory, airfoil_desc['xfoil_polar']), airfoil_desc['thickness'])
-								elif type == 'thinaf': # ;)
-									airfoil = ThinAirfoil(0)
-								elif type == "C81":
-									airfoil = load_c81_file(airfoil_desc['filename'])
-								else:
-									print(f"Unsupported airfoil type: {type}. Defaulting to ThinAirfoil theory")
-									airfoil = ThinAirfoil(0)
-
-								extent[0] = int(round((1.0 - (1.0/math.pi)*math.acos((2.0*(af_extent[0] - r_c)/non_dim_length) - 1.0))*elements))
-								extent[1] = int(round((1.0 - (1.0/math.pi)*math.acos((2.0*(af_extent[1] - r_c)/non_dim_length) - 1.0))*elements)) - 1
-
-								extents.append(extent)
-								airfoils.append(airfoil)
-								af_thickness.append(airfoil_desc['thickness'])
-								af_r.append(0.5*(extent[0] + extent[1])/extent)
-
-							if len(af_r) == 1:
-								af_r.append(extent[1]/elements)
-								af_thickness.append(af_thickness[0])
-								
-							blade_airfoil = BladeAirfoil(airfoils, extents)
-
-							f_thickness = interp1d(af_r, af_thickness, bounds_error=False, fill_value='extrapolate')
-
-							
-							thickness = f_thickness(r)
-							
-							set_thickness(blade, thickness)
+							blade_airfoil, f_thickness = compute_aero.build_blade_airfoil(airfoil_def, len(r), r[0], geom_directory)
+							set_thickness(blade, f_thickness(r))
 							blade.airfoil = blade_airfoil
+							compute_aero.apply_blade_settings(blade, airfoil_def)
+							component_dict[blade.frame.name] = {"airfoils": airfoil_def["airfoils"]}
 
 	else:
 		rotorcraft_system, motion_vec_dict, trim_vec_dict, component_dict = compute_aero.build_aircraft(aircraft, computational_parameters['spanwise_elements'], geom_directory, motions, flight_condition["trim_frame"] if "trim_frame" in flight_condition else None)
@@ -145,29 +90,21 @@ def build_flight_case(aircraft, flight_condition, computational_parameters, resu
 	V_inf = flight_condition["V_inf"]
 	wake_dists = np.zeros(num_rotors)
 	
-	omegas_with_frame_name = []
-	for m in motions:
-		if ('blade_element_func' in m) and (m['blade_element_func'] == "rotation"):
-			omegas_with_frame_name.append((m['frame'], m['omega']))
+	# Reject bad settings now: in the child process that runs the case, an error
+	# would leave oc_fly waiting for its result.
+	omegas = compute_aero.rotor_speeds(motions, rotorcraft_system.rotors)
+	compute_aero.shed_wake_counts(computational_parameters, omegas)
+	compute_aero.simulate_aircraft.convergence_settings(computational_parameters)
 
-	# Reject shed wake settings the wake cannot hold now: in the child process
-	# that runs the case, an error would leave oc_fly waiting for its result.
-	compute_aero.shed_wake_counts(computational_parameters, [omega for _, omega in omegas_with_frame_name])
-
-	omegas = []
-	for rotor in rotorcraft_system.rotors:
-		matched_frames = list(filter(lambda x: x[0] == rotor.frame.name, omegas_with_frame_name))
-		if len(matched_frames) > 0:
-			omegas.append(matched_frames[0][1])
-		 
-	omegas = np.asarray(omegas)
-	omegas = omegas[0:radii.size]
 	for rotor_idx, omega in enumerate(omegas):
 		for blade in rotorcraft_system.rotors[rotor_idx].blades:
 			if omega < 0:
 				x = get_xi(blade)
 				x = [-_x for _x in x]
 				set_xi(blade, x)
+				# The sweep is the angle of that line.
+				set_sweep(blade, sweep_from_quarter_chord(get_r(blade), x))
+				compute_blade_vectors(blade)
 
 	
 	#omegas =  np.asarray([flight_condition["omegas"][r_idx] for r_idx in range(num_rotors)])
@@ -184,18 +121,17 @@ def build_flight_case(aircraft, flight_condition, computational_parameters, resu
 	for o_idx, origin in enumerate(origins):
 		for other_origin in origins:
 			if mus[o_idx] == 0:
-				delta_z = origin[2] - other_origin[2]
+				delta_z = (origin[2] - other_origin[2])/radii[o_idx]
 
 				# plus 1R to finish going past the other rotor, and then wake_trail_distance more radii after that
 				wake_dists[o_idx] = max(wake_dists[o_idx], delta_z + 1 + wake_trail_distance[o_idx])
 
 			else:
-				delta_x = abs(origin[0] - other_origin[0])
+				delta_x = abs(origin[0] - other_origin[0])/radii[o_idx]
 
 				# plus 1R to finish going past the other rotor, and then wake_trail_distance more radii after that
 				wake_dists[o_idx] = max(wake_dists[o_idx], delta_x + 1 + wake_trail_distance[o_idx])
-			
-			print(f"o_idx {origin} other_origin {other_origin}  wake_dists[o_idx] {wake_dists[o_idx]}")
+
 		if wake_dists[o_idx] <= 0:
 			# if all others are upstream, just trail wake_trail_distance radii behind
 			wake_dists[o_idx] = wake_trail_distance[o_idx]
@@ -203,15 +139,17 @@ def build_flight_case(aircraft, flight_condition, computational_parameters, resu
 	wake_history_revs = np.zeros(wake_dists.size)
 
 	for idx, mu in enumerate(mus):
-		print("mu = ", mu)
 		if mu != 0:
-			print("mu = ", mu)			
 			wake_history_revs[idx] = round(wake_dists[idx]/(mu*2.0*math.pi)) # this is an array
 		else:
 			wake_history_revs[idx] = round(wake_dists[idx]/(0.1*2.0*math.pi)) # this is an array
-	
+
+		# At high advance ratios this can round to zero. Always keep some wake.
+		wake_history_revs[idx] = max(wake_history_revs[idx], 1)
+
 	print("wake_history_revs", wake_history_revs)
-	wake_history_length = np.round(2*math.pi/d_psi*wake_history_revs).astype(int)
+	# The revolutions are each rotor's own; d_psi is the step of the fastest one.
+	wake_history_length = np.round(2*math.pi/d_psi*wake_history_revs*(np.max(np.abs(omegas))/np.abs(omegas))).astype(int)
 	total_wake_history = wake_history_length.sum()
 	print(f"wake_history_length {wake_history_length} total_wake_history {total_wake_history}")
 	return FlightCase(rotorcraft_system, flight_condition, wake_history_length.tolist(), total_wake_history, computational_parameters, results, observer, acoustics, motion_vec_dict, trim_vec_dict, component_dict, aircraft['name'], bwi_params)
@@ -221,65 +159,31 @@ def main():
 	parser = argparse.ArgumentParser("computational_toolchain", description="computational pipeline")
 
 	parser.add_argument(
-		'-s',
-		type=float,
-		help="Non-dimensional longitudinal separation betwen rotors. A value of 0 has the edge the tip path planes touching. A positive value will move the rotor away from the from rotor",
-		required=False
-	)
-	parser.add_argument(
-		'-a',
-		type=float,
-		help="Shaft angle of attack of rotor system",
-		required=False
-	)
-	parser.add_argument(
-		'-d',
-		type=float,
-		help="Non-dimensional vertical separation between rotors. A value of 0 has the rotors in the same plane. A negative puts the rear rotor below the plane of the front rotor."
-	)
-	parser.add_argument(
 		"-v",
 		type=float,
-		help="Advance ratio of the rotor system",
+		help="Freestream speed V_inf in m/s, overriding the flight condition's",
 		required=False,
 		default=None
 	)
 	parser.add_argument(
-		"-c1",
-		type=float,
-		help="Collective pitch of the front rotor in degrees"
-	)
-	parser.add_argument(
-		"-c2",
-		type=float,
-		help="Collective pitch of the rear rotor in degrees"
-	)
-	parser.add_argument(
-		"-ct",
-		type=float,
-		help="Desired C_T for trim algo",
-		default=0.008,
-		required=False
-	)
-	parser.add_argument(
 		"-r",
 		type=int,
-		help="Number of rotor revs to simulate",
+		help="Revolutions to run after convergence (post_conv_revolutions), overriding the parameters'",
 		default=None, 
-		required=False
-	)
-	parser.add_argument(
-		"-w",
-		type=int,
-		help="Number of rotor revolutions to trail wake",
-		default=4,
 		required=False
 	)
 	parser.add_argument(
 		"-ws",
 		action='store_true',
-		help="Save the last revolution of the wake to vtu files for visualization",
+		help="Save the last revolution of the wake and the blades to vtu files for visualization",
 		default=False,
+		required=False
+	)
+	parser.add_argument(
+		"--blades",
+		choices=["line", "surface", "both"],
+		help="With -ws, save the blades as their lifting lines, as their surfaces with the real chord and airfoil, or both",
+		default="both",
 		required=False
 	)
 	parser.add_argument(
@@ -304,31 +208,10 @@ def main():
 		required=False
 	)
 	parser.add_argument(
-		"-ar",
-		type=int,
-		help="aoa restart index",
-		default=0, 
-		required=False
-	)
-	parser.add_argument(
-		"-hr",
-		type=int,
-		help="h_sep restart index",
-		default=0, 
-		required=False
-	)
-	parser.add_argument(
 		"-ci",
 		type=int,
 		help="Flight configuration index",
 		default=None, 
-		required=False
-	)
-	parser.add_argument(
-		"--aam",
-		action='store_true',
-		help="Convert wopwop spheres to AAM spheres",
-		default=False, 
 		required=False
 	)
 	parser.add_argument(
@@ -630,6 +513,10 @@ def main():
 
 	do_compute_aero = args.aero
 
+	# The cases that failed on this rank. The program exits non-zero if any
+	# did, on any rank.
+	aero_failures = 0
+
 	print(f'rank {rank}: {[c.condition["name"] for c in case_slice[start_idx:]]}')
 	print(f'Prog file: {prog_file_name}')
 	if prog_file_exists:
@@ -670,7 +557,7 @@ def main():
 					elif "T" in flight_condition:
 						state_dir = f'T{"_".join([f"{T:.4f}" for T in flight_condition["T"]])}'
 					else:
-						state_dir = f'theta{"_".join([f"{theta:.2f}" for theta in flight_condition["collective"]])}'
+						state_dir = f'theta{"_".join([f"{theta:.2f}" for theta in flight_condition.get("collective", [3.0]*aircraft.rotors.length())])}'
 
 					if "name" in flight_condition:
 						root_path = f'./{case.aircraft.root_frame.name}/{flight_condition["name"]}'
@@ -698,26 +585,59 @@ def main():
 						#queue = Queue()
 						#wopwop_cases = compute_aero.compute_aero(log_file, args, f'{root_path}/', do_compute_aero, case, queue)
 
-						queue = JoinableQueue()
-						p = Process(target=compute_aero.compute_aero, args=(log_file, args, f'{root_path}/', do_compute_aero, case, queue))
+						# The child inherits the open log file and the case, which
+						# holds the D objects; neither can be pickled, so the
+						# child must be forked (the default on Linux, but not
+						# on macOS, where spawn is).
+						mp_context = multiprocessing.get_context("fork")
+						# Flush first, or the child inherits the buffered text and
+						# it ends up in the log twice.
+						log_file.flush()
+						queue = mp_context.JoinableQueue()
+						p = mp_context.Process(target=compute_aero.compute_aero, args=(log_file, args, f'{root_path}/', do_compute_aero, case, queue))
 						p.start()
-						wopwop_cases = queue.get(block=True)
-						queue.task_done()
+						# Wait for the child's result, but not for a child that
+						# died without one (an exception in it), which would
+						# otherwise hang this process.
+						wopwop_cases, have_result = None, False
+						while not have_result:
+							try:
+								wopwop_cases, have_result = queue.get(timeout=1.0), True
+							except queue_module.Empty:
+								if not p.is_alive():
+									try:
+										wopwop_cases, have_result = queue.get_nowait(), True
+									except queue_module.Empty:
+										break
+						if have_result:
+							queue.task_done()
 						p.join()
+						if not have_result:
+							print(f"Simulation failed: the aerodynamics process exited with code {p.exitcode}")
 						p.kill()
 						p.close()
 						print(f'Rank {rank} finished case')
 
-						if wopwop_cases is not None:
+						# compute_aero puts None on the queue when it fails, and a
+						# child that died put nothing: both are a failed case.
+						if wopwop_cases is None:
+							aero_failures += 1
+						else:
 							cases = cases + wopwop_cases
 
-						prog_file.seek(0)
-						prog_file.write(f'aero {idx + start_idx}')
-						prog_file.flush()
+						# The progress file holds the last case that is done, and
+						# a restart goes on after it. A failed case is not done,
+						# and so no case after it is recorded either: a restart
+						# runs the failed case again.
+						if aero_failures == 0:
+							prog_file.seek(0)
+							prog_file.write(f'aero {idx + start_idx}')
+							prog_file.flush()
 				except FloatingPointError:
 					print("Simulation failed with NaN value")
+					aero_failures += 1
 
-			if args.acoustics:
+			if args.acoustics and aero_failures == 0:
 				print("writing acoutics to prog file")
 				prog_file.seek(0)
 				prog_file.write(f'acoustics -1')
@@ -745,13 +665,18 @@ def main():
 				case_list = CaseList()
 				case_list.cases = [case_list_element]
 
-				write_caselist_custom_name(case_list, "./", f'cases_{rank}_{case_idx}.nam')
+				case_list_name = f'cases_{rank}_{case_idx + acoustic_start_idx}.nam'
+				write_caselist_custom_name(case_list, "./", case_list_name)
 
-				compute_acoustics.compute_acoustics(case_list, rank)
+				compute_acoustics.compute_acoustics(case_list_name, rank, comm)
 
-				prog_file.seek(0, 0)
-				prog_file.write(f'acoustics {case_idx + acoustic_start_idx}')
-				prog_file.flush()
+				# After a failed aerodynamics case the file keeps the aero
+				# progress, so that a restart, if this is interrupted, runs
+				# that case again.
+				if aero_failures == 0:
+					prog_file.seek(0, 0)
+					prog_file.write(f'acoustics {case_idx + acoustic_start_idx}')
+					prog_file.flush()
 
 		os.remove(prog_file_name)
 	elif (acoustics is not None) and (observer is not None):
@@ -777,7 +702,17 @@ def main():
 
 	print("done")
 
+	# Every rank exits non-zero if a case failed on any of them. This message
+	# avoids the words the example drivers look for in a failed run's output.
+	total_failures = comm.allreduce(aero_failures)
+	if total_failures > 0:
+		print(f"{total_failures} case(s) did not complete; exiting with status 1")
+		return 1
+
+	return 0
+
 
 if __name__ == "__main__":
-	main()
+	status = main()
 	print("exiting main.py")
+	sys.exit(status)

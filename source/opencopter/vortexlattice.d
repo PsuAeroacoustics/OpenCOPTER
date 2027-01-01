@@ -188,30 +188,13 @@ extern(C++) struct WingLiftSurfT(ArrayContainer AC){
 	}
 }
 
-void print_wing_vortex_nodes(WLS)(auto ref WLS wing_lifting_surf, size_t _spanwise_chunks){
-    foreach(wp_idx, ref wp_lift_surf; wing_lifting_surf.wing_part_lift_surf){
-        foreach(sf_idx, ref spanwise_filament; wp_lift_surf.spanwise_filaments){
-            foreach(c_idx;0.._spanwise_chunks){
-                writeln("sf_idx =", sf_idx);
-                writeln("filament x = ", spanwise_filament.chunks[c_idx].x);
-                writeln("filament y = ", spanwise_filament.chunks[c_idx].y);
-                writeln("filament z = ", spanwise_filament.chunks[c_idx].z);
-            }
-        }
-    }
-}
-
 void set_wing_vortex_geometry(WLS,WG)(auto ref WLS wing_lifting_surf, auto ref WG wing_geometry, size_t _spanwise_chunks, size_t _chordwise_nodes){
     
     import std.math : cos,tan, PI;
     auto span_vr_nodes = generate_spanwise_vortex_nodes(_spanwise_chunks*chunk_size);
-    writeln("span_vr_nodes = ", span_vr_nodes);
     //auto span_vr_nodes_left = generate_spanwise_vortex_nodes(_spanwise_chunks*chunk_size);
     auto chord_vr_nodes = generate_chordwise_votex_nodes(_chordwise_nodes);
 
-    writeln("chord_vr_nodes = ", chord_vr_nodes);
-    writeln("chord = ", wing_geometry.wing_parts[0].chunks[0].chord[]);
-    writeln("Le_sweep = ", wing_geometry.wing_parts[0].le_sweep_angle);
 
     foreach(wp_idx, ref wp_lift_surf; wing_lifting_surf.wing_part_lift_surf){
         immutable side = wing_part_side(wing_geometry, wp_idx);
@@ -231,18 +214,23 @@ void set_wing_vortex_geometry(WLS,WG)(auto ref WLS wing_lifting_surf, auto ref W
         immutable double tip_chord = wing_geometry.wing_parts[wp_idx].wing_tip_chord;
         immutable tan_le_sweep = tan(wing_geometry.wing_parts[wp_idx].le_sweep_angle*PI/180.0);
 
+        // Point by point: LDC 1.43 at -O3 compiled the equivalent chunk-wide
+        // array operations so that only the first point of each chunk was
+        // set, leaving the rest NaN.
         foreach(c_idx; 0.._spanwise_chunks){
-            immutable Chunk abs_y = span_vr_nodes[c_idx*chunk_size..c_idx*chunk_size + chunk_size]*span;
-            immutable Chunk node_chord = root_chord + (tip_chord - root_chord)*abs_y[]/half_span;
             foreach(sf_idx, ref spanwise_filament; wp_lift_surf.spanwise_filaments){
-                spanwise_filament.chunks[c_idx].y[] = side*abs_y[];
-                spanwise_filament.chunks[c_idx].x[] = chord_vr_nodes[sf_idx]*node_chord[] + abs_y[]*tan_le_sweep;
-                spanwise_filament.chunks[c_idx].trail_end[] = spanwise_filament.chunks[c_idx].x[] + span + span;
-                spanwise_filament.chunks[c_idx].z[] = 0.0;
+                foreach(p; 0..chunk_size){
+                    immutable double abs_y = span_vr_nodes[c_idx*chunk_size + p]*span;
+                    immutable double node_chord = root_chord + (tip_chord - root_chord)*abs_y/half_span;
+                    immutable double x = chord_vr_nodes[sf_idx]*node_chord + abs_y*tan_le_sweep;
+                    spanwise_filament.chunks[c_idx].y[p] = side*abs_y;
+                    spanwise_filament.chunks[c_idx].x[p] = x;
+                    spanwise_filament.chunks[c_idx].trail_end[p] = x + 2*span;
+                    spanwise_filament.chunks[c_idx].z[p] = 0.0;
+                }
             }
         }
     }
-    print_wing_vortex_nodes(wing_lifting_surf, _spanwise_chunks);
 }
 
 
@@ -508,9 +496,17 @@ InducedVelocities compute_wing_induced_vel(WLS)(auto ref WLS wing_lift_surface, 
 
 alias VortexLattice = VortexLatticeT!(ArrayContainer.none);
 
+/// The influence matrices of half a wing, trapezoidal and flat, whose other half has
+/// the same shape. The circulation of the two halves is solved as its symmetric and
+/// its antisymmetric part, which do not act on each other.
 struct VortexLatticeT(ArrayContainer AC) {
 
+    /// Inverse for a circulation that is the same on the other half.
     private Chunk[][] influence_inv;
+    /// Inverse for one of the opposite sign on the other half. That induces no flow
+    /// through the wing at its centre, so the equations of the control points there
+    /// say instead that the circulation of each chordwise line is zero there.
+    private Chunk[][] antisymmetric_inv;
     private size_t span_elements;
     private size_t chord_elements;
     this(size_t _span_elements, size_t _chord_elements, ref WingPartGeometryT!AC wing) {
@@ -520,18 +516,15 @@ struct VortexLatticeT(ArrayContainer AC) {
         chord_elements = _chord_elements;
 
         immutable wing_AR = (2*2*wing.wing_span)/(wing.wing_root_chord + wing.wing_tip_chord);
-        writeln("wing_AR = ", wing_AR);
         immutable lamda = wing.wing_tip_chord/wing.wing_root_chord;
-        writeln("lamda : ", lamda);
         immutable delta_m = 4*(lamda - 1)/(wing_AR * (lamda +1));
-        writeln("delta_m : ", delta_m);
         immutable m_LE = tan(wing.le_sweep_angle*PI/180.0);
-        writeln("m_LE : ", m_LE);
 
         immutable chunks = span_elements*chord_elements/chunk_size;
 
         auto influence = allocate_dense(span_elements*chord_elements , span_elements*chord_elements);
         double[][] _influence_inv = allocate_dense(span_elements*chord_elements , span_elements*chord_elements);
+        auto antisymmetric = allocate_dense(span_elements*chord_elements , span_elements*chord_elements);
         //writeln(_influence_inv.length);
         double theta_i; double theta_k;
         double phi_j; double phi_l;
@@ -627,6 +620,7 @@ struct VortexLatticeT(ArrayContainer AC) {
                                 //influence[v][n] = W_R + W_RC_plus_LC/2.0;
                             //}else{
                             influence[v][n] = W_R + W_L + W_RC_plus_LC;
+                            antisymmetric[v][n] = k == i ? 1.0/span_elements : 0.0;
                             //}
                         }
                         else{
@@ -636,6 +630,7 @@ struct VortexLatticeT(ArrayContainer AC) {
                                 //influence[v][n] = W_R + W_RC;
                             //}else{
                             influence[v][n] = W_R + W_RC + W_L + W_LC;
+                            antisymmetric[v][n] = W_R + W_RC - W_L - W_LC;
                             //}
                         }
 
@@ -682,10 +677,30 @@ struct VortexLatticeT(ArrayContainer AC) {
 				influence_inv[r][ch][] = _influence_inv[r][ch*chunk_size..ch*chunk_size+chunk_size];
 			}
 		}
-        writeln("inf_inv= ", influence_inv);
+
+		invert_checked(_influence_inv, antisymmetric, "wing vortex lattice influence matrix, antisymmetric");
+		antisymmetric_inv = allocate_dense_chunk_aliased(total_elements, total_elements);
+		foreach(r; 0..total_elements) {
+			foreach(ch; 0..chunks) {
+				antisymmetric_inv[r][ch][] = _influence_inv[r][ch*chunk_size..ch*chunk_size+chunk_size];
+			}
+		}
     }
 
-    void compute_d_gamma_coefficients(WLS,WS)(auto ref WLS wing_lift_surface, auto ref WS wing_part_state, size_t wp_idx, size_t span_chunk_idx, size_t chord_node_idx){ 
+    private static Chunk normal_velocity(C)(auto ref C ctrl) {
+        immutable Chunk u_t = ctrl.ctrl_pt_ut, u_p = ctrl.ctrl_pt_up;
+        immutable Chunk speed_2 = u_t[]*u_t[] + u_p[]*u_p[];
+        immutable Chunk speed = sqrt(speed_2);
+        immutable Chunk velocity = speed[]*sin(ctrl.ctrl_pt_aoa)[];
+        return velocity;
+    }
+
+    /// The circulation shed at each control point's span, over 2 pi and the wing's
+    /// lengths, for no flow through the wing at any control point: the influence
+    /// matrix solved for the normal velocities, not for the angles of attack,
+    /// since the speed may vary over the wing. other_half is the state of the other
+    /// half, or the same one for a half that is solved as if mirrored.
+    void compute_d_gamma_coefficients(WLS,WS)(auto ref WLS wing_lift_surface, auto ref WS wing_part_state, auto ref WS other_half, size_t wp_idx, size_t span_chunk_idx, size_t chord_node_idx){ 
         
         foreach(c1; 0..chunk_size){
             double A_kl = 0;
@@ -697,16 +712,16 @@ struct VortexLatticeT(ArrayContainer AC) {
             //writeln("span_chunk_length = ",span_chunks_length);
             //immutable Chunk tmp;
             foreach(ch, ref inf; influence_inv[r]) {
-                //writeln("inf = ", inf[]);
-                Chunk tmp = inf[]*sin(wing_part_state.ctrl_chunks[ch].ctrl_pt_aoa)[];
-                //writeln("inf = ", inf, "ctrl_pt_aoa = ", wing_part_state.ctrl_chunks[ch].ctrl_pt_aoa);
-                //writeln("Chunk_tmp = ", tmp);
+                immutable Chunk here = normal_velocity(wing_part_state.ctrl_chunks[ch]), there = normal_velocity(other_half.ctrl_chunks[ch]);
+                Chunk tmp = inf[]*(0.5*(here[] + there[]));
                 A_kl += tmp.sum;
-                //writeln("inv_influence_matrix= ", inf[]);
-                //writeln("ctrl_pt_aoa = ", wing_part_state.ctrl_chunks[ch].ctrl_pt_aoa[]);
+                Chunk difference = 0.5*(here[] - there[]);
+                // The equations of the centre, of no circulation there.
+                if(ch%span_chunks_length == 0) difference[0] = 0;
+                tmp[] = antisymmetric_inv[r][ch][]*difference[];
+                A_kl += tmp.sum;
             }
             //writeln("span_idx= ", span_chunk_idx*chunk_size + c1, "\tChord_node_idx = ", chord_node_idx, "\tA_kl = ", A_kl);
-            //A_kl *= u[c1];
             wing_lift_surface.wing_part_lift_surf[wp_idx].spanwise_filaments[chord_node_idx].chunks[span_chunk_idx].A_kl[c1] = A_kl;
         }
     }
@@ -729,7 +744,8 @@ struct VortexLatticeT(ArrayContainer AC) {
             // negative trem in the following expression is correct (verified)
             // Chordwise vortex density over u, so compute_dCl gives the sectional
             // lift coefficient: the strength below over u*(c/2)*sin(theta_k)*PI/N.
-            immutable double normalized_gamma = -PI*gamma*root_chord/(num_span_chunks*chunk_size*wing_part.chunks[span_chunk_idx].chord[c1]);
+            immutable double density = -PI*gamma*root_chord/(num_span_chunks*chunk_size*wing_part.chunks[span_chunk_idx].chord[c1]);
+            immutable double normalized_gamma = u[c1] > 0 ? density/u[c1] : 0.0;
             wing_lift_surface.wing_part_lift_surf[wp_idx].spanwise_filaments[chord_node_idx].chunks[span_chunk_idx].normalized_gamma[c1] = normalized_gamma;
 
             // Segment strength of chordwise vortex line k for which the lattice
@@ -737,8 +753,8 @@ struct VortexLatticeT(ArrayContainer AC) {
             // influence matrix imposes at every control point (same sign on both
             // sides; compute_wing_induced_vel flips the left one).
             wing_lift_surface.wing_part_lift_surf[wp_idx].spanwise_filaments[chord_node_idx].chunks[span_chunk_idx].gamma[c1] =
-                -PI*PI*u[c1]*root_chord*gamma*sin(theta_k)/(2.0*num_chord_nodes*num_span_chunks*chunk_size);
-            wing_lift_surface.wing_part_lift_surf[wp_idx].spanwise_filaments[chord_node_idx].chunks[span_chunk_idx].circulation_multpld_by_v_square[c1] = normalized_gamma*u[c1]*u[c1];
+                -PI*PI*root_chord*gamma*sin(theta_k)/(2.0*num_chord_nodes*num_span_chunks*chunk_size);
+            wing_lift_surface.wing_part_lift_surf[wp_idx].spanwise_filaments[chord_node_idx].chunks[span_chunk_idx].circulation_multpld_by_v_square[c1] = density*u[c1];
             gamma = 0.0;
             
         }

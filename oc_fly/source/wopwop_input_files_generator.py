@@ -37,6 +37,14 @@ def flatten_children(frame, termination_type):
 	#flat_children = flat_children[1:len(flat_children)]
 	return flat_children
 
+def set_harmonics(cb, A, B):
+	"""Turn cb by A[0] and the harmonics, from the first, of cos (A[1:]) and sin (B) of the blade's azimuth."""
+	cb.AngleType = AngleType_periodic()
+	cb.A0 = A[0]
+	# PSU-WOPWOP subtracts them, and needs at least one, even for a constant angle.
+	cb.A = [-a for a in A[1:]] or [0.0]
+	cb.B = [-b for b in B] or [0.0]
+
 def make_cb(frame, wopwop_motion, rotor_phase):
 	new_cb = CB()
 	new_cb.Title = frame.name
@@ -65,12 +73,7 @@ def make_cb(frame, wopwop_motion, rotor_phase):
 			new_cb.Omega = motion["omega"]
 			new_cb.Rotation = True
 		if motion_type == "fourier":
-			new_cb.AngleType = AngleType_periodic()
-			A = motion["A"]
-			B = motion["B"]
-			new_cb.A0 = A[0]
-			new_cb.A = [-a for a in A[1:len(A)]]
-			new_cb.B = [-b for b in B]
+			set_harmonics(new_cb, motion["A"], motion["B"])
 
 		if rotor_phase is not None:
 			new_cb.Psi0 = rotor_phase
@@ -84,6 +87,28 @@ def make_cb(frame, wopwop_motion, rotor_phase):
 	
 	return new_cb
 
+def build_surface_cntr(rotor, blade, cobs, pitch, omega):
+	"""The blade's surface, for thickness noise. It has the blade's motion and pitches
+	besides: the pitch controls are not in the frames, whose axes the loads are in. pitch
+	is their harmonics of the blade's azimuth, of cos from the mean and of sin, in rad. The
+	elastic twist is left out."""
+	cntr = ContainerIn()
+	cntr.Title = blade.frame.name + " surface container"
+	rotor_name = rotor.frame.name.replace(' ', '_').replace('\t', '_').replace('\n', '_')
+	blade_name = blade.frame.name.replace(' ', '_').replace('\t', '_').replace('\n', '_')
+	cntr.patchGeometryFile = f"../data/{rotor_name}_{blade_name}_surface.dat"
+
+	cb = CB()
+	cb.Title = blade.frame.name + " pitch"
+	cb.TranslationType = TranslationType_time_independant()
+	cb.TranslationValue = FVec3([0, 0, 0])
+	cb.AxisType = AxisType_time_independant()
+	# Nose up, whichever way the rotor turns.
+	cb.AxisValue = FVec3([math.copysign(1.0, omega), 0, 0])
+	set_harmonics(cb, *pitch)
+	cntr.cobs = cobs + [cb]
+	return cntr
+
 def build_blade_cntr(rotor, rotor_idx, blade, blade_idx, environment_in, wopwop_motion, include_broadband, include_bwi, bwi_params):
 	blade_cntr = ContainerIn()
 
@@ -96,7 +121,6 @@ def build_blade_cntr(rotor, rotor_idx, blade, blade_idx, environment_in, wopwop_
 	rotor_name = rotor.frame.name.replace(' ', '_').replace('\t', '_').replace('\n', '_')
 	blade_name = blade.frame.name.replace(' ', '_').replace('\t', '_').replace('\n', '_')
 
-	#if environment_in.thicknessNoiseFlag:
 	blade_cntr.patchGeometryFile = f"../data/{rotor_name}_{blade_name}_geometry.dat"
 	
 	if environment_in.loadingNoiseFlag:
@@ -151,7 +175,7 @@ def build_blade_cntr(rotor, rotor_idx, blade, blade_idx, environment_in, wopwop_
 	
 	return blade_cntr
 
-def build_rotor_cntr(rotor, rotor_idx, environment_in, wopwop_motion, rotor_phase, include_broadband, include_bwi, bwi_params):
+def build_rotor_cntr(rotor, rotor_idx, environment_in, wopwop_motion, rotor_phase, include_broadband, include_bwi, bwi_params, pitch, omega):
 	# rotor_cntr = ContainerIn()
 	# rotor_cntr.Title = rotor.frame.name + " container"
 
@@ -168,18 +192,26 @@ def build_rotor_cntr(rotor, rotor_idx, environment_in, wopwop_motion, rotor_phas
 		new_blade_cobs = rotor_cobs + blade_container.cobs
 		blade_container.cobs = new_blade_cobs
 
+	if environment_in.thicknessNoiseFlag:
+		blade_containers += [build_surface_cntr(rotor, blade, blade_containers[blade_idx].cobs, pitch, omega) for blade_idx, blade in enumerate(rotor.blades)]
+
 	return blade_containers
 
 def flatten(xss):
 	return [x for xs in xss for x in xs]
 
-def generate_wopwop_namelist(atmo, dt, V_inf, iterations, aoa, t_min, t_max, nt, observer_config, acoustics_config, wopwop_data_path, sos, aircraft, rotors, wopwop_motion, ac_input, wopwop_case_path, rotor_phases, rotor_idx2, bwi_params, geom_directory):
+def generate_wopwop_namelist(atmo, dt, V_inf, samples, aoa, t_min, t_max, nt, observer_config, acoustics_config, wopwop_data_path, sos, aircraft, rotors, wopwop_motion, ac_input, wopwop_case_path, rotor_phases, rotor_idx2, bwi_params, geom_directory, pitches):
+	# rotor_phases and pitches are of the rotors given; rotor_idx2 is the aircraft's
+	# index of the rotor when there is only one of them.
 
 	aircraft_cob = CB()
 	aircraft_cob.Title = "Forward Velocity"
 	aircraft_cob.TranslationType = TranslationType_known_function()
 	aircraft_cob.AH = FVec3([0, 0, 0])
-	aircraft_cob.VH = FVec3([V_inf, 0, 0])
+	# OpenCOPTER's freestream is +x (the wake convects in +x), so the aircraft
+	# flies in -x through the still medium. Flying in +x would carry the loads
+	# tail-first: WOPWOP would see the advancing blade as retreating.
+	aircraft_cob.VH = FVec3([-V_inf, 0, 0])
 	aircraft_cob.Y0 = FVec3([0, 0, 0])
 
 	aircraft_frame_change = CB()
@@ -199,7 +231,7 @@ def generate_wopwop_namelist(atmo, dt, V_inf, iterations, aoa, t_min, t_max, nt,
 	wopwop_aircraft = ContainerIn()
 	wopwop_aircraft.Title = aircraft.root_frame.name + " container"
 	wopwop_aircraft.dTau = dt
-	wopwop_aircraft.tauMax = dt*iterations
+	wopwop_aircraft.tauMax = dt*(samples - 1)
 	wopwop_aircraft.cobs = [aircraft_cob, aircraft_frame_change, aircraft_aoa_cb]
 
 	environment_constants = EnvironmentConstants()
@@ -247,11 +279,11 @@ def generate_wopwop_namelist(atmo, dt, V_inf, iterations, aoa, t_min, t_max, nt,
 	if want_bwi:
 		environment_in.BWINoiseFlag = True
 
-	num_rotors = len(rotor_phases)
-	if (num_rotors>1):
-		wopwop_aircraft.children = flatten([build_rotor_cntr(rotor, rotor_idx, environment_in, wopwop_motion, rotor_phases[rotor_idx], environment_in.broadbandFlag, want_bwi, bwi_params) for rotor_idx, rotor in enumerate(rotors)])
-	else :
-		wopwop_aircraft.children = flatten([build_rotor_cntr(rotor, rotor_idx2, environment_in, wopwop_motion, rotor_phases[rotor_idx], environment_in.broadbandFlag, want_bwi, bwi_params) for rotor_idx, rotor in enumerate(rotors)])
+	indices = range(len(rotor_phases)) if len(rotor_phases) > 1 else [rotor_idx2]
+	wopwop_aircraft.children = flatten([
+		build_rotor_cntr(rotor, idx, environment_in, wopwop_motion, phase, environment_in.broadbandFlag, want_bwi, bwi_params, pitch, ac_input.rotor_inputs[idx].angular_velocity)
+		for idx, rotor, phase, pitch in zip(indices, rotors, rotor_phases, pitches)
+	])
 	
 	R = 1
 	num_blades = 1
@@ -306,10 +338,13 @@ def generate_wopwop_namelist(atmo, dt, V_inf, iterations, aoa, t_min, t_max, nt,
 
 	elif observer_config["type"] == "points":
 		with open(f"{wopwop_data_path}/observers.dat", 'w') as observer_file:
+			# Like the other observer types, radii_relative gives the
+			# coordinates in rotor radii.
+			scale = R if observer_config.get("radii_relative", False) else 1.0
 			observer_file.write(f"{''.join([f'{l} ' for l in observer_config['layout']])}\n")
-			observer_file.write(f"{''.join([f'{l} ' for l in observer_config['x']])}\n")
-			observer_file.write(f"{''.join([f'{l} ' for l in observer_config['y']])}\n")
-			observer_file.write(f"{''.join([f'{l} ' for l in observer_config['z']])}\n")
+			observer_file.write(f"{''.join([f'{l*scale} ' for l in observer_config['x']])}\n")
+			observer_file.write(f"{''.join([f'{l*scale} ' for l in observer_config['y']])}\n")
+			observer_file.write(f"{''.join([f'{l*scale} ' for l in observer_config['z']])}\n")
 
 			observer.fileName = f"../data/observers.dat"
 
@@ -345,7 +380,16 @@ def generate_wopwop_namelist(atmo, dt, V_inf, iterations, aoa, t_min, t_max, nt,
 		else:
 			observer.highPassFrequency = observer_config["high_pass_cutoff"]
 
-	observer.cobs = wopwop_aircraft.cobs
+	# "body" (the default): the observers move and rotate with the aircraft,
+	# angle of attack included. "wind": they move with the aircraft but stay
+	# level in the wind axes, like a wind-tunnel microphone traverse.
+	observer_frame = observer_config.get("frame", "body")
+	if observer_frame == "body":
+		observer.cobs = wopwop_aircraft.cobs
+	elif observer_frame == "wind":
+		observer.cobs = [aircraft_cob, aircraft_frame_change]
+	else:
+		raise ValueError(f'Unrecognized observer frame: {observer_frame!r}; expected "body" or "wind"')
 
 	if ("attached_to_aircraft" in observer_config) and observer_config["attached_to_aircraft"]:
 		observer.cobs = []
@@ -385,28 +429,97 @@ def generate_wopwop_namelist(atmo, dt, V_inf, iterations, aoa, t_min, t_max, nt,
 
 	return namelist
 
+def loading_line_ratio(r, xi):
+	"""Radial spacing of a blade's stations over their spacing along the quarter chord.
+
+	WOPWOP takes the loads of the lifting line per unit length of the line, and
+	weights each station by half the distance to its neighbours; the loads of the
+	aerodynamics are per unit radius. One where the blade is not swept. r and xi are
+	over the same length.
+	"""
+	dr = np.abs(np.diff(r))
+	ds = np.hypot(dr, np.diff(xi))
+	def at_stations(d):
+		return np.concatenate(([d[0]], d[:-1] + d[1:], [d[-1]]))
+	return at_stations(dr)/at_stations(ds)
+
+# Radial stations blade_surface adds to those of the blade, for the ends.
+END_STATIONS = 4
+
+def closed_section(xsection):
+	"""An airfoil's points, from the trailing edge around the leading edge and back, with
+	the gap at the trailing edge closed in proportion to the distance from the leading edge."""
+	points = np.asarray(xsection, dtype=float)
+	nose = points[:, 0].argmin()
+	first, last = points[0, 1], points[-1, 1]
+	middle = 0.5*(first + last)
+	points[:nose + 1, 1] -= (first - middle)*points[:nose + 1, 0]
+	points[nose + 1:, 1] -= (last - middle)*points[nose + 1:, 0]
+	return points
+
+def blade_surface(xsection, r, twist, R, chord, thickness, y, omega):
+	"""The blade's surface for thickness noise, in the patch's axes: x along the span, y the
+	way the blade turns for positive omega, z up. Nodes and outward normals, each
+	section point x station x 3.
+
+	The surface has to be closed: a hole in it adds noise of its own, 1 to 2 dB in the rotor's
+	plane from the gap at the trailing edge and the open ends. So the trailing edge has no gap, and at the
+	root and the tip two more stations each cap the end: one of the end's own points, with
+	the cap's normals, and one of the points moved to the chord line.
+
+	xsection is of a NACA 0012, scaled to each station's thickness. r is over R; chord and y,
+	the quarter chord's offset, are in m.
+	"""
+	ends = np.concatenate(([0, 0], np.arange(len(r)), [len(r) - 1]*2))
+	r, twist, chord, thickness, y = (np.asarray(a, dtype=float)[ends] for a in (r, twist, chord, thickness, y))
+	section = closed_section(xsection)
+	forward = math.copysign(1.0, omega)*(0.25 - section[:, 0, None])*chord
+	up = section[:, 1, None]*chord*thickness/0.12
+	up[:, [0, -1]] = 0.0
+	tilt = math.copysign(1.0, omega)*twist
+	nodes = np.stack([
+		np.broadcast_to(R*r, forward.shape),
+		forward*np.cos(tilt) - up*np.sin(tilt) + y,
+		forward*np.sin(tilt) + up*np.cos(tilt)
+	], axis=-1)
+
+	# Vector area of each cell, half the product of its diagonals, shared among its corners.
+	area = 0.5*np.cross(nodes[1:, 1:] - nodes[:-1, :-1], nodes[:-1, 1:] - nodes[1:, :-1])
+	normals = np.zeros(nodes.shape)
+	normals[1:, 1:] += area
+	normals[1:, :-1] += area
+	normals[:-1, 1:] += area
+	normals[:-1, :-1] += area
+	# Outward: the volume the surface encloses is then positive.
+	if (area*(nodes[1:, 1:] + nodes[:-1, :-1])).sum() < 0:
+		normals = -normals
+	length = np.linalg.norm(normals, axis=-1, keepdims=True)
+	return nodes, normals/np.where(length > 0, length, 1.0)
+
 def write_wopwop_geometry(airfoil_xsection, output_path, rotor, blade, include_thickness, omega):
 	print("Building wopwop geometry")
 
 	R = rotor.radius
 	r = get_r(blade)
-	x = get_xi(blade)
+	# The quarter chord's offset is over the rotor radius too, along the patch's y.
+	x = [R*_x for _x in get_xi(blade)]
 
 	r = [_r - blade.r_c for _r in r]
 
-	if omega > 0:
-		twist = get_twist(blade)
-	else:
-		twist = [-t for t in get_twist(blade)]
-
-	real_chord = [c*R*(1.0 - blade.r_c) for c in get_chord(blade)]
+	# The blade chord is stored over the rotor radius, as in the aerodynamics.
+	real_chord = [c*R for c in get_chord(blade)]
 	thickness = get_thickness(blade)
 
-	if omega > 0:
-		airfoil_xsection = [[0.5-p[0], -p[1]] for p in airfoil_xsection]
-
-	#real_chord = (R/AR)*np.ones(len(r))
-	blade_geom = generate_simple_constant_blade_geom(airfoil_xsection, r, twist, R, real_chord, thickness, x)
+	nodes, normals = blade_surface(airfoil_xsection, r, get_twist(blade), R, real_chord, thickness, x, omega)
+	blade_geom = GeometryData(num_nodes = nodes[..., 0].size)
+	for axis, set_nodes, set_normals in (
+		(0, blade_geom.set_x_nodes, blade_geom.set_x_normals),
+		(1, blade_geom.set_y_nodes, blade_geom.set_y_normals),
+		(2, blade_geom.set_z_nodes, blade_geom.set_z_normals)
+	):
+		# The stations run fastest.
+		set_nodes(nodes[..., axis].ravel().astype(np.float32))
+		set_normals(normals[..., axis].ravel().astype(np.float32))
 	lifting_line_geom = GeometryData(num_nodes = len(r))
 
 	lifting_line_geom.set_x_nodes([R*_r for _r in r])
@@ -421,86 +534,34 @@ def write_wopwop_geometry(airfoil_xsection, output_path, rotor, blade, include_t
 	rotor_name = rotor.frame.name.replace(' ', '_').replace('\t', '_').replace('\n', '_')
 	blade_name = blade.frame.name.replace(' ', '_').replace('\t', '_').replace('\n', '_')
 
-	if include_thickness:
-		wopwop_geom = GeometryFile(
+	def write(file_name, patch_name, i_max, j_max, patch):
+		geometry = GeometryFile(
 			comment = "Blade geometry",
 			units = "Pa",
-			data_alignment = DataAlignment_node_centered(), # node centered,
-			zone_headers = [
-				ConstantStructuredGeometryHeader(
-					name = "lifting line",
-					i_max = len(r),
-					j_max = 1
-				),
-				ConstantStructuredGeometryHeader(
-					name = "blade",
-					i_max = len(r),
-					j_max = len(airfoil_xsection)
-				)
-			]
+			data_alignment = DataAlignment_node_centered(),
+			zone_headers = [ConstantStructuredGeometryHeader(name = patch_name, i_max = i_max, j_max = j_max)]
 		)
+		geom_file = create_geometry_file(geometry, f"{output_path}/{rotor_name}_{blade_name}_{file_name}.dat")
+		append_geometry_data(geom_file, patch, 0)
+		close_geometry_file(geom_file)
 
-		geom_file = create_geometry_file(wopwop_geom, f"{output_path}/{rotor_name}_{blade_name}_geometry.dat")
-		
-		append_geometry_data(geom_file, lifting_line_geom, 0)
-		append_geometry_data(geom_file, blade_geom, 1)
-	
-	else:
-		wopwop_geom = GeometryFile(
-			comment = "Blade geometry",
-			units = "Pa",
-			data_alignment = DataAlignment_node_centered(), # node centered,
-			zone_headers = [
-				ConstantStructuredGeometryHeader(
-					name = "lifting line",
-					i_max = len(r),
-					j_max = 1
-				)
-			]
-		)
-
-		geom_file = create_geometry_file(wopwop_geom, f"{output_path}/{rotor_name}_{blade_name}_geometry.dat")
-
-		append_geometry_data(geom_file, lifting_line_geom, 0)
-
-
-	close_geometry_file(geom_file)
-
-def build_wopwop_loading(rotor, blade, iterations, airfoil_xsection, output_path, include_thickness):
-	zone_headers = []
+	write("geometry", "lifting line", len(r), 1, lifting_line_geom)
+	# On its own, as it pitches and the loads' axes do not.
 	if include_thickness:
-		zone_headers = [
-			AperiodicStructuredHeader(
-				name = "Lift line loading",
-				timesteps = iterations,
-				i_max = len(get_r(blade)),
-				j_max = 1,
-				zone = 1,
-				compute_thickness = False,
-				has_data = True
-			),
-			AperiodicStructuredHeader(
-				name = "Dummy blade loading",
-				timesteps = iterations,
-				i_max = len(get_r(blade)),
-				j_max = len(airfoil_xsection),
-				zone = 2,
-				compute_thickness = True,
-				has_data = False
-			)
-		]
-	else:
-		zone_headers = [
-			AperiodicStructuredHeader(
-				name = "Lift line loading",
-				timesteps = iterations,
-				i_max = len(get_r(blade)),
-				j_max = 1,
-				zone = 1,
-				compute_thickness = False,
-				has_data = True
-			)
-		]
+		write("surface", "blade", len(r) + END_STATIONS, len(airfoil_xsection), blade_geom)
+
+def build_wopwop_loading(rotor, blade, iterations, output_path):
+	zone_headers = [
+		AperiodicStructuredHeader(
+			name = "Lift line loading",
+			timesteps = iterations,
+			i_max = len(get_r(blade)),
+			j_max = 1,
+			zone = 1,
+			compute_thickness = False,
+			has_data = True
+		)
+	]
 
 	loading = AperiodicStructuredVectorLoadingFile(
 		comment = "Blade loading",

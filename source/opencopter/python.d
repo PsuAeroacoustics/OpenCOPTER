@@ -4,6 +4,7 @@ static import opencopter.aircraft;
 import opencopter.aircraft : get_wing_state_array, get_wing_state_matrix, WingPartGeometryChunk, WingPartCtrlPointChunk, WingPartStateChunk, WingPartCtrlPointStateChunk;
 
 import opencopter.airfoilmodels;
+import opencopter.aircraft.geometry : BoundCirculationModel;
 import opencopter.atmosphere;
 import opencopter.io;
 import opencopter.math;
@@ -29,7 +30,6 @@ import std.traits : isBasicType;
 
 import numd.linearalgebra.matrix;
 
-alias BI = opencopter.inflow.BeddosInflow!(ArrayContainer.array);
 alias HP = opencopter.inflow.HuangPetersInflowT!(ArrayContainer.array);
 alias NI = opencopter.inflow.NullInflow!(ArrayContainer.array);
 alias SW = opencopter.inflow.SimpleWingT!(ArrayContainer.array);
@@ -38,6 +38,99 @@ alias WI = opencopter.inflow.WingInflowT!(ArrayContainer.array);
 alias IV = opencopter.wake.InducedVelocities;
 
 alias Inflow_D = opencopter.inflow.InflowT!(ArrayContainer.array);
+
+// --- NeuralFoil and compressibility helpers for Python -------------------
+// Flat keyword arguments rather than nested option structs, which pyd does
+// not wrap conveniently.
+
+private NeuralFoilOptions py_neuralfoil_options(string model_size, double reference_reynolds,
+	double n_crit, double xtr_upper, double xtr_lower, double table_alpha_step_deg, int table_n_re)
+{
+	NeuralFoilOptions o;
+	o.model_size = model_size;
+	o.reference_reynolds = reference_reynolds;
+	o.n_crit = n_crit;
+	o.xtr_upper = xtr_upper;
+	o.xtr_lower = xtr_lower;
+	o.table.alpha_step_deg = table_alpha_step_deg;
+	o.table.n_re = table_n_re;
+	return o;
+}
+
+NeuralFoil create_neuralfoil(double[] x, double[] y, string model_size = "xlarge", double reference_reynolds = 1.0e6,
+	double n_crit = 9.0, double xtr_upper = 1.0, double xtr_lower = 1.0,
+	double table_alpha_step_deg = 0.1, int table_n_re = 48)
+{
+	return new NeuralFoil(x, y, py_neuralfoil_options(model_size, reference_reynolds, n_crit, xtr_upper, xtr_lower, table_alpha_step_deg, table_n_re));
+}
+
+NeuralFoil create_neuralfoil_naca4(string code, string model_size = "xlarge", double reference_reynolds = 1.0e6,
+	double n_crit = 9.0, double xtr_upper = 1.0, double xtr_lower = 1.0,
+	double table_alpha_step_deg = 0.1, int table_n_re = 48)
+{
+	return NeuralFoil.naca4(code, py_neuralfoil_options(model_size, reference_reynolds, n_crit, xtr_upper, xtr_lower, table_alpha_step_deg, table_n_re));
+}
+
+NeuralFoil create_neuralfoil_from_selig_file(string filename, string model_size = "xlarge", double reference_reynolds = 1.0e6,
+	double n_crit = 9.0, double xtr_upper = 1.0, double xtr_lower = 1.0,
+	double table_alpha_step_deg = 0.1, int table_n_re = 48)
+{
+	return NeuralFoil.from_selig_file(filename, py_neuralfoil_options(model_size, reference_reynolds, n_crit, xtr_upper, xtr_lower, table_alpha_step_deg, table_n_re));
+}
+
+CompressibleAirfoil create_compressible_airfoil(AirfoilModel base, bool prandtl_glauert = true, double reference_mach = 0.0,
+	double m_dd0 = 0.0, double k_alpha = 0.0, double k_dd = 0.0, double m_dd_floor = 0.3, double stall_taper_deg = 5.0)
+{
+	PrandtlGlauertOptions pg;
+	pg.enabled = prandtl_glauert;
+	pg.reference_mach = reference_mach;
+	pg.stall_taper_deg = stall_taper_deg;
+	return new CompressibleAirfoil(base, pg, CompressibleDragModel(m_dd0, k_alpha, k_dd, m_dd_floor));
+}
+
+/// Prandtl-Glauert plus drag divergence calibrated against rotor profile-power data. Pair with
+/// set_tip_relief(blade_airfoil, 0.08, 1.0).
+CompressibleAirfoil create_compressible_airfoil_prandtl_glauert_drag_divergence(AirfoilModel base) {
+	return new CompressibleAirfoil(base, PrandtlGlauertOptions(), CompressibleDragModel.standard);
+}
+
+void set_yawed_flow(BladeAirfoil blade_airfoil, string model) {
+	import std.conv : to;
+	blade_airfoil.yawed_flow = model.to!YawedFlow;
+}
+
+/// The calibrated drag-divergence constants, [m_dd0, k_alpha, k_dd, m_dd_floor].
+double[] standard_drag_divergence() {
+	enum m = CompressibleDragModel.standard;
+	return [m.m_dd0, m.k_alpha, m.k_dd, m.m_dd_floor];
+}
+
+/// The tip relief calibrated with them, [dmach, chords].
+double[] standard_tip_relief() {
+	enum t = TipRelief.standard;
+	return [t.dmach, t.chords];
+}
+
+/// True when the model's data already carries its Mach dependence (a C81 deck, or an already-corrected model).
+bool airfoil_embeds_compressibility(AirfoilModel af) {
+	return af.embeds_compressibility();
+}
+
+void set_tip_relief(BladeAirfoil blade_airfoil, double dmach, double chords = 1.0) {
+	blade_airfoil.tip_relief = TipRelief(dmach, chords);
+}
+
+double airfoil_get_Cl_at(AirfoilModel af, double alpha, double mach, double reynolds, double tip_relief_dmach = 0.0) {
+	return af.get_Cl_at(alpha, FlowConditions(mach, reynolds, tip_relief_dmach));
+}
+
+double airfoil_get_Cd_at(AirfoilModel af, double alpha, double mach, double reynolds, double tip_relief_dmach = 0.0) {
+	return af.get_Cd_at(alpha, FlowConditions(mach, reynolds, tip_relief_dmach));
+}
+
+bool python_neuralfoil_available() {
+	return neuralfoil_available();
+}
 
 size_t chunk_size() {
 	static import opencopter.config;
@@ -136,6 +229,39 @@ class HuangPeters : Inflow {
 
 	override Inflow_D get_wrapped_inflow(){
 		return huang_peters;
+	}
+
+	void set_in_plane_velocities(bool enabled) {
+		huang_peters.in_plane_velocities = enabled;
+	}
+
+	bool get_in_plane_velocities() {
+		return huang_peters.in_plane_velocities;
+	}
+
+	void set_thrust_scaled_loads(bool enabled) {
+		huang_peters.thrust_scaled_loads = enabled;
+	}
+
+	bool get_thrust_scaled_loads() {
+		return huang_peters.thrust_scaled_loads;
+	}
+
+	void set_streamtube_mapping(bool enabled) {
+		huang_peters.streamtube_mapping = enabled;
+	}
+
+	bool get_streamtube_mapping() {
+		return huang_peters.streamtube_mapping;
+	}
+
+	double[] in_plane_inflow_at(double x, double y, double z) {
+		auto xyz = Vector!(4, Chunk)(0);
+		xyz[0][] = x;
+		xyz[1][] = y;
+		xyz[2][] = z;
+		immutable Chunk[2] v = huang_peters.in_plane_inflow_at(xyz);
+		return [v[0][0], v[1][0]];
 	}
 
 }
@@ -268,6 +394,39 @@ alias PyWingPartState = opencopter.aircraft.WingPartStateT!(ArrayContainer.array
 alias PyWingInputState = opencopter.aircraft.WingInputStateT!(ArrayContainer.array);
 
 alias DWingPartGeometry = opencopter.aircraft.WingPartGeometryT!(ArrayContainer.none);
+
+string get_near_wake_model(ref PyBladeGeometry bg) {
+	import std.conv : to;
+	return bg.near_wake.model.to!string;
+}
+
+double get_near_wake_angle(ref PyBladeGeometry bg) {
+	return bg.near_wake.angle;
+}
+
+bool get_reversed_tip_vortex(ref PyBladeGeometry bg) {
+	return bg.near_wake.reversed_tip_vortex;
+}
+
+size_t get_sheet_filaments(ref PyBladeGeometry bg) {
+	return bg.near_wake.sheet;
+}
+
+size_t get_chord_samples(ref PyBladeGeometry bg) {
+	return bg.near_wake.samples;
+}
+
+double get_far_wake_distance(ref PyBladeGeometry bg) {
+	return bg.near_wake.far_distance;
+}
+
+double get_shed_core_radius(ref PyBladeGeometry bg) {
+	return bg.near_wake.shed_core;
+}
+
+size_t get_num_trailers(ref PyBladeGeometry bg) {
+	return bg.near_wake.trailers();
+}
 
 void set_twist(ref PyBladeGeometry bg, double[] data) {
 	bg.set_geometry_array!"twist"(data);
@@ -480,6 +639,14 @@ void fill_aoa_effd(ref PyBladeState blade, double[] data) {
 
 void fill_aoaf(ref PyBladeState blade, float[] data) {
 	return blade.get_state_array!"aoa"(data);
+}
+
+void fill_u_rd(ref PyBladeState blade, double[] data) {
+	return blade.get_state_array!"u_r"(data);
+}
+
+void fill_dC_R(ref PyBladeState blade, double[] data) {
+	return blade.get_state_array!"dC_R"(data);
 }
 
 void fill_u_td(ref PyBladeState blade, double[] data) {
@@ -731,6 +898,37 @@ void set_blade_pitch(ref PyAircraftInputState ac_input, size_t rotor_idx, size_t
 	ac_input.rotor_inputs[rotor_idx].blade_pitches[blade_idx] = pitch;
 }
 
+/++
+ +	Set a blade's elastic twist, in radians, one value per spanwise element
+ +	from root to tip. It adds to the geometric twist of each section. The
+ +	first call allocates the blade's per-station twist input.
+ +/
+void set_blade_twist_deflection(ref PyAircraftInputState ac_input, size_t rotor_idx, size_t blade_idx, double[] twist) {
+	// The containers index by value; write through their backing slices.
+	set_station_input(ac_input.rotor_inputs.data[rotor_idx].blade_inputs.data[blade_idx].twist_deflection, twist);
+}
+
+/// Set the rate of a blade's elastic twist, in rad/s, as set_blade_twist_deflection sets the twist.
+void set_blade_twist_rate(ref PyAircraftInputState ac_input, size_t rotor_idx, size_t blade_idx, double[] rate) {
+	set_station_input(ac_input.rotor_inputs.data[rotor_idx].blade_inputs.data[blade_idx].twist_rate, rate);
+}
+
+/// Set a blade's feathering rate, in rad/s, nose up positive.
+void set_blade_pitch_rate(ref PyAircraftInputState ac_input, size_t rotor_idx, size_t blade_idx, double rate) {
+	ac_input.rotor_inputs.data[rotor_idx].blade_inputs.data[blade_idx].pitch_rate = rate;
+}
+
+private void set_station_input(ref Chunk[] station_input, double[] values) {
+	immutable num_chunks = (values.length + chunk_size - 1)/chunk_size;
+	if(station_input.length != num_chunks) station_input = new Chunk[num_chunks];
+	foreach(chunk_idx, ref chunk; station_input) {
+		foreach(i; 0..chunk_size) {
+			immutable idx = chunk_idx*chunk_size + i;
+			chunk[i] = idx < values.length ? values[idx] : 0.0;
+		}
+	}
+}
+
 double get_blade_pitch(ref PyAircraftInputState ac_input, size_t rotor_idx, size_t blade_idx) {
 	return ac_input.rotor_inputs[rotor_idx].blade_pitches[blade_idx];
 }
@@ -784,6 +982,14 @@ void write_rotor_vtu(string base_filename, size_t iteration, size_t rotor_idx, o
 	opencopter.vtk.write_rotor_vtu(base_filename, iteration, rotor_idx, rotor, rotor_state, rotor_geom);
 }
 
+opencopter.vtk.VtkRotorSurface build_base_vtu_rotor_surface(PyRotorGeometry* rotor, double[] contour_x, double[] contour_z) {
+	return opencopter.vtk.build_base_vtu_rotor_surface(rotor, contour_x, contour_z);
+}
+
+void write_rotor_surface_vtu(string base_filename, size_t iteration, size_t rotor_idx, opencopter.vtk.VtkRotorSurface surface, PyRotorState* rotor_state, PyRotorGeometry* rotor_geom) {
+	opencopter.vtk.write_rotor_surface_vtu(base_filename, iteration, rotor_idx, surface, rotor_state, rotor_geom);
+}
+
 void write_rotors_vtu(string base_filename, size_t iteration, opencopter.vtk.VtkRotor[] rotors, PyAircraftState* ac_state, PyAircraft* aircraft) {
 	foreach(r_idx; 0..aircraft.rotors.length()) {
 		opencopter.vtk.write_rotor_vtu(base_filename, iteration, r_idx, rotors[r_idx], ac_state.rotor_states[r_idx], aircraft.rotors[r_idx]);
@@ -817,7 +1023,9 @@ void write_wake_field_vtu(string filename, PyAircraftState ac_state, PyWake wake
 	opencopter.vtk.write_wake_field_vtu(filename, ac_state, wake, delta, starts, num_x, num_y, num_z);
 }
 
-alias write_inflow_vtu = opencopter.vtk.write_inflow_vtu!(Inflow, Array!PyRotorGeometry);
+void write_inflow_vtu(string filename, PyAircraftState ac_state, PyWake wake, Vec3 delta, Vec3 starts, size_t num_x, size_t num_y, size_t num_z) {
+	opencopter.vtk.write_inflow_vtu(filename, ac_state, wake, delta, starts, num_x, num_y, num_z);
+}
 
 void wrap_array(T)() {
 	static if(isBasicType!T) {
@@ -931,6 +1139,9 @@ extern(C) void PydMain() {
 
 	def!set_blade_pitch;
 	def!get_blade_pitch;
+	def!set_blade_twist_deflection;
+	def!set_blade_pitch_rate;
+	def!set_blade_twist_rate;
 	def!get_blade_azimuth;
 
 	def!(create_aircraft_from_vsp!(ArrayContainer.array));
@@ -983,6 +1194,28 @@ extern(C) void PydMain() {
 		:param vtk_rotor: The :class:`VtkRotor` object to save out
 		:param rotor_state: The :class:`RotorState` object containing the rotor state data to save
 		:param rotor_geom: the :class:`RotorGeometry` object containing the rotor position data
+	});
+
+	def!(build_base_vtu_rotor_surface, Docstring!q{
+		Set up the surface of the blades of a rotor, to draw them with their chord, thickness,
+		pitch and flapping. The aerodynamics does not use it.
+
+		:param rotor: An instance of a :class:`RotorGeometry` object
+		:param contour_x: Chordwise positions of the points around a section, over the chord: from the
+			trailing edge (1) over the upper surface to the leading edge (0) and back along the lower surface
+		:param contour_z: Heights of those points over the chord, for each point of each element of each
+			blade, in one list with the points fastest
+		:return: An initialized :class:`VtkRotorSurface` object
+	});
+	def!(write_rotor_surface_vtu, Docstring!q{
+		Save the surface of the blades of a rotor to base_filename + "_" + rotor_idx + "_" + iteration + ".vtu"
+
+		:param base_filename: The filename to save the data to
+		:param iteration: The iteration of the saved data
+		:param rotor_idx: The index of the rotor being saved
+		:param surface: The :class:`VtkRotorSurface` object to save out
+		:param rotor_state: The :class:`RotorState` object containing the rotor state data to save
+		:param rotor_geom: the :class:`RotorGeometry` object of the rotor
 	});
 
 	def!(write_rotors_vtu, Docstring!q{
@@ -1076,8 +1309,8 @@ extern(C) void PydMain() {
 	});
 	def!(write_wake_vtu, Docstring!q{
 		Takes the :class:`Wake` data, converts it a :class:`VtkWake`,
-		and saves it to several vtu files. One file is saved per blade tip vortex filament,
-		and one file is saved per blade shed wake.
+		and saves it to several vtu files. For each blade there is one file for its tip vortex,
+		one for its shed wake, and one for each of its other trailed filaments.
 
 		The filanames that the data is saved to is constructed by the function such that::
 
@@ -1098,7 +1331,9 @@ extern(C) void PydMain() {
 	});
 
 	def!(write_wake_field_vtu, Docstring!q{
-		Takes the :class:`Wake` data and writes the induced velocity field to a vtu file.
+		Writes the induced velocity the loads see to a vtu file, on a grid of
+		points: every source but the freestream, the rotors by Biot-Savart of
+		their filaments.
 
 		.. caution::
 			
@@ -1189,6 +1424,15 @@ extern(C) void PydMain() {
 		:return: The list of radial stations. The length of this list may be different than (span_elements x chord_elements)
 	});
 
+	def!(get_near_wake_model, Docstring!q{The bound-circulation model of a :class:`BladeGeometry`, "near_wake".});
+	def!(get_near_wake_angle, Docstring!q{The near-wake length of a :class:`BladeGeometry`, in radians of rotation.});
+	def!(get_shed_core_radius, Docstring!q{The core radius of the shed vortices of a :class:`BladeGeometry`, in average chords, after applying the default.});
+	def!(get_reversed_tip_vortex, Docstring!q{Whether a :class:`BladeGeometry` trails a second, opposite tip vortex where its tip is loaded the other way from the circulation peak.});
+	def!(get_sheet_filaments, Docstring!q{Filaments that carry the outboard vortex sheet of a :class:`BladeGeometry` as it rolls up, after applying the default.});
+	def!(get_chord_samples, Docstring!q{Points across the chord at which a :class:`BladeGeometry` takes the velocity of the trailed vortices, after applying the default.});
+	def!(get_far_wake_distance, Docstring!q{Distance in average chords past which the trailed vortices of a :class:`BladeGeometry` act lumped, after applying the default.});
+	def!(get_num_trailers, Docstring!q{Trailed vortices per blade, after applying the default.});
+
 	def!(set_twist, Docstring!q{
 		Set the spanwise twist distribution of a :class:`BladeGeometry` from a linear array.
 
@@ -1247,22 +1491,24 @@ extern(C) void PydMain() {
 	def!(set_sweep, Docstring!q{
 		Set the spanwise sweep angle (in radians) distribution of a :class:`BladeGeometry` from a linear array.
 
-		:param bg: :class:`BladeGeometry` object to apply twist to.
-		:param data: List of sweep angles (in radians) for each radial station
+		:param bg: :class:`BladeGeometry` object to apply sweep to.
+		:param data: List of sweep angles (in radians) for each radial station, atan(dxi/dr) as
+			:func:`sweep_from_quarter_chord` gives them
 	});
 
 	def!(set_xi, Docstring!q{
 		Set the spanwise quarter chord position distribution of a :class:`BladeGeometry` from a linear array.
 
-		:param bg: :class:`BladeGeometry` object to apply twist to.
-		:param data: List of sweep angles (in radians) for each radial station
+		:param bg: :class:`BladeGeometry` object to apply the offsets to.
+		:param data: List of offsets over the rotor radius along y of the blade frame, for each radial station.
+			Set the sweep as well
 	});
 
 	def!(set_thickness, Docstring!q{
 		Set the spanwise thickness position distribution of a :class:`BladeGeometry` from a linear array.
 
-		:param bg: :class:`BladeGeometry` object to apply twist to.
-		:param data: List of sweep angles (in radians) for each radial station
+		:param bg: :class:`BladeGeometry` object to apply the thickness to.
+		:param data: List of thicknesses over the chord for each radial station
 	});
 
 	def!(get_thickness, Docstring!q{
@@ -1279,18 +1525,21 @@ extern(C) void PydMain() {
 
 	def!(set_xi_p, Docstring!q{
 		Set the spanwise quarter chord derivative position distribution of a :class:`BladeGeometry`
-		from a linear array.
+		from a linear array. It is not used: the slope of the quarter chord is taken from :func:`set_sweep`.
 
-		:param bg: :class:`BladeGeometry` object to apply twist to.
-		:param data: List of sweep angles (in radians) for each radial station
+		:param bg: :class:`BladeGeometry` object to apply the derivative to.
+		:param data: List of dxi/dr for each radial station
 	});
 
 	def!(opencopter.aircraft.sweep_from_quarter_chord, Docstring!q{
-		Set the spanwise quarter chord derivative position distribution of a :class:`BladeGeometry`
-		from a linear array.
+		Sweep angle (in radians) of the quarter-chord line at each station, atan(dxi/dr): positive
+		where it turns toward +y of the blade frame going outboard. That is the leading edge for
+		counter-clockwise rotation, so it is negative at a swept-back tip, and the trailing edge for
+		clockwise rotation.
 
-		:param r: spanwise radial station
-		:param x: x location of the quarter chord
+		:param r: spanwise radial stations
+		:param xi: offset of the quarter chord along y of the blade frame, over the rotor radius
+		:return: List of sweep angles, as :func:`set_sweep` takes them
 	});
 
 	def!(get_dC_N, double[] function(ref PyBladeState), Docstring!q{
@@ -1500,6 +1749,20 @@ extern(C) void PydMain() {
 		:param data: numpy slice to fill with :math:`dC_T` values
 	});
 
+	def!(fill_u_rd, void function(ref PyBladeState, double[]), Docstring!q{
+		Extract the spanwise (radial) air velocity of the blade, outward, over the tip speed.
+
+		:param blade_state: the :class:`BladeState` to extract it from
+		:param data: numpy slice to fill
+	});
+	def!(fill_dC_R, void function(ref PyBladeState, double[]), Docstring!q{
+		Extract the spanwise in-plane force of the blade, outward, normalised as :math:`dC_T`: the
+		force of the flow along the span, if yawed flow is set, and on a swept section the
+		spanwise part of its lift and drag.
+
+		:param blade_state: the :class:`BladeState` to extract it from
+		:param data: numpy slice to fill
+	});
 	def!(fill_u_td, void function(ref PyBladeState, double[]), Docstring!q{
 		Extract blade spanwise tangential velocity component to a linear double precision floating point array.
 
@@ -2003,18 +2266,58 @@ extern(C) void PydMain() {
 		:param ac_state: :class:`AircraftState` object holding the current state of the aircraft
 		:param aircraft: :class:`Aircraft` object describing the aircraft geometry
 		:param ac_input_state: :class:`AircraftInputState` describing the aircrafts inputs
-		:param inflows: a list of :class:`Inflow` objects. One for each rotor
 		:param wake_history: :class:`WakeHistory` object containing the current and past wake states
 		:param atmo: :class:`Atmosphere` object describing ambient atmospheric conditions
 		:param iteration: the current iteration
 		:param dt: the current timestep size
+		:param trackBWIevents: whether to record blade-wake interactions
+		:param converged: whether the run has converged; interactions are recorded from then on
 	}));
 
 	def!(create_aerodas_from_xfoil_polar);
 
 	def!(load_c81_file);
 
-	def!(write_inflow_vtu);
+	def!(python_neuralfoil_available, PyName!"neuralfoil_available");
+	def!(create_neuralfoil);
+	def!(create_neuralfoil_naca4);
+	def!(create_neuralfoil_from_selig_file);
+	def!(create_compressible_airfoil);
+	def!(create_compressible_airfoil_prandtl_glauert_drag_divergence);
+	def!(standard_drag_divergence);
+	def!(standard_tip_relief);
+	def!(airfoil_embeds_compressibility, PyName!"embeds_compressibility");
+	def!(set_yawed_flow, Docstring!q{
+		Set how the flow along the span acts on the sections of a :class:`BladeAirfoil`. Lift and the
+		table drag come from the flow normal to the span in both models.
+
+		:param blade_airfoil: :class:`BladeAirfoil` to configure.
+		:param model: "off" (the default), or "friction", skin friction with the zero-lift drag as its
+			coefficient along the whole in-plane velocity (a spanwise drag, and chordwise drag at the
+			whole speed).
+	});
+	def!(set_tip_relief, Docstring!q{
+		Set the transonic tip relief of a :class:`BladeAirfoil`: an effective-Mach decrement for drag,
+		ramping from zero, `chords` local chords inboard of the tip, to `dmach` at the tip. Drag is
+		evaluated at the relieved Mach, by the drag-divergence correction and by a C81 deck alike; lift
+		is looked up at the true Mach, and forces still scale with the true dynamic pressure.
+
+		:param blade_airfoil: :class:`BladeAirfoil` to configure.
+		:param dmach: Mach decrement at the tip; 0 disables relief. The standard value is 0.08.
+		:param chords: Extent of the ramp, in local chords.
+	});
+	def!(airfoil_get_Cl_at);
+	def!(airfoil_get_Cd_at);
+
+	def!(write_inflow_vtu, Docstring!q{
+		Writes the induced velocity that convects the wake to a vtu file, on a
+		grid of points: every source but the freestream, the rotors by their
+		inflow models.
+
+		:param filename: The filename to save the data to
+		:param ac_state: The aircraft state
+		:param wake: The :class:`Wake`, for sources represented by its filaments
+	});
 
 	def!(location_right_wing);
 
@@ -2061,6 +2364,25 @@ extern(C) void PydMain() {
 	);
 
 	wrap_class!(
+		NeuralFoil,
+		Init!(const(double[]), const(double[])),
+		Def!(NeuralFoil.get_Cl, double function(double, double)),
+		Def!(NeuralFoil.get_Cd, double function(double, double)),
+		Def!(NeuralFoil.lift_curve_slope, double function()),
+		Def!(NeuralFoil.zero_lift_aoa, double function()),
+		Def!(NeuralFoil.table_size)
+	);
+
+	wrap_class!(
+		CompressibleAirfoil,
+		Init!(AirfoilModel),
+		Def!(CompressibleAirfoil.get_Cl, double function(double, double)),
+		Def!(CompressibleAirfoil.get_Cd, double function(double, double)),
+		Def!(CompressibleAirfoil.lift_curve_slope, double function()),
+		Def!(CompressibleAirfoil.zero_lift_aoa, double function())
+	);
+
+	wrap_class!(
 		opencopter.vtk.VtkRotor,
 		Docstring!q{
 			This is an opaque type that holds all the relevant data
@@ -2070,6 +2392,16 @@ extern(C) void PydMain() {
 			.. attention::
 				
 				Do not instantiate one of these yourself. Instead use :func:`build_base_vtu_rotor`
+		}
+	);
+
+	wrap_class!(
+		opencopter.vtk.VtkRotorSurface,
+		Docstring!q{
+			Contains the data required to write the surface of the blades of a rotor to a vtu file.
+
+			This class should not be constructed directly. Instead
+			use :func:`build_base_vtu_rotor_surface` to create it.
 		}
 	);
 
@@ -2234,9 +2566,10 @@ extern(C) void PydMain() {
 			:param wake_history: The length of the wake history per rotor. The length of the list must match the number of rotors.
 			:param time_history: The number of timesteps to store. 2 is the minimum number.
 			:param radial_elements: The number of radial elements down the blade span.
-			:param shed_history: The number of timesteps to store the shed wake for.
+			:param shed_history: The number of shed filaments to keep. A list with one value per rotor.
+			:param shed_release: The number of timesteps between releases of a shed filament. A list with one value per rotor.
 			:param a1: Wake core growth constant.
-			:param hybrid: Use hybrid free wake/inflow advection.
+			:param hybrid: Move the trailed wake of the second rotor with the vortices of the first rotor, in place of the inflow model of the first.
 		},
 		Member!("history", Docstring!q{An array of :class:`Wake` s, one for each timestep})
 	);
@@ -2287,6 +2620,7 @@ extern(C) void PydMain() {
 			
 			:param density: Atmospheric density.
 			:param dynamic_viscosity: Atmospheric dynamic viscosity.
+			:param speed_of_sound: Atmospheric speed of sound.
 		},
 		Init!(double, double, double),
 		Member!("density", Mode!"r", Docstring!"atmospheric density"),
@@ -2301,6 +2635,7 @@ extern(C) void PydMain() {
 		Member!("angular_velocity", Docstring!q{The angular velocity of the rotor in :math:`mathrm{rad}/s`}),
 		Member!("angular_accel", Docstring!q{The angular acceleration of the rotor in :math:`mathrm{rad}/s^2`}),
 		Member!("azimuth", Docstring!q{The current azimuthal position of the rotor in radians}),
+		Member!("flap_hinge_offset", Docstring!q{Distance of the flap hinge of the blades from the shaft, over the rotor radius (default 0)}),
 		Member!("r_0", Docstring!q{The initial non-dimensional tip vortex core size}),
 		Member!("blade_pitches", Docstring!q{An array of blade pitches taken at the 75% spanwise location in radians}),
 		Member!("blade_flapping_rate", Docstring!q{An array of blade flapping rates in :math:`mathrm{rad}/s`}),
@@ -2327,6 +2662,7 @@ extern(C) void PydMain() {
 
 			:param num_rotors: Number of rotors the aircraft has.
 			:param num_blades: The number of blades each rotor has.
+			:param num_wings: Number of wings the aircraft has.
 		},
 		Member!("rotor_inputs", Docstring!q{An array of :class:`RotorInputState`, one for each rotor}),
 		Member!("wing_inputs", Docstring!q{An array of :class:`WingInputState`, one for each wing}),
@@ -2369,7 +2705,7 @@ extern(C) void PydMain() {
 			:param num_elements: The number of spanwise blade elements.
 			:param azimuth_offset: The azimuthal offset that this blade has relative to its rotor.
 			:param average_chord: The average chord of the blade.
-			:param r_c: The dimensional root cutout of the blade.
+			:param r_c: The root cutout of the blade, over the rotor radius.
 		},
 		Member!"chunks",
 		Member!"r_c",
@@ -2378,7 +2714,42 @@ extern(C) void PydMain() {
 			The azimuthal offset for this blade. This is added to the :class:`RotorInputState` azimuth.
 		}),
 		Member!("average_chord", Docstring!q{The dimensional average chord of the blade}),
-		Member!("blade_length", Docstring!q{The dimensional actual length of the blade not accounting for root cutout}),
+		Def!(PyBladeGeometry.set_near_wake, void function(string, double, size_t, double, double, size_t, double, bool, size_t, size_t, double), Docstring!q{
+			Set the bound-circulation and trailed-wake model of a :class:`BladeGeometry`.
+			Set it before creating the aircraft state; changing it later rebuilds the
+			circulation model on the next step.
+
+			:param model: "near_wake" (default): Weissinger-L circulation with trailers truncated
+				after `angle` of rotation, where the vortex filaments of the blade take over, and
+				with the airfoil table inside the solve, so section lift equals the Kutta-Joukowski
+				lift of the circulation. The only model; the legacy model was removed.
+			:param angle: Near-wake length in radians of rotation, rounded to whole chunks of time steps.
+			:param num_trailers: Trailed vortices per blade: the tip vortex plus num_trailers - 1
+				inboard trailers. 0 is the default, 2.
+			:param inboard_core_radius: Initial core radius of the inboard trailers, in average chords.
+			:param tolerance: Convergence tolerance of the section lift coefficient.
+			:param max_iterations: Iteration limit of the near-wake solve.
+			:param shed_core_radius: Core radius of the shed vortices, in average chords; 0 is the default, 0.25.
+			:param reversed_tip_vortex: Where the tip is loaded the other way from the circulation peak, trail a
+				pair of opposite vortices rather than one with the circulation of the peak. Off by default.
+			:param sheet_filaments: Filaments that carry the vortex sheet outboard of the circulation peak
+				while it rolls up, plus one for a reversed tip; at most 16. 0 is the default, 4; 1 is a
+				single tip vortex.
+			:param chord_samples: Points across the chord at which a section takes the velocity of the
+				trailed vortices, at most 8. 0 is the default, 4; 1 is the quarter chord alone.
+			:param far_wake_distance: Distance in average chords past which the trailed vortices act
+				lumped, to save time. 0 is the default, 6; infinity never lumps them.
+		}),
+		Def!(PyBladeGeometry.set_root_drag, void function(double, double, double), Docstring!q{
+			Set the drag of the non-lifting root end of a :class:`BladeGeometry`, from r_start out to the
+			first section: drag only, on the velocity normal to the span, with no circulation or wake. Its
+			loads are in the blade loads of :class:`BladeState`.
+
+			:param r_start: Inner end, over the rotor radius.
+			:param c_d: Drag coefficient on the chord; 0 disables it.
+			:param chord: Reference chord over the rotor radius; 0 for the chord of the first section.
+		}),
+		Member!("blade_length", Docstring!q{The dimensional length of the blade from the root cutout to the tip}),
 		Member!"frame"
 	);
 
@@ -2483,18 +2854,18 @@ extern(C) void PydMain() {
 		Member!("dC_c", Docstring!q{A chunk of spanwise sectional chordwise force coefficient}),
 		Member!("dC_Mz", Docstring!q{A chunk of spanwise sectional x moment coefficient}),
 		Member!("dC_My", Docstring!q{A chunk of spanwise sectional y moment coefficient}),
-		Member!("u_p", Docstring!q{A chunk of spanwise sectional perpendicular inflow}),
-		Member!("u_t", Docstring!q{A chunk of spanwise sectional tangential inflow}),
+		Member!("u_p", Docstring!q{Velocity normal to the quarter-chord line, positive down through the disk, over the tip speed}),
+		Member!("u_t", Docstring!q{Velocity across the quarter-chord line in the plane of the disk, over the tip speed}),
 		Member!("aoa", Docstring!q{A chunk of spanwise sectional angle of attack}),
 		Member!("aoa_eff", Docstring!q{A chunk of spanwise sectional effective angle of attack}),
 		Member!("inflow_angle", Docstring!q{A chunk of spanwise sectional inflow angle}),
 		Member!("gamma", Docstring!q{A chunk of spanwise sectional circulation}),
-		Member!("d_gamma", Docstring!q{A chunk of spanwise sectional change in circulation}),
+		Member!("d_gamma", Docstring!q{Circulation of the previous step less that of this one}),
 		Member!("x", Docstring!q{The current x position of the blade in world space}),
 		Member!("y", Docstring!q{The current y position of the blade in world space}),
 		Member!("z", Docstring!q{The current z position of the blade in world space}),
-		Member!("theta", Docstring!q{The currect pitch of the spanwise element}),
-		Member!("d_gamma", Docstring!q{Spanwise change in circulation}),
+		Member!("theta", Docstring!q{The current pitch of the spanwise element with its twist; aoa and inflow_angle of a swept section are across the quarter chord and do not add up to it}),
+		Member!("d_gamma", Docstring!q{Circulation of the previous step less that of this one}),
 		Member!("gamma", Docstring!q{Spanwise circulation}),
 	);
 
@@ -2531,7 +2902,10 @@ extern(C) void PydMain() {
 		Member!("C_L", Docstring!q{The current lift coefficient contribution from this blade}),
 		Member!("C_D", Docstring!q{The current drag coefficient contribution from this blade}),
 		Member!("C_Mz", Docstring!q{The current z moment coefficient contribution from this blade in the blade frame of reference}),
-		Member!("C_My", Docstring!q{The current y moment coefficient contribution from this blade in the blade frame of reference})
+		Member!("C_My", Docstring!q{The current y moment coefficient contribution from this blade in the blade frame of reference}),
+		Member!("C_Mx", Docstring!q{The current x moment coefficient contribution from this blade in the blade frame of reference, from the offset of a swept quarter chord}),
+		Member!("C_Db", Docstring!q{The in-plane force of this blade, against the rotation, root end included}),
+		Member!("C_R", Docstring!q{The spanwise in-plane force of this blade, outward (from yawed flow and swept sections)})
 	);
 
 	wrap_struct!(
@@ -2606,6 +2980,29 @@ extern(C) void PydMain() {
 		Member!("rotor_states", Docstring!q{An array of :class:`RotorState`, one for each rotor on the aircraft}),
 		Member!"freestream",
 		Member!"forces",
+		Def!(PyAircraftState.set_fuselage, void function(Frame*, const double[]), Docstring!q{
+			Put a fuselage in the flow: source panels on its surface that let no air through,
+			with the freestream and the velocity of the blades and wake of the rotors and of the wings
+			arriving at it. Its velocity acts on the blades and the wings and moves the wake.
+
+			:param frame: The axes of the corners. Must outlive the state
+			:param corners: x, y and z of the four corners of each panel, m, in one list,
+				counter-clockwise seen from outside. A triangle repeats a corner. The panels
+				must close the surface
+		}),
+		Def!(PyAircraftState.set_fuselage_update, void function(size_t), Docstring!q{
+			Solve the flow around the fuselage every so many steps, 1 by default. It stays as it
+			is in between.
+		}),
+		Def!(PyAircraftState.fuselage_pressures, double[] function(), Docstring!q{
+			Pressure at the center of each panel of the fuselage less that far upstream, over
+			density, m^2/s^2. Wings act on it as in steady flow: the pressure of a change of
+			their lift is left out.
+		}),
+		Def!(PyAircraftState.fuselage_velocities, double[] function(), Docstring!q{
+			Velocity of the air at the center of each panel of the fuselage, m/s: x, y and z in
+			the frame of the fuselage for each, in one list.
+		}),
 		Member!("wing_states", Docstring!q{An arrat of :class:`WingState`, one for each wing})
 	);
 
@@ -2634,9 +3031,10 @@ extern(C) void PydMain() {
 
 			Constructor:
 
-			:param Mo: The number of odd modes used in the model. 4 typically works well.
-			:param Me: The number of even modes used in the model. 2 typically works well.
+			:param Mo: The highest harmonic of the terms that carry the pressure (m + n odd). 4 typically works well; 2 for two blades.
+			:param Me: The highest harmonic of the mass source terms (m + n even). 2 typically works well; 1 for two blades.
 			:param rotor: The geometry of the rotor this inflow model is modeling.
+			:param rotor_input: The input state of that rotor.
 			:param dt: The timestep of the simulation.
 		},
 		Def!(HuangPeters.update, Docstring!q{
@@ -2664,13 +3062,51 @@ extern(C) void PydMain() {
 				:param x: A chunk of x positions to compute the induced velocity at.
 				:param y: A chunk of y positions to compute the induced velocity at.
 				:param z: A chunk of z positions to compute the induced velocity at.
-				:param x_e: A chunk of x_e positions to compute the induced velocity at. Unused in this inflow model.
-				:param angle_of_attack: Current angle of attack of the rotor. Unused in this inflow model.
 				:return: A chunk of z induced velocities.
 			}
 		),
 		Def!(HuangPeters.wake_skew, Docstring!q{
 			:return: The current wake skew angle of the rotor in radians.
+		}),
+		Def!(HuangPeters.set_in_plane_velocities, void function(bool), Docstring!q{
+			Convect the wake with the in-plane (radial and azimuthal) components of the induced
+			velocity as well as the axial one. Off by default.
+
+			:param enabled: Whether to use the in-plane components.
+		}),
+		Def!(HuangPeters.get_in_plane_velocities, bool function(), Docstring!q{
+			:return: Whether the wake is convected with the in-plane components of the induced velocity.
+		}),
+		Def!(HuangPeters.set_thrust_scaled_loads, void function(bool), Docstring!q{
+			Scale the loads of the model to the thrust of the rotor, so that the induced
+			velocities are those momentum theory asks of the thrust. On by default; off,
+			keeps the old scale, 2/pi of that. Set it before the first step.
+
+			:param enabled: Whether to scale the loads to the thrust.
+		}),
+		Def!(HuangPeters.get_thrust_scaled_loads, bool function(), Docstring!q{
+			:return: Whether the loads of the model are scaled to the thrust of the rotor.
+		}),
+		Def!(HuangPeters.set_streamtube_mapping, void function(bool), Docstring!q{
+			Map the induced velocity below the disk into the streamtube that the own tip
+			vortices of the rotor bound, keeping the flux through the disk. For hover, climb and slow
+			descent: it fades out between 5 and 15 deg of wake skew, and in fast axial flow, between
+			2 and 5 times the mean inflow. With it, thrust-scaled loads, in-plane velocities and
+			through-flow coupling that are off apply with the weight of the map, so in forward
+			flight the model is as without it. Off by default here; oc_fly turns it on.
+
+			:param enabled: Whether to map the field into the streamtube.
+		}),
+		Def!(HuangPeters.get_streamtube_mapping, bool function(), Docstring!q{
+			:return: Whether the field below the disk is mapped into the streamtube of the rotor.
+		}),
+		Def!(HuangPeters.in_plane_inflow_at, double[] function(double, double, double), Docstring!q{
+			The in-plane components of the induced velocity at one point.
+
+			:param x: x position in the frame of the inflow model.
+			:param y: y position in the frame of the inflow model.
+			:param z: z position in the frame of the inflow model.
+			:return: The x and y induced velocities, in the frame of the inflow model.
 		})
 	)();
 
@@ -2679,15 +3115,12 @@ extern(C) void PydMain() {
 		//Init!(long, long, PyRotorGeometry*, PyRotorState*, PyRotorInputState*, double),
 		Init!(PyRotorGeometry*, PyRotorInputState*),
 		Docstring!q{
-			This class instantiates a dynamic inflow model for a single rotor.
-			One of these will be needed for each rotor in the aircraft.
+			An inflow model that induces no velocity. The wake is then moved by the other velocities alone.
 
 			Constructor:
 
-			:param Mo: The number of odd modes used in the model. 4 typically works well.
-			:param Me: The number of even modes used in the model. 2 typically works well.
-			:param rotor: The geometry of the rotor this inflow model is modeling.
-			:param dt: The timestep of the simulation.
+			:param rotor: The geometry of the rotor.
+			:param rotor_input: The input state of that rotor.
 		},
 		Def!(NullInflow.update, Docstring!q{
 			Updates the inflow model by one timestep
@@ -2714,8 +3147,6 @@ extern(C) void PydMain() {
 				:param x: A chunk of x positions to compute the induced velocity at.
 				:param y: A chunk of y positions to compute the induced velocity at.
 				:param z: A chunk of z positions to compute the induced velocity at.
-				:param x_e: A chunk of x_e positions to compute the induced velocity at. Unused in this inflow model.
-				:param angle_of_attack: Current angle of attack of the rotor. Unused in this inflow model.
 				:return: A chunk of z induced velocities.
 			}
 		),

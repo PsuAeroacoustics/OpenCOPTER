@@ -274,6 +274,20 @@ struct Frame {
 		return pos;
 	}
 
+	void local_position(ref Vec3 pos) {
+		nop;
+		local_matrix[0, 3] = pos[0];
+		local_matrix[1, 3] = pos[1];
+		local_matrix[2, 3] = pos[2];
+	}
+
+	void local_position(double x, double y, double z) {
+		nop;
+		local_matrix[0, 3] = x;
+		local_matrix[1, 3] = y;
+		local_matrix[2, 3] = z;
+	}
+
 	string get_frame_type() {
 		nop;
 		return frame_type.to!string;
@@ -362,6 +376,142 @@ struct Frame {
 		return Vec3(res[0], res[1], res[2]);
 	}
 }
+
+/++
+ +	The pair of transforms between a blade's aerodynamic reference frame and
+ +	global coordinates.
+ +/
+struct AerodynamicFrame {
+	/// Aerodynamic frame to global coordinates (rotation only, or the blade frame's own matrix).
+	Mat4 to_global;
+	/// Global coordinates to the aerodynamic frame.
+	Mat4 to_local;
+}
+
+/++
+ +	The frame in which a blade section's inflow angle is measured and its
+ +	lift and drag are resolved: the blade frame with any rotation about the
+ +	blade's own span axis (feathering) taken out.
+ +
+ +	Section pitch reaches the aerodynamics only through theta (the blade
+ +	pitch input plus the built-in and any elastic twist), and theta is
+ +	measured from the hub plane. The inflow angle must be measured from the
+ +	same reference, and the lift and drag resolved from it (dC_T normal to
+ +	the span in the plane of span and shaft, dC_Db in the hub plane) are
+ +	components along that frame's axes. A frame chain may still rotate the
+ +	blade about its span, for instance to place it for the wake or the
+ +	acoustics, but that rotation must not tilt the forces a second time.
+ +
+ +	Axes: x along the blade frame's span axis, which keeps coning, flapping
+ +	and lag (the sweep of the sections is not in it; see SweptAxes); z normal to the span in the plane of the span and the
+ +	rotor shaft; y = z cross x, which lies in the hub plane. Signs follow
+ +	the blade frame's axes, so a mirrored (left-handed) blade frame gives a
+ +	mirrored aerodynamic frame.
+ +
+ +	When the blade frame has no feathering, which is the case for frame
+ +	chains of azimuth, coning, flap and lag rotations, the blade frame's
+ +	own matrices are returned unchanged, so those configurations are
+ +	unaffected.
+ +
+ +	Params:
+ +		blade_to_global = The blade frame's global matrix.
+ +		blade_to_local = The blade frame's inverse global matrix.
+ +		rotor_to_global = The rotor frame's global matrix; its z axis is the shaft.
+ +/
+AerodynamicFrame aerodynamic_frame(Mat4 blade_to_global, Mat4 blade_to_local, Mat4 rotor_to_global) {
+	import std.math : abs, sqrt;
+
+	double[3] column(ref Mat4 m, size_t c) {
+		return [m[0, c], m[1, c], m[2, c]];
+	}
+	double dot3(double[3] a, double[3] b) {
+		return a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+	}
+	double[3] cross3(double[3] a, double[3] b) {
+		return [a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]];
+	}
+	double[3] unit(double[3] a) {
+		immutable n = sqrt(dot3(a, a));
+		return [a[0]/n, a[1]/n, a[2]/n];
+	}
+
+	immutable double[3] span = unit(column(blade_to_global, 0));
+	immutable double[3] blade_y = column(blade_to_global, 1);
+	immutable double[3] blade_z = column(blade_to_global, 2);
+	immutable double[3] shaft = unit(column(rotor_to_global, 2));
+
+	// Without feathering the blade's chordwise axis stays in the hub plane.
+	enum double feathering_tolerance = 1.0e-12;
+	immutable double blade_y_norm = sqrt(dot3(blade_y, blade_y));
+	immutable double shaft_along_span = dot3(shaft, span);
+	double[3] normal = [
+		shaft[0] - shaft_along_span*span[0],
+		shaft[1] - shaft_along_span*span[1],
+		shaft[2] - shaft_along_span*span[2]
+	];
+	immutable double normal_norm = sqrt(dot3(normal, normal));
+	if(abs(dot3(blade_y, shaft)) <= feathering_tolerance*blade_y_norm || normal_norm <= feathering_tolerance) {
+		// No feathering to remove, or a span along the shaft, where the hub
+		// plane does not define one.
+		return AerodynamicFrame(blade_to_global, blade_to_local);
+	}
+
+	normal = [normal[0]/normal_norm, normal[1]/normal_norm, normal[2]/normal_norm];
+	if(dot3(normal, blade_z) < 0) {
+		normal = [-normal[0], -normal[1], -normal[2]];
+	}
+	double[3] chordwise = cross3(normal, span);
+	if(dot3(chordwise, blade_y) < 0) {
+		chordwise = [-chordwise[0], -chordwise[1], -chordwise[2]];
+	}
+
+	AerodynamicFrame frame;
+	frame.to_global = Mat4.identity;
+	frame.to_local = Mat4.identity;
+	foreach(row; 0..3) {
+		frame.to_global[row, 0] = span[row];
+		frame.to_global[row, 1] = chordwise[row];
+		frame.to_global[row, 2] = normal[row];
+		// The axes are orthonormal, so the inverse is the transpose.
+		frame.to_local[0, row] = span[row];
+		frame.to_local[1, row] = chordwise[row];
+		frame.to_local[2, row] = normal[row];
+	}
+	return frame;
+}
+
+unittest {
+	import std.math : cos, sin, PI, isClose;
+
+	// A blade frame at 30 degrees azimuth, coned 3 degrees, then feathered
+	// 5 degrees about its span, under a shaft tilted 4 degrees.
+	auto rotor = Frame(Vec3(0, 1, 0), 4.0*PI/180.0, Vec3(0), null, "rotor", FrameType.rotor);
+	auto azimuth = Frame(Vec3(0, 0, 1), 30.0*PI/180.0, Vec3(0), &rotor, "azimuth", FrameType.connection);
+	auto coning = Frame(Vec3(0, -1, 0), 3.0*PI/180.0, Vec3(0.1, 0, 0), &azimuth, "coning", FrameType.connection);
+	auto feathered = Frame(Vec3(1, 0, 0), 5.0*PI/180.0, Vec3(0), &coning, "feathering", FrameType.blade);
+	rotor.update(Mat4.identity);
+	azimuth.update(rotor.global_matrix);
+	coning.update(azimuth.global_matrix);
+	feathered.update(coning.global_matrix);
+
+	// Removing the feathering recovers the coned frame's axes.
+	auto aero = aerodynamic_frame(feathered.global_matrix, feathered.inverse_global_matrix, rotor.global_matrix);
+	foreach(row; 0..3) foreach(col; 0..3) {
+		assert(isClose(aero.to_global[row, col], coning.global_matrix[row, col], 0.0, 1e-12));
+	}
+	// The inverse is the transpose and drops the translation.
+	foreach(row; 0..4) foreach(col; 0..4) {
+		double sum = 0;
+		foreach(k; 0..4) sum += aero.to_local[row, k]*aero.to_global[k, col];
+		assert(isClose(sum, row == col ? 1.0 : 0.0, 0.0, 1e-12));
+	}
+
+	// An unfeathered blade frame is passed through unchanged.
+	auto plain = aerodynamic_frame(coning.global_matrix, coning.inverse_global_matrix, rotor.global_matrix);
+	assert(plain.to_global == coning.global_matrix);
+	assert(plain.to_local == coning.inverse_global_matrix);
+}
+
 
 template is_aircraft(A) {
 	enum bool is_aircraft = {
@@ -482,6 +632,149 @@ template is_blade_geometry_chunk(A) {
 	}();
 }
 
+/++
+ +	How a blade's bound circulation is found from its section angles of attack.
+ +	Value 0 was the original (legacy) model, removed after the tag
+ +	last-legacy-circulation; it is not reused.
+ +/
+enum BoundCirculationModel : int {
+	/++
+	 +	Weissinger-L for the near wake only: trailers truncated after
+	 +	NearWakeSettings.angle of rotation, where the free-wake trailers of the
+	 +	blade take over. The circulation is solved with the local onset speed and
+	 +	the airfoil table inside the solve, so the section lift equals the
+	 +	Kutta-Joukowski lift of the circulation shed into the wake.
+	 +/
+	near_wake = 1
+}
+
+/++
+ +	A blade's non-lifting root end, from the attachment to the first section:
+ +	a bluff body (a spar, cuff or shank) with drag only, no circulation or
+ +	wake. Off while its drag coefficient is zero.
+ +/
+extern (C++) struct RootDrag {
+	/// Inner end of the root end, over the rotor radius; it reaches out to the first section.
+	double r_start = 0.0;
+	/// Drag coefficient on the chord, on the velocity normal to the span.
+	double c_d = 0.0;
+	/// Reference chord over the rotor radius; zero for the first section's chord.
+	double chord = 0.0;
+
+	bool active() const { return c_d > 0.0; }
+
+	/// True when every field is finite and non-negative.
+	bool valid() const {
+		return isFinite(r_start) && r_start >= 0.0 && isFinite(c_d) && c_d >= 0.0 && isFinite(chord) && chord >= 0.0;
+	}
+}
+
+/++
+ +	Settings of the bound-circulation and trailed-wake model of a blade.
+ +/
+extern (C++) struct NearWakeSettings {
+	/// The bound-circulation model.
+	BoundCirculationModel model = BoundCirculationModel.near_wake;
+	/++
+	 +	Age, as rotor rotation in radians, at which the near-wake trailers of
+	 +	the Weissinger-L model end and the blade's own vortex-wake trailers
+	 +	begin to act on it; must be finite. The vortex wake is released in
+	 +	whole chunks of time steps, so the angle actually used is rounded to a
+	 +	multiple of chunk_size steps.
+	 +/
+	double angle = 40.0*PI/180.0;
+	/++
+	 +	Trailed vortices released by each blade: the tip vortex plus
+	 +	num_trailers - 1 trailers representing the inboard vortex sheet. 0 picks
+	 +	the default, 2: the tip and root vortex, so the trailed circulation sums
+	 +	to zero.
+	 +/
+	size_t num_trailers = 0;
+	/// Initial core radius of the inboard trailers, in average chords.
+	double inboard_core_radius = 1.5;
+	/// Convergence tolerance of the section lift coefficient in the near_wake solve.
+	double tolerance = 1.0e-8;
+	/// Iteration limit of the near_wake solve.
+	size_t max_iterations = 50;
+	/++
+	 +	Core radius of the shed vortices, in average chords; 0 is the
+	 +	default, 0.25. The shed wake carries the lag and loss of lift in
+	 +	unsteady flow, and a core much larger than the first filament's
+	 +	distance from the blade removes them: at 0.87 R of HART-II and 1 deg
+	 +	steps, 0.25 is within 0.04 of Theodorsen's |C(k)| to 40/rev, while
+	 +	1.5 leaves 0.84-1.03 of the quasi-steady lift above 5/rev.
+	 +/
+	double shed_core_radius = 0;
+	/++
+	 +	Where the tip is loaded the other way from the circulation peak, trail a
+	 +	pair of vortices of opposite sign: one with the whole drop from the peak
+	 +	to the reversed extreme, and one at the tip with the extreme's
+	 +	circulation. Off (the default), one vortex carries the peak's. Only
+	 +	with a single tip vortex: an outboard sheet always has a filament
+	 +	for the reversed tip (see sheet_filaments).
+	 +/
+	bool reversed_tip_vortex = false;
+	/++
+	 +	Filaments that carry the vortex sheet outboard of the circulation peak
+	 +	while it rolls up (see sheetrollup.d): groups of equal circulation,
+	 +	and one more for a reversed tip's, whatever reversed_tip_vortex is. 0 is
+	 +	the default, 4; 1 is a single tip vortex, rolled up from the start.
+	 +/
+	size_t sheet_filaments = 0;
+	/++
+	 +	Points across the chord at which a section takes the trailed vortices'
+	 +	velocity, up to 8. The lift follows the mean weighted as thin-airfoil
+	 +	theory has it, and the rate of change of the rest gives the
+	 +	noncirculatory lift of the gust. 0 is the default, 4; 1 is the
+	 +	velocity at the quarter chord alone.
+	 +/
+	size_t chord_samples = 0;
+	/++
+	 +	Distance, in average chords, past which this blade's trailed vortices
+	 +	act on the blades, wings and fuselage with the filaments of the sheet
+	 +	lumped at their centre and one velocity for the whole chord. It saves
+	 +	time only. 0 is the default, 6; infinity never lumps them.
+	 +/
+	double far_wake_distance = 0;
+
+	/// The number of filaments of the outboard sheet after applying the default.
+	size_t sheet() const {
+		return sheet_filaments > 0 ? sheet_filaments : 4;
+	}
+
+	/// The number of chordwise points after applying the default.
+	size_t samples() const {
+		return chord_samples > 0 ? chord_samples : 4;
+	}
+
+	/// The far-wake distance in average chords after applying the default.
+	double far_distance() const {
+		return far_wake_distance > 0 ? far_wake_distance : 6.0;
+	}
+
+	/// The shed vortices' core radius in average chords, after applying the default.
+	double shed_core() const {
+		return shed_core_radius > 0 ? shed_core_radius : 0.25;
+	}
+
+	/// The number of trailers per blade after applying the default.
+	size_t trailers() const {
+		return num_trailers > 0 ? num_trailers : 2;
+	}
+
+	/// True when the settings are usable: a known model, a finite
+	/// non-negative angle, and positive core radius, tolerance and iteration limit.
+	bool valid() const {
+		return model == BoundCirculationModel.near_wake
+			&& isFinite(angle) && angle >= 0.0 && inboard_core_radius > 0.0 && tolerance > 0.0 && max_iterations > 0
+			&& isFinite(shed_core_radius) && shed_core_radius >= 0.0
+			&& sheet_filaments <= max_sheet_filaments && chord_samples <= max_chord_samples && far_wake_distance >= 0.0;
+	}
+
+	enum size_t max_sheet_filaments = 16;
+	enum size_t max_chord_samples = 8;
+}
+
 extern (C++) struct BladeGeometryChunk {
 	/++
 	 +   Twist distribution
@@ -496,25 +789,28 @@ extern (C++) struct BladeGeometryChunk {
 	 +/
 	Chunk r;
 	/++
-	 +  Radial sectional airfoil lift curve slope
+	 +  Radial sectional airfoil lift curve slope. Not used: the lift comes
+	 +  from the blade's airfoil
 	 +/
 	Chunk C_l_alpha;
 	/++
-	 +  Radial sectional 0 lift angle of attack
+	 +  Radial sectional 0 lift angle of attack. Not used: it comes from the
+	 +  blade's airfoil
 	 +/
 	Chunk alpha_0;
 	/++
-	 +	Blade quarter chord sweep angle
+	 +	Blade quarter chord sweep angle, atan(dxi/dr)
 	 +/
 	Chunk sweep;
 
 	/++
-	 +	Blade local normalized x offset;
+	 +	Quarter chord offset over the rotor radius along the blade frame's y;
 	 +/
 	Chunk xi;
 
 	/++
-	 +	Blade local normalized x offset derivative;
+	 +	Blade local normalized x offset derivative. Not used: the slope of the
+	 +	quarter chord is taken from sweep;
 	 +/
 	Chunk xi_p;
 
@@ -563,6 +859,33 @@ extern (C++) struct BladeGeometryT(ArrayContainer AC) {
 
 	double r_c;
 
+	/// How the bound circulation, its near wake and the trailed wake are modelled.
+	NearWakeSettings near_wake;
+
+	/// Drag of the blade's non-lifting root end; off by default.
+	RootDrag root_drag;
+
+	/++
+	 +	Set root_drag, checking the settings: the RootDrag fields, c_d 0 to
+	 +	disable it.
+	 +/
+	extern(D) void set_root_drag(double r_start, double c_d, double chord = 0.0) {
+		immutable settings = RootDrag(r_start, c_d, chord);
+		enforce(settings.valid(), "set_root_drag: invalid settings");
+		root_drag = settings;
+	}
+
+	/++
+	 +	Set near_wake, checking the settings. model is "near_wake"; the
+	 +	other parameters are the NearWakeSettings fields.
+	 +/
+	extern(D) void set_near_wake(string model = "near_wake", double angle = 40.0*PI/180.0, size_t num_trailers = 0, double inboard_core_radius = 1.5, double tolerance = 1.0e-8, size_t max_iterations = 50, double shed_core_radius = 0.0, bool reversed_tip_vortex = false, size_t sheet_filaments = 0, size_t chord_samples = 0, double far_wake_distance = 0.0) {
+		enforce(model == "near_wake", "set_near_wake: model must be \"near_wake\" (the legacy model was removed), not \""~model~"\"");
+		immutable settings = NearWakeSettings(model.to!BoundCirculationModel, angle, num_trailers, inboard_core_radius, tolerance, max_iterations, shed_core_radius, reversed_tip_vortex, sheet_filaments, chord_samples, far_wake_distance);
+		enforce(settings.valid(), "set_near_wake: invalid settings");
+		near_wake = settings;
+	}
+
 	this(size_t num_elements, double azimuth_offset, double average_chord, BladeAirfoil airfoil, double r_c) {
 		immutable actual_num_elements = num_elements%chunk_size == 0 ? num_elements : num_elements + (chunk_size - num_elements%chunk_size);
 
@@ -574,9 +897,13 @@ extern (C++) struct BladeGeometryT(ArrayContainer AC) {
 		this.azimuth_offset = azimuth_offset;
 		this.average_chord = average_chord;
 		this.r_c = r_c;
+
+		// Unswept unless set_sweep says otherwise.
+		foreach(ref chunk; chunks) chunk.sweep[] = 0;
 	}
 
-	this(ref typeof(this) blade) {
+	// Every way of copying a blade copies the same fields.
+	private void copy_from(B)(auto ref B blade) {
 		this.airfoil = blade.airfoil;
 		this.chunks = blade.chunks;
 		this.azimuth_offset = blade.azimuth_offset;
@@ -584,50 +911,19 @@ extern (C++) struct BladeGeometryT(ArrayContainer AC) {
 		this.blade_length = blade.blade_length;
 		this.frame = blade.frame;
 		this.r_c = blade.r_c;
+		this.near_wake = blade.near_wake;
+		this.root_drag = blade.root_drag;
 	}
 
-	this(typeof(this)* blade) {
-		this.airfoil = blade.airfoil;
-		this.chunks = blade.chunks;
-		this.azimuth_offset = blade.azimuth_offset;
-		this.average_chord = blade.average_chord;
-		this.blade_length = blade.blade_length;
-		this.frame = blade.frame;
-		this.r_c = blade.r_c;
-	}
+	this(ref typeof(this) blade) { copy_from(blade); }
 
-	ref typeof(this) opAssign(typeof(this) blade) {
-		this.airfoil = blade.airfoil;
-		this.chunks = blade.chunks;
-		this.azimuth_offset = blade.azimuth_offset;
-		this.average_chord = blade.average_chord;
-		this.blade_length = blade.blade_length;
-		this.frame = blade.frame;
-		this.r_c = blade.r_c;
-		return this;
-	}
+	this(typeof(this)* blade) { copy_from(blade); }
 
-	ref typeof(this) opAssign(ref typeof(this) blade) {
-		this.airfoil = blade.airfoil;
-		this.chunks = blade.chunks;
-		this.azimuth_offset = blade.azimuth_offset;
-		this.average_chord = blade.average_chord;
-		this.blade_length = blade.blade_length;
-		this.frame = blade.frame;
-		this.r_c = blade.r_c;
-		return this;
-	}
+	ref typeof(this) opAssign(typeof(this) blade) { copy_from(blade); return this; }
 
-	ref typeof(this) opAssign(typeof(this)* blade) {
-		this.airfoil = blade.airfoil;
-		this.chunks = blade.chunks;
-		this.azimuth_offset = blade.azimuth_offset;
-		this.average_chord = blade.average_chord;
-		this.blade_length = blade.blade_length;
-		this.frame = blade.frame;
-		this.r_c = blade.r_c;
-		return this;
-	}
+	ref typeof(this) opAssign(ref typeof(this) blade) { copy_from(blade); return this; }
+
+	ref typeof(this) opAssign(typeof(this)* blade) { copy_from(blade); return this; }
 }
 
 
@@ -882,6 +1178,12 @@ void compute_blade_vectors(BG)(auto ref BG blade) {
 }
 
 
+/++
+ +	Sweep angle of the quarter-chord line, atan(dxi/dr): positive where it turns
+ +	toward +y of the blade frame going outboard. For counter-clockwise rotation
+ +	that is toward the leading edge, so a swept-back tip's is negative; for
+ +	clockwise rotation it is aft.
+ +/
 double[] sweep_from_quarter_chord(double[] r, double[] xi) {
 	double[] sweep = new double[xi.length];
 
@@ -900,7 +1202,7 @@ double[] sweep_from_quarter_chord(double[] r, double[] xi) {
 		}
 
 		static import std.math;
-		sweep[idx] = std.math.atan(-rise/run);
+		sweep[idx] = std.math.atan(rise/run);
 	}
 
 	return sweep;
@@ -911,6 +1213,7 @@ void set_geometry_array(string value, ArrayContainer AC)(ref BladeGeometryT!AC b
 	foreach(c_idx, ref chunk; blade.chunks) {
 		immutable out_start_idx = c_idx*chunk_size;
 
+		if(out_start_idx >= data.length) break; // shorter than the blade
 		immutable remaining = data.length - out_start_idx;
 		
 		immutable out_end_idx = remaining > chunk_size ? (c_idx + 1)*chunk_size : out_start_idx + remaining;
@@ -925,6 +1228,7 @@ void set_geometry_array(string value, ArrayContainer AC)(ref BladeGeometryT!AC b
 	foreach(c_idx, ref chunk; blade.chunks) {
 		immutable out_start_idx = c_idx*chunk_size;
 
+		if(out_start_idx >= data.length) break; // shorter than the blade
 		immutable remaining = data.length - out_start_idx;
 		
 		immutable out_end_idx = remaining > chunk_size ? (c_idx + 1)*chunk_size : out_start_idx + remaining;
@@ -938,6 +1242,7 @@ void set_geometry_array(string value, ArrayContainer AC)(ref BladeGeometryT!AC b
 	foreach(c_idx, ref chunk; blade.chunks) {
 		immutable out_start_idx = c_idx*chunk_size;
 
+		if(out_start_idx >= data.length) break; // shorter than the blade
 		immutable remaining = data.length - out_start_idx;
 		
 		immutable out_end_idx = remaining > chunk_size ? (c_idx + 1)*chunk_size : out_start_idx + remaining;
@@ -951,6 +1256,7 @@ void set_geometry_array(string value, ArrayContainer AC)(BladeGeometryT!AC* blad
 	foreach(c_idx, ref chunk; blade.chunks) {
 		immutable out_start_idx = c_idx*chunk_size;
 
+		if(out_start_idx >= data.length) break; // shorter than the blade
 		immutable remaining = data.length - out_start_idx;
 		
 		immutable out_end_idx = remaining > chunk_size ? (c_idx + 1)*chunk_size : out_start_idx + remaining;
@@ -965,6 +1271,7 @@ void set_geometry_array(string value, ArrayContainer AC)(BladeGeometryT!AC* blad
 	foreach(c_idx, ref chunk; blade.chunks) {
 		immutable out_start_idx = c_idx*chunk_size;
 
+		if(out_start_idx >= data.length) break; // shorter than the blade
 		immutable remaining = data.length - out_start_idx;
 		
 		immutable out_end_idx = remaining > chunk_size ? (c_idx + 1)*chunk_size : out_start_idx + remaining;
@@ -978,6 +1285,7 @@ void set_geometry_array(string value, ArrayContainer AC)(BladeGeometryT!AC* blad
 	foreach(c_idx, ref chunk; blade.chunks) {
 		immutable out_start_idx = c_idx*chunk_size;
 
+		if(out_start_idx >= data.length) break; // shorter than the blade
 		immutable remaining = data.length - out_start_idx;
 		
 		immutable out_end_idx = remaining > chunk_size ? (c_idx + 1)*chunk_size : out_start_idx + remaining;
@@ -1023,6 +1331,7 @@ void set_geometry_array(string value, ArrayContainer AC)(ref WingPartGeometryT!A
 	foreach(c_idx, ref chunk; wing_part.chunks) {
 		immutable out_start_idx = c_idx*chunk_size;
 
+		if(out_start_idx >= data.length) break; // shorter than the blade
 		immutable remaining = data.length - out_start_idx;
 		
 		immutable out_end_idx = remaining > chunk_size ? (c_idx + 1)*chunk_size : out_start_idx + remaining;
@@ -1038,6 +1347,7 @@ void set_geometry_array(string value, ArrayContainer AC)(WingPartGeometryT!AC* w
 	foreach(c_idx, ref chunk; wing_part.chunks) {
 		immutable out_start_idx = c_idx*chunk_size;
 
+		if(out_start_idx >= data.length) break; // shorter than the blade
 		immutable remaining = data.length - out_start_idx;
 		
 		immutable out_end_idx = remaining > chunk_size ? (c_idx + 1)*chunk_size : out_start_idx + remaining;
@@ -1096,4 +1406,61 @@ unittest {
 	part = WingPartGeometry(8, 2, Vec3(0, 0, 0), 0.2, 0.2, 0.2, 0, 0, 1.0, Location.left);
 	assert(part.loc == Location.left);
 	assert(WingGeometry(1, Vec3(0, 0, 0), 3.5).wing_span == 3.5);
+}
+
+unittest {
+	// The near-wake angle must be finite: an infinite one would build a
+	// near wake of zero length.
+	import std.exception : assertThrown, assertNotThrown;
+	BladeGeometry g;
+	assertThrown(g.set_near_wake("near_wake", double.infinity));
+	assertThrown(g.set_near_wake("near_wake", double.nan));
+	// A refused setting leaves the earlier ones.
+	g.set_near_wake("near_wake", 0.5, 3);
+	assertThrown(g.set_near_wake("near_wake", double.nan, 4));
+	assert(g.near_wake.angle == 0.5 && g.near_wake.num_trailers == 3);
+	// The shed core: 0 is the default, a negative or non-finite one is refused.
+	assert(g.near_wake.shed_core == 0.25);
+	g.set_near_wake("near_wake", 0.5, 3, 1.5, 1.0e-8, 50, 1.5);
+	assert(g.near_wake.shed_core == 1.5);
+	assertThrown(g.set_near_wake("near_wake", 0.5, 3, 1.5, 1.0e-8, 50, -1.0));
+	assertThrown(g.set_near_wake("near_wake", 0.5, 3, 1.5, 1.0e-8, 50, double.infinity));
+	assert(!g.near_wake.reversed_tip_vortex);
+	g.set_near_wake("near_wake", 0.5, 3, 1.5, 1.0e-8, 50, 0, true);
+	assert(g.near_wake.reversed_tip_vortex);
+	// The outboard sheet, the chordwise points and the far wake: 0 is the default.
+	assert(g.near_wake.sheet == 4 && g.near_wake.samples == 4 && g.near_wake.far_distance == 6.0);
+	g.set_near_wake("near_wake", 0.5, 3, 1.5, 1.0e-8, 50, 0, false, 1, 1, double.infinity);
+	assert(g.near_wake.sheet == 1 && g.near_wake.samples == 1 && g.near_wake.far_distance == double.infinity);
+	assertThrown(g.set_near_wake("near_wake", 0.5, 3, 1.5, 1.0e-8, 50, 0, false, 17));
+	assertThrown(g.set_near_wake("near_wake", 0.5, 3, 1.5, 1.0e-8, 50, 0, false, 1, 9));
+	assertThrown(g.set_near_wake("near_wake", 0.5, 3, 1.5, 1.0e-8, 50, 0, false, 1, 1, -1.0));
+	assertThrown(g.set_near_wake("near_wake", 0.5, 3, 1.5, 1.0e-8, 50, 0, false, 1, 1, double.nan));
+	assertNotThrown(g.set_near_wake("near_wake", 0.5));
+	assert(g.near_wake.angle == 0.5);
+}
+
+unittest {
+	// The span vector of a swept blade lies along its quarter-chord line.
+	import std.math : abs, hypot;
+	enum size_t N = 16;
+	foreach(slope; [-0.6, 0.0, 0.6]) {
+		auto blade = BladeGeometryT!(ArrayContainer.none)(N, 0.0, 0.06, null, 0.2);
+		auto r = new double[N], xi = new double[N], twist = new double[N];
+		foreach(i; 0..N) {
+			r[i] = 0.2 + 0.8*(i + 0.5)/N;
+			xi[i] = slope*r[i];
+			twist[i] = 0.1;
+		}
+		blade.set_geometry_array!"r"(r);
+		blade.set_geometry_array!"xi"(xi);
+		blade.set_geometry_array!"twist"(twist);
+		blade.set_geometry_array!"sweep"(sweep_from_quarter_chord(r, xi));
+		compute_blade_vectors(blade);
+		foreach(ref chunk; blade.chunks) foreach(k; 0..chunk_size) {
+			assert(abs(chunk.af_norm[0][k] - 1.0/hypot(1.0, slope)) < 1.0e-6);
+			assert(abs(chunk.af_norm[1][k] - slope/hypot(1.0, slope)) < 1.0e-6);
+			assert(abs(chunk.af_norm[2][k]) < 1.0e-6);
+		}
+	}
 }

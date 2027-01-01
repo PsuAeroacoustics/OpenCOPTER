@@ -1,0 +1,78 @@
+[
+	{
+		// 1/7-scale AH-1/OLS model rotor (DNW, 1982): two-bladed teetering
+		// rotor, R 0.958 m, c 0.1039 m, linear twist -10 deg/R, root cutout
+		// 0.182 R (Boxwell et al., NASA TM-85850). The blades are stiff, so
+		// they are modelled rigid. x downstream, y to the advancing side, z up.
+		name: "ols",
+		type: "aircraft",
+		children: [
+			{
+				type: "rotor",
+				name: "Main Rotor",
+				radius: 0.958,
+				origin: [0, 0, 0],
+				axis: [0, 0, 1],
+				axis_angle_function: "constant",
+				children: [
+					{type: "connection", name: "blade attach 0", axis: [0, 0, 1], axis_angle: 0, children: [{ref: "flap hinge"}]},
+					{type: "connection", name: "blade attach 1", axis: [0, 0, 1], axis_angle: 180, children: [{ref: "flap hinge"}]}
+				]
+			}
+		],
+		components: [
+			{
+				// The teeter hinge at the hub centre. The measured flapping
+				// (precone and tip-path-plane tilt) is prescribed.
+				type: "connection",
+				name: "flap hinge",
+				origin: [0, 0, 0],
+				axis: [0, 1, 0],
+				axis_angle_function: "fourier",
+				children: [
+					{
+						type: "connection",
+						name: "pitch hinge",
+						origin: [0.05, 0, 0],
+						axis: [-1, 0, 0],
+						children: [
+							{
+								type: "connection",
+								name: "blade root",
+								// The blade starts at the root cutout, 0.182 R.
+								origin: [0.124356, 0, 0],
+								axis: [0, 0, 1],
+								axis_angle: 0,
+								children: [{ref: "ols_blade"}]
+							}
+						]
+					}
+				]
+			}
+		],
+		blades: [
+			{
+				type: "blade",
+				name: "ols_blade",
+				origin: [0, 0, 0],
+				AR: 9.2204,
+				// -10 deg/R over the blade, 0.182 R to the tip.
+				theta_tw: -8.18,
+				r_c: 0.182,
+				tip_relief: true,
+				airfoils: [
+					{
+						// The OLS/TAAT section (a modified BHT 540, 9.71%
+						// thick) has no public tables; the standard NACA 0012
+						// C81 deck stands in for its aerodynamics. The
+						// thickness sets the thickness-noise surface.
+						type: "C81",
+						extent: [0.182, 1.0],
+						filename: "../polars/NACA0012_standard.C81",
+						thickness: 0.0971
+					}
+				]
+			}
+		]
+	}
+]

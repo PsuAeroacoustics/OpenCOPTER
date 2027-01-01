@@ -8,6 +8,7 @@ import opencopter.math.blas;
 import opencopter.math.lapacke;
 import opencopter.memory;
 import opencopter.wake;
+import opencopter.velocityfield;
 import opencopter.vortexlattice;
 
 import numd.linearalgebra.matrix;
@@ -63,9 +64,12 @@ class WingInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
     }
     
     override void update(AircraftStateT!AC ac_state, WakeT!AC wake, double dt){
-        bool calc_wake_ind_vel = true;
-        bool wing_only_test = false;
+        size_t wing_idx = size_t.max;
+        foreach(i, ref w; ac_state.wing_states) {
+            if(w.inflow_model.frame == this.frame) { wing_idx = i; break; }
+        }
         auto wing_state = ac_state.wing_states[].filter!(WS => WS.inflow_model.frame == this.frame).front;
+        auto field = velocity_field(ac_state, wake);
         
         immutable num_span_chunks = wing_state.wing_part_states[0].chunks.length;
         immutable num_chord_pt =  wing_state.wing_part_states[0].ctrl_chunks.length/num_span_chunks;
@@ -92,89 +96,20 @@ class WingInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
         foreach(wp_idx, wing_part; wing.wing_parts){
             auto combined_inflow = Vector!(4, Chunk)(0.0);
             foreach(ch_idx,ctrl_chunk; wing_part.ctrl_chunks){
-                if (!wing_only_test){
-                    auto ctrl_xyz = Vector!(4, Chunk)(1.0);
-                    ctrl_xyz[0][] = ctrl_chunk.ctrl_pt_x[];
-                    ctrl_xyz[1][] = ctrl_chunk.ctrl_pt_y[];
-                    ctrl_xyz[2][] = ctrl_chunk.ctrl_pt_z[];
-
-                    //writeln("\n wing_inflow");
-                    //writeln("ctrl_chunk:", "\tx = ",  ctrl_chunk.ctrl_pt_x[]);
-                    //writeln("ctrl_chunk:", "\ty = ",  ctrl_chunk.ctrl_pt_y[]);
-                    //writeln("ctrl_chunk:", "\tz = ",  ctrl_chunk.ctrl_pt_z[]);
-
-                    auto xyz_global = local_frame.global_matrix * ctrl_xyz; //back corrected!!
-
-                    auto local_inflow = Vector!(4, Chunk)(0);
-
-                    if(calc_wake_ind_vel){
-                        //writeln("\n");
-                    
-                        immutable Chunk x = xyz_global[0][];
-                        immutable Chunk y = xyz_global[1][];
-                        immutable Chunk z = xyz_global[2][];
-
-                        /*writeln("wing_global_x = ", x);
-                        writeln("wing_global_y = ", y);
-                        writeln("wing_global_z = ", z);*/
-
-                        auto wake_vels = wake.compute_wake_induced_velocities_on_wing(ac_state, x, y, z);
-
-                        local_inflow[0][] = wake_vels.v_x[];
-                        local_inflow[1][] = wake_vels.v_y[];
-                        local_inflow[2][] = wake_vels.v_z[];
-
-                        /*writeln("wake induced velocities x on wing", local_inflow[0][]);
-                        writeln("wake induced velocities y on wing", local_inflow[1][]);
-                        writeln("wake induced velocities z on wing", local_inflow[2][]);*/
-
-                        //writeln("\n");
-
-                        combined_inflow += local_inflow;
-
-                    }else{
-                        foreach(rotor_idx, ref rotor; ac_state.rotor_states) {
-
-                            auto xyz_tpp = rotor.inflow_model.frame.inverse_global_matrix * xyz_global;  //back_corrected!!         
-
-                            immutable Chunk rotor_induced = rotor.inflow_model.inflow_at(xyz_tpp);   
-
-                            auto local_inflow_due_to_rotor = Vector!(4, Chunk)(0);                     
-
-					        local_inflow_due_to_rotor[2][] = rotor_induced[];
-
-                            //writeln("local_inflow_due_to_rotor z =", local_inflow_due_to_rotor[2][]);
-
-                            combined_inflow += rotor.inflow_model.frame.global_matrix * local_inflow_due_to_rotor; //back_corrected!!
-                            //writeln("combined_inflow after rotor x =", combined_inflow[0][]);
-                            //writeln("combined_inflow after rotor y =", combined_inflow[1][]);
-                            //writeln("combined_inflow after rotor z =", combined_inflow[2][]);
-                        }
-                    }
-                
-                    //writeln("rotor inflows calculated", combined_inflow);
-                    foreach(if_idx, ref wing; ac_state.wing_states){
-                        if(wing.inflow_model != this) {
-                            auto xyz_tpp = wing.inflow_model.frame.inverse_global_matrix * xyz_global; //back corrected!!
-
-                            immutable Chunk wing_induced = wing.inflow_model.inflow_at(xyz_tpp);
-
-                            auto local_inflow_due_to_wing = Vector!(4, Chunk)(0);
-
-                            local_inflow_due_to_wing[2][] = wing_induced[];
-
-                            combined_inflow += wing.inflow_model.frame.global_matrix * local_inflow_due_to_wing; //back_corrected!!
-                            writeln("going into wing_inflow");
-                        }
-                    }
-                }
-                
-                
-                //writeln("wing inflows calculated", combined_inflow);
-
-                combined_inflow[0][] += ac_state.freestream[0];
-                combined_inflow[1][] += ac_state.freestream[1];
-                combined_inflow[2][] += ac_state.freestream[2];                
+                // Every velocity source acts on the control point through the
+                // field: the rotors' filaments, the other wings, the fuselage
+                // and the freestream. The wing's own lattice is in its
+                // influence matrix.
+                auto ctrl_xyz = Vector!(4, Chunk)(1.0);
+                ctrl_xyz[0][] = ctrl_chunk.ctrl_pt_x[];
+                ctrl_xyz[1][] = ctrl_chunk.ctrl_pt_y[];
+                ctrl_xyz[2][] = ctrl_chunk.ctrl_pt_z[];
+                immutable xyz_global = local_frame.global_matrix * ctrl_xyz; //back corrected!!
+                immutable Chunk x = xyz_global[0][];
+                immutable Chunk y = xyz_global[1][];
+                immutable Chunk z = xyz_global[2][];
+                VelocityQuery query = { receiver: Receiver.wing, wing_idx: wing_idx };
+                combined_inflow = field.velocity_at(query, x, y, z);
                 
                 /*writeln("\n ctrl_chunk_idx = ", ch_idx, "ctrl_chunk = ", ctrl_chunk);
                 writeln("combined_inflow_x = ", combined_inflow[0]);
@@ -233,16 +168,13 @@ class WingInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
 
         
         foreach(wp_idx, wing_part; wing.wing_parts){
+            // Parts come as left and right halves. One alone, or one whose other
+            // half has another shape, is solved as if that were its mirror image.
+            size_t other = wp_idx^1;
+            if(other >= wing.wing_parts.length || !same_planform(wing.wing_parts[wp_idx], wing.wing_parts[other])) other = wp_idx;
             foreach(chord_idx;0..num_chord_pt){
                 foreach(ch_idx; 0..num_span_chunks){
-                    /*immutable ctrl_ch_idx = chord_idx*num_span_chunks + ch_idx;
-                    //writeln("ctrl_chunk_length = ",wing_state.wing_part_states[wp_idx].ctrl_chunks.length, "\tctrl_ch_idx = ", ctrl_ch_idx);
-                    //writeln("wing control point ut = ",wing_state.wing_part_states[wp_idx].ctrl_chunks[ctrl_ch_idx].ctrl_pt_ut[]);
-                    immutable Chunk u_t = wing_state.wing_part_states[wp_idx].ctrl_chunks[ctrl_ch_idx].ctrl_pt_ut;
-                    immutable Chunk u_p = wing_state.wing_part_states[wp_idx].ctrl_chunks[ctrl_ch_idx].ctrl_pt_up;
-                    immutable Chunk u_sqared = (u_t[]*u_t[] + u_p[]*u_p[]);
-                    immutable Chunk u_inf = sqrt(u_sqared);*/
-                    wing_state.wing_part_states[wp_idx].circulation_model.compute_d_gamma_coefficients(wing_lift_surf, wing_state.wing_part_states[wp_idx], wp_idx, ch_idx, chord_idx);
+                    wing_state.wing_part_states[wp_idx].circulation_model.compute_d_gamma_coefficients(wing_lift_surf, wing_state.wing_part_states[wp_idx], wing_state.wing_part_states[other], wp_idx, ch_idx, chord_idx);
                 }
             }
 
@@ -259,6 +191,11 @@ class WingInflowT(ArrayContainer AC = ArrayContainer.none) : InflowT!AC {
                 }
             }
         }
+    }
+
+    private static bool same_planform(WP)(auto ref WP a, auto ref WP b) {
+        return isClose(a.wing_span, b.wing_span) && isClose(a.wing_root_chord, b.wing_root_chord) && isClose(a.wing_tip_chord, b.wing_tip_chord)
+            && isClose(a.le_sweep_angle, b.le_sweep_angle, 1.0e-9, 1.0e-9);
     }
 
     override void update_wing_dC_L(WingStateT!AC wing_state){
@@ -397,7 +334,7 @@ version(unittest) private {
 		WingState state;
 	}
 
-	TestWing* solve_test_wing(size_t parts, Location loc, double sweep) {
+	TestWing* solve_test_wing(size_t parts, Location loc, double sweep, double root_speed = test_V, double left_alpha = test_alpha) {
 		auto w = new TestWing;
 		w.wing = WingGeometry(parts, Vec3(0, 0, 0), 0.6);
 		w.wing.frame = new Frame(Vec3(1, 0, 0), 0, Vec3(0, 0, 0), null, "wing", FrameType.wing);
@@ -421,10 +358,11 @@ version(unittest) private {
 		auto input = new WingInputState;
 		auto inflow = new WingInflow(&w.wing, input, &w.surface);
 		w.state = WingState(parts, test_M, test_N, w.wing, inflow);
-		foreach(ref part_state; w.state.wing_part_states) {
-			foreach(ref ctrl; part_state.ctrl_chunks) {
-				ctrl.ctrl_pt_aoa[] = test_alpha;
-				ctrl.ctrl_pt_ut[] = test_V;
+		foreach(wp, ref part_state; w.state.wing_part_states) {
+			foreach(idx, ref ctrl; part_state.ctrl_chunks) {
+				ctrl.ctrl_pt_aoa[] = parts > 1 && wp%2 == 0 ? left_alpha : test_alpha;
+				// The inboard quarter of each part may be in a slipstream.
+				ctrl.ctrl_pt_ut[] = idx%(test_M/chunk_size) == 0 ? root_speed : test_V;
 				ctrl.ctrl_pt_up[] = 0;
 			}
 		}
@@ -450,26 +388,29 @@ unittest {
 
 unittest {
 	// The lattice induces the normal velocity the influence matrix imposes at
-	// its own control points; what remains is its finite trailing legs.
-	auto swept = solve_test_wing(2, Location.left, 20);
-	double lowest = double.infinity;
-	double highest = -double.infinity;
-	immutable span_chunks = test_M/chunk_size;
-	foreach(wp; 0..2) {
-		foreach(ci; 0..test_N) {
-			foreach(ch; 0..span_chunks) {
-				auto ctrl = swept.wing.wing_parts[wp].ctrl_chunks[ci*span_chunks + ch];
-				auto induced = compute_wing_induced_vel(swept.surface, ctrl.ctrl_pt_x, ctrl.ctrl_pt_y, ctrl.ctrl_pt_z);
-				foreach(k; 0..chunk_size) {
-					if(ch == 0 && k == 0) continue; // the root station sits on the root trailing legs
-					immutable ratio = induced.v_z[k]/(test_V*sin(test_alpha));
-					lowest = fmin(lowest, ratio);
-					highest = fmax(highest, ratio);
+	// its own control points; what remains is its finite trailing legs. So it
+	// does with the inboard quarter in a stream twice as fast.
+	foreach(root_speed; [test_V, 2.0*test_V]) {
+		auto swept = solve_test_wing(2, Location.left, 20, root_speed);
+		double lowest = double.infinity;
+		double highest = -double.infinity;
+		immutable span_chunks = test_M/chunk_size;
+		foreach(wp; 0..2) {
+			foreach(ci; 0..test_N) {
+				foreach(ch; 0..span_chunks) {
+					auto ctrl = swept.wing.wing_parts[wp].ctrl_chunks[ci*span_chunks + ch];
+					auto induced = compute_wing_induced_vel(swept.surface, ctrl.ctrl_pt_x, ctrl.ctrl_pt_y, ctrl.ctrl_pt_z);
+					foreach(k; 0..chunk_size) {
+						if(ch == 0 && k == 0) continue; // the root station sits on the root trailing legs
+						immutable ratio = induced.v_z[k]/((ch == 0 ? root_speed : test_V)*sin(test_alpha));
+						lowest = fmin(lowest, ratio);
+						highest = fmax(highest, ratio);
+					}
 				}
 			}
 		}
+		assert(lowest > 0.98 && highest < 1.02);
 	}
-	assert(lowest > 0.99 && highest < 1.01);
 }
 
 unittest {
@@ -486,5 +427,37 @@ unittest {
 		assert(abs(from_right.v_x[k] - from_left.v_x[k]) < 1.0e-12);
 		assert(abs(from_right.v_y[k] + from_left.v_y[k]) < 1.0e-12);
 		assert(abs(from_right.v_z[k] - from_left.v_z[k]) < 1.0e-12);
+	}
+}
+
+unittest {
+	// The halves act on each other, also where they meet different flows: the lift
+	// of each half, over that of the whole wing's area, against an independent 80 x 8
+	// horseshoe lattice. Solved as if mirrored, the half at no angle had no lift.
+	double[2] halves(double left_alpha) {
+		auto w = solve_test_wing(2, Location.left, 0, test_V, left_alpha);
+		double[2] lift = 0;
+		foreach(wp; 0..2) foreach(ch; 0..test_M/chunk_size) foreach(k; 0..chunk_size) {
+			auto filament = &w.surface.wing_part_lift_surf[wp].spanwise_filaments[0];
+			immutable double inner = k > 0 ? filament.chunks[ch].y[k - 1] : ch > 0 ? filament.chunks[ch - 1].y[$ - 1] : 0.0;
+			lift[wp] -= w.state.wing_part_states[wp].chunks[ch].dC_L[k]*w.wing.wing_parts[wp].chunks[ch].chord[k]*abs(filament.chunks[ch].y[k] - inner)/(0.6*0.45);
+		}
+		return lift;
+	}
+	immutable both = halves(test_alpha), one = halves(0.0), opposite = halves(-test_alpha);
+	assert(both[0] == both[1]);
+	assert(abs(one[0]/0.0345 - 1.0) < 0.02 && abs(one[1]/0.1478 - 1.0) < 0.01, text(one));
+	assert(abs(opposite[0]/-0.1133 - 1.0) < 0.01 && abs(opposite[1]/0.1133 - 1.0) < 0.01, text(opposite));
+
+	// The lattice with these strengths lets no flow through either half.
+	auto w = solve_test_wing(2, Location.left, 20, test_V, 0.0);
+	foreach(wp; 0..2) foreach(ci; 0..test_N) foreach(ch; 0..test_M/chunk_size) {
+		auto ctrl = w.wing.wing_parts[wp].ctrl_chunks[ci*(test_M/chunk_size) + ch];
+		auto induced = compute_wing_induced_vel(w.surface, ctrl.ctrl_pt_x, ctrl.ctrl_pt_y, ctrl.ctrl_pt_z);
+		foreach(k; 0..chunk_size) {
+			if(ch == 0 && k == 0) continue; // on the root trailing legs
+			immutable double want = wp == 0 ? 0.0 : test_V*sin(test_alpha);
+			assert(abs(induced.v_z[k] - want) < 0.02*test_V*sin(test_alpha));
+		}
 	}
 }

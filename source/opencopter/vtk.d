@@ -5,9 +5,11 @@ import opencopter.config;
 import opencopter.math;
 import opencopter.memory;
 import opencopter.wake;
+import opencopter.velocityfield;
 
 import numd.linearalgebra.matrix : Matrix, Vector;
 
+import std.algorithm : min;
 import std.conv;
 import std.math;
 import std.stdio;
@@ -364,13 +366,14 @@ void write_rotor_vtu(RS, RG)(string base_filename, size_t iteration, size_t roto
 		rotor.grid.SetPoints(rotor.points);
 
 		foreach(blade_idx, blade; rotor_state.blade_states) {
-			foreach(pi; rotor.base_points[blade_idx].byKeyValue) {
-				vtkIdType id = pi.key;
-				auto point = Vec4(pi.value[0], pi.value[1], pi.value[2], 1.0/rotor_geom.radius)*rotor_geom.radius;
-
-				auto final_p = rotor_geom.blades[blade_idx].frame.global_matrix * point; //back corrected!!
-				
-				rotor.points.SetPoint(id, final_p[0], final_p[1], final_p[2]);
+			foreach(radial_idx; 0..elements) {
+				auto chunk_idx = radial_idx / chunk_size;
+				auto inner_idx = radial_idx % chunk_size;
+				auto id = rotor.r_to_point_map[blade_idx * elements + radial_idx][0];
+				rotor.points.SetPoint(id,
+					blade.chunks[chunk_idx].x[inner_idx],
+					blade.chunks[chunk_idx].y[inner_idx],
+					blade.chunks[chunk_idx].z[inner_idx]);
 			}
 
 			foreach(radial_idx, loop; rotor.r_to_point_map[blade_idx*elements..elements*(blade_idx + 1)]) {
@@ -571,6 +574,195 @@ VtkRotor build_base_vtu_rotor(RG)(auto ref RG rotor_geo) {
 		return vtk_rotor;
 	}
 	
+}
+
+/// The shape of one blade section in global axes, for drawing it.
+struct SectionAxes {
+	Vec3 forward; /// From the quarter chord toward the leading edge, unit length.
+	Vec3 up; /// Normal to the chord, toward the upper surface, unit length.
+}
+
+/++
+ +	The directions of a section's chord and of its upper surface.
+ +
+ +	Sections lie square to the blade's span axis, swept or not, as the chord
+ +	and the offset of the quarter chord do. The flow angles and loads are in
+ +	the blade's aerodynamic frame, which has no feathering, so the pitch turns
+ +	the section from that frame's axes.
+ +
+ +	Params:
+ +		load_frame = The frame of the blade's loads, from its state.
+ +		pitch = Pitch of the section with its twist, radians, nose up.
+ +/
+SectionAxes section_axes(const BladeLoadFrame load_frame, double pitch) {
+	static import std.math;
+	immutable double c = std.math.cos(pitch);
+	immutable double s = std.math.sin(pitch);
+	SectionAxes axes;
+	foreach(i; 0..3) {
+		immutable double forward = load_frame.rotation_sign*load_frame.frame.to_global[i, 1];
+		immutable double normal = load_frame.frame.to_global[i, 2];
+		axes.forward[i] = c*forward + s*normal;
+		axes.up[i] = c*normal - s*forward;
+	}
+	return axes;
+}
+
+unittest {
+	import std.math : abs, cos, sin, PI;
+
+	immutable double pitch = 10*PI/180;
+	foreach(sign; [1.0, -1.0]) {
+		BladeLoadFrame frame;
+		frame.rotation_sign = sign;
+		// Nose up lifts the leading edge whichever way the rotor turns, and
+		// leaves the upper surface on top.
+		auto axes = section_axes(frame, pitch);
+		assert(abs(axes.forward[0]) < 1e-14 && abs(axes.forward[1] - sign*cos(pitch)) < 1e-14);
+		assert(abs(axes.forward[2] - sin(pitch)) < 1e-14);
+		assert(abs(axes.up[1] + sign*sin(pitch)) < 1e-14 && abs(axes.up[2] - cos(pitch)) < 1e-14);
+	}
+}
+
+/// The surface of a rotor's blades. See build_base_vtu_rotor_surface.
+class VtkRotorSurface {
+	this() {
+	}
+
+	version(Have_vtkd) {
+		private vtkUnstructuredGrid* grid;
+		private vtkPoints* points;
+		private size_t num_contour;
+		private double[] contour_x;
+		private double[] contour_z;
+		private vtkDoubleArray*[surface_fields.length] fields;
+	}
+}
+
+private immutable string[] surface_fields = ["dC_T", "dC_N", "dC_D", "gamma", "aoa_eff", "theta", "u_t"];
+
+/++
+ +	Set up the surface of a rotor's blades, for write_rotor_surface_vtu.
+ +
+ +	The aerodynamics has a lifting line; this is only for drawing it with the
+ +	blade's chord, thickness, pitch and flapping.
+ +
+ +	Params:
+ +		rotor_geo = The rotor.
+ +		contour_x = Chordwise positions of the points around a section over the
+ +			chord, 0 at the leading edge, from the trailing edge over the upper
+ +			surface and back along the lower one. The same for all sections.
+ +		contour_z = Heights of those points over the chord, for each point of
+ +			each element of each blade, points fastest.
+ +/
+VtkRotorSurface build_base_vtu_rotor_surface(RG)(auto ref RG rotor_geo, double[] contour_x, double[] contour_z) {
+	import std.exception : enforce;
+
+	immutable size_t elements = rotor_geo.blades[0].chunks.length*chunk_size;
+	immutable size_t num_blades = rotor_geo.blades.length;
+	immutable size_t m = contour_x.length;
+	enforce(m >= 3, "a blade section needs at least three points");
+	enforce(contour_z.length == num_blades*elements*m,
+		"contour_z needs one height per point of each element of each blade");
+
+	auto surface = new VtkRotorSurface();
+	version(Have_vtkd) {
+		enum int VTK__QUAD = 9;
+
+		surface.num_contour = m;
+		surface.contour_x = contour_x.dup;
+		surface.contour_z = contour_z.dup;
+		surface.grid = vtkUnstructuredGrid.New;
+		surface.points = vtkPoints.New;
+		foreach(i; 0..num_blades*elements*m) {
+			surface.points.InsertNextPoint(0, 0, 0);
+		}
+
+		void quad(size_t a, size_t b, size_t c, size_t d) {
+			vtkIdType[4] ids = [cast(vtkIdType)a, cast(vtkIdType)b, cast(vtkIdType)c, cast(vtkIdType)d];
+			surface.grid.InsertNextCell(VTK__QUAD, ids.length, ids.ptr);
+		}
+
+		// The faces point out of a counter-clockwise rotor's blades.
+		foreach(blade_idx; 0..num_blades) {
+			immutable size_t blade_start = blade_idx*elements*m;
+			foreach(e; 0..elements - 1) {
+				immutable size_t start = blade_start + e*m;
+				// The last strip closes a blunt trailing edge.
+				foreach(i; 0..m) {
+					immutable size_t next = (i + 1)%m;
+					quad(start + i, start + m + i, start + m + next, start + next);
+				}
+			}
+			// Flat ends, between the upper and lower surface.
+			immutable size_t tip = blade_start + (elements - 1)*m;
+			foreach(i; 0..(m - 1)/2) {
+				immutable size_t j = m - 1 - i;
+				quad(blade_start + i, blade_start + i + 1, blade_start + j - 1, blade_start + j);
+				quad(tip + i, tip + j, tip + j - 1, tip + i + 1);
+			}
+		}
+
+		auto point_data = surface.grid.GetPointData;
+		foreach(f_idx, name; surface_fields) {
+			import std.string : toStringz;
+			surface.fields[f_idx] = vtkDoubleArray.New;
+			surface.fields[f_idx].SetNumberOfComponents(1);
+			surface.fields[f_idx].SetNumberOfTuples(num_blades*elements*m);
+			surface.fields[f_idx].SetName(name.toStringz);
+			point_data.AddArray(surface.fields[f_idx]);
+		}
+	}
+	return surface;
+}
+
+/++
+ +	Write the surface of a rotor's blades, where they are now, to
+ +	base_filename_<rotor_idx>_<iteration>.vtu. Lengths are in meters, in global
+ +	axes; each section's loads are repeated around it.
+ +/
+void write_rotor_surface_vtu(RS, RG)(string base_filename, size_t iteration, size_t rotor_idx, VtkRotorSurface surface, auto ref RS rotor_state, auto ref RG rotor_geom) {
+	version(Have_vtkd) {
+		import std.string : toStringz;
+		static import std.math;
+
+		immutable size_t m = surface.num_contour;
+		size_t id = 0;
+		foreach(blade_idx, ref blade; rotor_state.blade_states) {
+			foreach(chunk_idx, ref chunk; blade.chunks) {
+				immutable Chunk chords = rotor_geom.blades[blade_idx].chunks[chunk_idx].chord;
+				foreach(c_idx; 0..chunk_size) {
+					auto axes = section_axes(*blade.load_frame, chunk.theta[c_idx]);
+					immutable double chord = chords[c_idx]*rotor_geom.radius;
+					immutable double[surface_fields.length] values = [
+						chunk.dC_T[c_idx], chunk.dC_N[c_idx], chunk.dC_D[c_idx], chunk.gamma[c_idx],
+						chunk.aoa_eff[c_idx]*(180.0/PI), chunk.theta[c_idx]*(180.0/PI), chunk.u_t[c_idx]
+					];
+					foreach(i; 0..m) {
+						// The lifting line is the quarter chord.
+						immutable double ahead = chord*(0.25 - surface.contour_x[i]);
+						immutable double above = chord*surface.contour_z[id];
+						surface.points.SetPoint(id,
+							chunk.x[c_idx] + ahead*axes.forward[0] + above*axes.up[0],
+							chunk.y[c_idx] + ahead*axes.forward[1] + above*axes.up[1],
+							chunk.z[c_idx] + ahead*axes.forward[2] + above*axes.up[2]);
+						foreach(f_idx, value; values) {
+							surface.fields[f_idx].SetTuple1(id, value);
+						}
+						id++;
+					}
+				}
+			}
+		}
+		surface.grid.SetPoints(surface.points);
+
+		auto writer = vtkXMLUnstructuredGridWriter.New;
+		scope(exit) writer.Delete;
+		auto filename = base_filename~"_"~rotor_idx.to!string~"_"~iteration.to!string~".vtu";
+		writer.SetFileName(filename.toStringz);
+		writer.SetInputData(surface.grid);
+		writer.Write;
+	}
 }
 
 class VtkWake {
@@ -1022,8 +1214,6 @@ void write_wake_vtu(W)(string base_filename, size_t iteration, VtkWake vtk_wake,
 
 							vtk_wake.rotor_wakes[rotor_idx].shed_points[shed_idx].SetPoint(point_id, shed_chunk.x[c_idx], shed_chunk.y[c_idx], shed_chunk.z[c_idx]);
 
-							last_circ = shed_chunk.gamma[c_idx];
-
 							vtk_wake.rotor_wakes[rotor_idx].shed_induced[shed_idx].SetTuple1(point_id, shed_chunk.v_z[c_idx]);
 
 							if((idx > 0) || ((idx == 0) && (c_idx > 0))) {
@@ -1032,6 +1222,8 @@ void write_wake_vtu(W)(string base_filename, size_t iteration, VtkWake vtk_wake,
 
 								shed_cell_idx++;
 							}
+							// A segment has the circulation of its first point.
+							last_circ = shed_chunk.gamma[c_idx];
 
 							last_point_id = point_id;
 
@@ -1091,11 +1283,93 @@ void write_wake_vtu(W)(string base_filename, size_t iteration, VtkWake vtk_wake,
 				vtk_wake.rotor_wakes[rotor_idx].writer.SetInputData(vtk_wake.rotor_wakes[rotor_idx].tip_grids[blade_idx]);
 				vtk_wake.rotor_wakes[rotor_idx].writer.Write;
 			}
+
+			// Inboard trailers, all of a blade's in one file. They are sized by
+			// update_wake after the base wake is built, so their grid is built
+			// here on every write.
+			foreach(blade_idx, inboard; rotor_wake.inboard_trailers) {
+				if(inboard.trailing_filaments.length == 0) continue;
+				import std.string : toStringz;
+
+				auto points = vtkPoints.New(VTK__DOUBLE);
+				auto grid = vtkUnstructuredGrid.New;
+
+				size_t total_points = 0;
+				size_t total_cells = 0;
+				foreach(trailer; inboard.trailing_filaments) {
+					total_points += trailer.chunks.length*chunk_size;
+					total_cells += trailer.chunks.length*chunk_size - 1;
+				}
+				points.Allocate(total_points);
+				grid.Allocate(total_cells);
+
+				auto new_array(string name, size_t tuples) {
+					auto array = vtkDoubleArray.New();
+					array.SetNumberOfComponents(1);
+					array.SetNumberOfTuples(tuples);
+					array.SetName(name.toStringz);
+					return array;
+				}
+				auto induced = new_array("induced", total_points);
+				auto circulation = new_array("circulation", total_cells);
+				auto core_size = new_array("core size", total_cells);
+				auto trailer_index = new_array("trailer", total_cells);
+
+				foreach(t_idx, trailer; inboard.trailing_filaments) {
+					vtkIdType previous_point_id;
+					double last_circulation = 0;
+					double last_core = 0;
+					bool first = true;
+					foreach(trailer_chunk; trailer.chunks) {
+						foreach(c_idx; 0..chunk_size) {
+							auto point_id = points.InsertNextPoint(trailer_chunk.x[c_idx], trailer_chunk.y[c_idx], trailer_chunk.z[c_idx]);
+							induced.SetTuple1(point_id, trailer_chunk.v_z[c_idx]);
+							// The segment to the next, older point carries this
+							// point's circulation and core, as for the tip vortex.
+							if(!first) {
+								vtkIdType[2] ids = [previous_point_id, point_id];
+								auto cell_id = grid.InsertNextCell(VTK__LINE, ids.length, ids.ptr);
+								circulation.SetTuple1(cell_id, last_circulation);
+								core_size.SetTuple1(cell_id, last_core);
+								trailer_index.SetTuple1(cell_id, cast(double)t_idx);
+							}
+							first = false;
+							last_circulation = trailer_chunk.gamma[c_idx];
+							last_core = trailer_chunk.r_c[c_idx];
+							previous_point_id = point_id;
+						}
+					}
+				}
+
+				grid.SetPoints(points);
+				grid.GetPointData.AddArray(induced);
+				auto cell_data = grid.GetCellData;
+				cell_data.AddArray(circulation);
+				cell_data.AddArray(core_size);
+				cell_data.AddArray(trailer_index);
+
+				auto filename = base_filename~"_inboard_"~rotor_idx.to!string~"_"~blade_idx.to!string~"_"~iteration.to!string~".vtu";
+				vtk_wake.rotor_wakes[rotor_idx].writer.SetFileName(filename.toStringz);
+				vtk_wake.rotor_wakes[rotor_idx].writer.SetInputData(grid);
+				vtk_wake.rotor_wakes[rotor_idx].writer.Write;
+
+				induced.Delete;
+				circulation.Delete;
+				core_size.Delete;
+				trailer_index.Delete;
+				points.Delete;
+				grid.Delete;
+			}
 		}
 	}
 }
 
-void write_inflow_vtu(I, RGA)(string filename, I[] inflows, Vec3 delta, Vec3 starts, size_t num_x, size_t num_y, size_t num_z, double aoa, double[] omegas, RGA rotors) {
+/++
+ +	Write the induced velocity that convects the wake, on a grid of global
+ +	points: every source but the freestream, with the rotors represented by
+ +	their inflow models (see opencopter.velocityfield).
+ +/
+void write_inflow_vtu(ACS, W)(string filename, auto ref ACS ac_state, auto ref W wake, Vec3 delta, Vec3 starts, size_t num_x, size_t num_y, size_t num_z) {
 
 	version(Have_vtkd) {
 		vtkIdType[PosVector] node_id_map;
@@ -1114,9 +1388,10 @@ void write_inflow_vtu(I, RGA)(string filename, I[] inflows, Vec3 delta, Vec3 sta
 
 		import std.stdio : writeln;
 		writeln("Generating vel field");
+		auto field = velocity_field(ac_state, wake);
 		foreach(z_idx; 0..num_z) {
 			foreach(y_idx; 0..num_y) {
-				foreach(x_chunk; 0..num_x/chunk_size) {
+				foreach(x_chunk; 0..(num_x + chunk_size - 1)/chunk_size) {
 					vtkIdType[chunk_size] ids;
 
 					Chunk x_e;
@@ -1127,33 +1402,18 @@ void write_inflow_vtu(I, RGA)(string filename, I[] inflows, Vec3 delta, Vec3 sta
 					foreach(x_c; 0..chunk_size) {
 						size_t x_idx = x_chunk*chunk_size + x_c;
 						g_pos[0][x_c] = x_idx*delta[0] + starts[0];
+						if(x_idx >= num_x) continue;
 						auto int_pos = PosVector(x_idx, y_idx, z_idx);
 						ids[x_c] = points.InsertNextPoint(g_pos[0][x_c], g_pos[1][x_c], g_pos[2][x_c]);
 						
 						node_id_map[int_pos] = ids[x_c];
 					}
 
-					auto global_inflow = Vector!(4, Chunk)(0);
+					immutable VelocityQuery query = { receiver: Receiver.probe_convection };
+					immutable Chunk px = g_pos[0][], py = g_pos[1][], pz = g_pos[2][];
+					immutable global_inflow = field.velocity_at(query, px, py, pz, Sources.induced);
 
-					foreach(rotor_idx, ref inflow; inflows) {
-
-						g_pos[3][] = 1;
-						
-						auto l_pos = inflow.frame.inverse_global_matrix * (g_pos); //back corrected!!
-						//auto l_pos = inflow.frame.global_matrix.transpose * (g_pos);
-						//auto l_pos = inflow.frame.global_matrix * (g_pos);
-
-						immutable Chunk infl = rotors[rotor_idx].radius*omegas[rotor_idx]*inflow.inflow_at(l_pos)[];
-
-						//auto local_inflow = Vector!(4, Chunk)(zero, zero, infl, one.re);
-						auto local_inflow = Vector!(4, Chunk)(zero, zero, infl, zero);
-
-						local_inflow[2][] = infl[];
-						global_inflow += inflow.frame.global_matrix * local_inflow; //back corrected!!
-						//global_inflow += inflow.frame.global_matrix.inverse.get() * local_inflow;
-					}
-
-					foreach(c_idx; 0..chunk_size) {
+					foreach(c_idx; 0..min(chunk_size, num_x - x_chunk*chunk_size)) {
 						induced.SetTuple3(ids[c_idx], global_inflow[0][c_idx], global_inflow[1][c_idx], global_inflow[2][c_idx]);
 					}
 				}
@@ -1215,6 +1475,11 @@ void write_inflow_vtu(I, RGA)(string filename, I[] inflows, Vec3 delta, Vec3 sta
 	}
 }
 
+/++
+ +	Write the induced velocity the loads see, on a grid of global points: every
+ +	source but the freestream, with the rotors represented by Biot-Savart of
+ +	their filaments (see opencopter.velocityfield).
+ +/
 void write_wake_field_vtu(ACS, W)(string filename, auto ref ACS ac_state, auto ref W wake, Vec3 delta, Vec3 starts, size_t num_x, size_t num_y, size_t num_z) {
 
 	version(Have_vtkd) {
@@ -1234,9 +1499,10 @@ void write_wake_field_vtu(ACS, W)(string filename, auto ref ACS ac_state, auto r
 
 		import std.stdio : writeln;
 		writeln("Generating vel field");
+		auto field = velocity_field(ac_state, wake);
 		foreach(z_idx; 0..num_z) {
 			foreach(y_idx; 0..num_y) {
-				foreach(x_chunk; 0..num_x/chunk_size) {
+				foreach(x_chunk; 0..(num_x + chunk_size - 1)/chunk_size) {
 					vtkIdType[chunk_size] ids;
 					Chunk y = y_idx*delta[1] + starts[1];
 					Chunk z = z_idx*delta[2] + starts[2];
@@ -1245,16 +1511,18 @@ void write_wake_field_vtu(ACS, W)(string filename, auto ref ACS ac_state, auto r
 					foreach(x_c; 0..chunk_size) {
 						size_t x_idx = x_chunk*chunk_size + x_c;
 						x[x_c] = x_idx*delta[0] + starts[0];
+						if(x_idx >= num_x) continue;
 						auto int_pos = PosVector(x_idx, y_idx, z_idx);
 						ids[x_c] = points.InsertNextPoint(x[x_c], y[x_c], z[x_c]);
 						
 						node_id_map[int_pos] = ids[x_c];
 					}
 
-					auto lambda = compute_wake_induced_velocities(wake, x, y, z, ac_state, size_t.max, size_t.max);
+					immutable VelocityQuery query = { receiver: Receiver.probe_loads };
+					immutable lambda = field.velocity_at(query, x, y, z, Sources.induced);
 
-					foreach(c_idx; 0..chunk_size) {
-						induced.SetTuple3(ids[c_idx], lambda.v_x[c_idx], lambda.v_y[c_idx], lambda.v_z[c_idx]);
+					foreach(c_idx; 0..min(chunk_size, num_x - x_chunk*chunk_size)) {
+						induced.SetTuple3(ids[c_idx], lambda[0][c_idx], lambda[1][c_idx], lambda[2][c_idx]);
 					}
 				}
 			}

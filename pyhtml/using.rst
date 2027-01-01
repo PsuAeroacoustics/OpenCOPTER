@@ -1,9 +1,11 @@
-This code is setup as library so that it can be easily integrated with other codes that provide rotor dynamics, acoustics, or even things like optimizers for rotor optimization. As such there is no end executable to run. An example scripts are provided to get feel for how to setup and run a simulation.
+This code is setup as library so that it can be easily integrated with other codes that provide rotor dynamics, acoustics, or even things like optimizers for rotor optimization. The scripts in ``examples`` show how to set up and run a simulation from Python, C and C++.
+
+OC Fly, in the ``oc_fly`` folder, is a complete program on top of the library. It reads an aircraft and its flight conditions from JSON5 files, trims the rotors, and writes the results and the inputs for the noise code PSU-WOPWOP :cite:p:`bres_maneuvering_2004`. The README describes its files and its validation cases.
 
 Normalizations
 ==============
 
-Internally OpenCOPTER uses non-dimensional values. Currently it expects all inputs to be normalized appropriately and all state must be de-normalized if required. The normalizations used by OpenCOPTER are as follows:
+Internally OpenCOPTER uses non-dimensional values for most quantities. These inputs are over the rotor radius: the radial stations, the chord, the quarter-chord offset, the root cutout and the initial core radius. These are dimensional: the rotor radius, the origins of the frames, the average chord and the length of a blade, the freestream velocity, the angular velocities and the atmosphere. The wake is stored in dimensional positions and circulations. The other outputs must be de-normalized if required. The normalizations used by OpenCOPTER are as follows:
 
 Forces
 ------

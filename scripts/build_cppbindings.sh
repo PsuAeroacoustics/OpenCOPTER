@@ -3,7 +3,7 @@
 # Builds the C++ bindings object that dub links into libopencopter.
 #
 # Run from dub's preBuildCommands. This has to fail loudly: a silent failure
-# here leaves a stale cppbindings.cpp.o in build/ that dub will happily link,
+# here leaves a stale opencopter_native.o in build/ that dub will happily link,
 # which looks like a successful build of the wrong sources.
 
 set -e

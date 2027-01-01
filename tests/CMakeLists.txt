@@ -65,6 +65,8 @@ set(TEST_SOURCES
   # Phase 5: Wake & Simulation
   src/test_api_wake.cpp
   src/test_api_simulation.cpp
+  src/test_api_step_failure.cpp
+  src/test_api_near_wake_settings.cpp
   # Phase 6: Utility & VTK
   src/test_api_utility.cpp
   src/test_api_vtk.cpp
@@ -74,6 +76,10 @@ set(TEST_SOURCES
   src/test_api_children.cpp
   # Phase 9: C++ RAII wrapper tests
   src/test_cpp_api.cpp
+  # libNeuralFoil and compressibility corrections
+  src/test_api_neuralfoil.cpp
+  # Phase 10: BladeInputState tests
+  src/test_blade_input_state.cpp
 )
 
 # Create single test executable

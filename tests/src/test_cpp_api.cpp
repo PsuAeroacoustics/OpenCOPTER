@@ -89,6 +89,17 @@ TEST(CPP_RotorGeo, FrameNull) {
 }
 
 /* ================================================================== */
+/*  Step A3b: RotorState::get_C_Mx()/get_C_My()                        */
+/* ================================================================== */
+
+TEST(CPP_RotorState, HubMomentNullSafe) {
+    RotorState rs;  // default-constructed → null pointer
+    EXPECT_FALSE(static_cast<bool>(rs));
+    EXPECT_DOUBLE_EQ(rs.get_C_Mx(), 0.0);  // degraded read, no throw
+    EXPECT_DOUBLE_EQ(rs.get_C_My(), 0.0);
+}
+
+/* ================================================================== */
 /*  Step A4: Span overloads                                            */
 /* ================================================================== */
 
@@ -150,6 +161,13 @@ static BladeAirfoil make_test_blade_airfoil() {
     models.push_back(std::move(af));
     std::vector<size_t> extents = {0, 7};
     return BladeAirfoil::create(models, extents);
+}
+
+TEST(CPP_BladeAirfoil, ExtentsArePairs) {
+    std::vector<AirfoilModel> models;
+    models.push_back(AirfoilModel::thin_airfoil(0.0));
+    EXPECT_THROW(BladeAirfoil::create(models, {0}), std::runtime_error);
+    EXPECT_THROW(BladeAirfoil::create(models, {0, 7, 15}), std::runtime_error);
 }
 
 TEST(CPP_BladeGeo, SetTwistSpan) {
